@@ -23,7 +23,7 @@ final class Telegram2Bridge extends BridgeAbstract
      */
     private const MEDIA_CACHE_TTL = 604800;
 
-    public const PARAMETERS = [[
+    public const PARAMETERS = ['' => [
         'username' => [
             'name' => 'Channel name',
             'type' => 'text',
@@ -111,9 +111,10 @@ TXT,
         ],
     ];
 
-    private const TG_HOSTS = '(?:[\w-]+\.)*(?:telegram\.org|t\.me|telesco\.pe)';
+    private const TG_HOSTS = '(?:[\w-]+\.)*(?:telegram\.org|t\.me|telesco\.pe|cdn-telegram\.org)';
 
     private const MAX_PAGES = 100;
+    private const MAX_POSTS = 100;
     private const PROXY_RETRIES = 2;
     private const PAGE_DELAY_US = 1000000;
     private const RETRY_BUDGET_SECONDS = 15;
@@ -151,7 +152,7 @@ CSS,
         'quote'       => 'border-left:4px solid #4a76a8;padding-left:12px;margin:8px 0',
         'reply_compact' => 'border-left:4px solid #27a7e7;padding:8px 12px;margin-bottom:12px;font-size:13px;line-height:1.4',
         'reply_link'  => 'font-weight:500',
-        'poll'        => 'background:padding:15px;margin:10px 0;border-left:4px solid #4a76a8',
+        'poll'        => 'padding:15px;margin:10px 0;border-left:4px solid #4a76a8',
         'poll_t'      => 'margin:0 0 10px 0;font-weight:bold',
         'poll_o'      => 'margin:8px 0',
         'poll_f'      => 'margin:10px 0 0 0;color:#888;font-size:0.85em',
@@ -214,7 +215,6 @@ CSS,
         'SUPPORTED_CONT'         => 'div.media_supported_cont',
 
         'PAGE_PHOTO_IMG'         => 'i.tgme_page_photo_image img',
-        'ANY_WITH_CLASS'         => '[class]',
         'META_TAGS'              => 'meta',
     ];
 
@@ -251,7 +251,7 @@ CSS,
     private function getNormalizedUsername(): string
     {
         if ($this->cachedNormalizedUsername === null) {
-            $this->cachedNormalizedUsername = ltrim(trim($this->getInput('username') ?? ''), '@');
+            $this->cachedNormalizedUsername = ltrim(trim((string) ($this->getInput('username') ?? '')), '@');
         }
         return $this->cachedNormalizedUsername;
     }
@@ -263,10 +263,10 @@ CSS,
         $url = sprintf('%s/s/%s', self::URI, $this->getNormalizedUsername());
 
         $limitInput = $this->getInput('limit');
-        if ($limitInput === null || $limitInput === '' || $limitInput === 0) {
+        if ($limitInput === null || $limitInput === 0) {
             $limitInput = 10;
         }
-        $limit = max(1, (int) $limitInput);
+        $limit = max(1, min(self::MAX_POSTS, (int) $limitInput));
 
         $pages = 0;
         $seen = [];
@@ -280,18 +280,18 @@ CSS,
 
             $dom = $this->fetchPage($url);
             if ($dom === null) {
+                if ($pages === 1) {
+                    throwServerException(sprintf('Failed to fetch Telegram channel page for %s', $this->getNormalizedUsername()));
+                }
                 break;
             }
 
             if ($this->feedName === '') {
                 $el = $dom->querySelector(self::SELECTORS['CHANNEL_TITLE']);
-                $this->feedName = htmlspecialchars_decode(
-                    $el !== null ? ($el->textContent ?? '') : '',
-                    flags: ENT_QUOTES
-                );
+                $this->feedName = trim($el !== null ? ($el->textContent ?? '') : '');
             }
 
-            if ($this->feedIcon === '' && $this->getInput('use_proxy') === false) {
+            if ($this->feedIcon === '') {
                 $this->feedIcon = $this->extractChannelIcon($dom);
             }
 
@@ -311,7 +311,8 @@ CSS,
 
                 $item = $this->parseMessage($message);
                 $notSupported = $this->detectNotSupported($message);
-                $hasContent = $this->hasContent($item);
+                $plain = $this->itemPlainText($item);
+                $hasContent = $plain !== '';
 
                 if ($hasContent === false && $notSupported === null) {
                     continue;
@@ -321,7 +322,7 @@ CSS,
                     continue;
                 }
 
-                if ($notSupported !== null && $hasContent === true && $this->isShortPost($item) === true) {
+                if ($notSupported !== null && $hasContent === true && mb_strlen($plain, 'UTF-8') <= self::SHORT_POST_MAX_LENGTH) {
                     continue;
                 }
 
@@ -329,7 +330,7 @@ CSS,
                     $this->applyNotSupportedStub($item, $message, $notSupported, $hasContent);
                 }
 
-                if ($this->isBlocked($item, $message) === true) {
+                if ($this->isBlocked($item, $plain) === true) {
                     continue;
                 }
 
@@ -383,16 +384,21 @@ CSS,
      */
     public function detectParameters(mixed $url): ?array
     {
-        $re = '/^https?:\/\/(?:(?:t|telegram)\.me\/(?:s\/)?([\w]+)|([\w]+)\.t\.me\/?)$/';
-
-        if (preg_match($re, (string) $url, $m) === 1) {
-            $username = $m[1] !== '' ? $m[1] : ($m[2] ?? '');
-            if ($username !== '') {
-                return ['username' => $username];
-            }
+        if (is_string($url) === false) {
+            return null;
         }
 
-        return null;
+        $re = '/^https?:\/\/(?:(?:t|telegram)\.me\/(?:s\/)?([\w]{5,32})|([\w]{5,32})\.t\.me)\/?$/';
+        if (preg_match($re, $url, $m) !== 1) {
+            return null;
+        }
+
+        $username = $m[1] !== '' ? $m[1] : ($m[2] ?? '');
+        if ($username === '' || in_array(strtolower($username), self::TELEGRAM_SPECIAL_PAGES, true) === true) {
+            return null;
+        }
+
+        return ['username' => $username];
     }
 
     private function withRetry(\Closure $fn, string $context, string $url = ''): mixed
@@ -478,10 +484,9 @@ CSS,
     /**
      * @param array<string, mixed> $item
      */
-    private function hasContent(array $item): bool
+    private function itemPlainText(array $item): string
     {
-        return trim(strip_tags($item['content'] ?? '')) !== ''
-            || trim($item['title'] ?? '') !== '';
+        return trim((string) ($item['title'] ?? '') . ' ' . strip_tags((string) ($item['content'] ?? '')));
     }
 
     private function fetchPage(string $url): ?\Dom\HTMLDocument
@@ -523,7 +528,10 @@ CSS,
                 'Direct page fetch',
                 $url
             );
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            if ($this->logger !== null) {
+                $this->logger->warning(sprintf('Direct page fetch failed for %s: %s', $url, $e->getMessage()));
+            }
             return null;
         }
     }
@@ -558,7 +566,7 @@ CSS,
         |> $this->embedMediaInHtml(...)
         |> $this->sanitizeContent(...);
 
-        if ($this->getInput('hide_hashtags') === false && $contentResult['hashtags'] !== []) {
+        if ($this->getInput('hide_hashtags') === true && $contentResult['hashtags'] !== []) {
             $item['categories'] = $contentResult['hashtags'];
         }
 
@@ -581,10 +589,10 @@ CSS,
         return ($dt !== null && $dt !== '') ? $dt : null;
     }
 
-/**
- * @param array{title: string, author: string, hashtags: list<string>} $context
- * @return array{html: string, title: string, author: string, hashtags: list<string>}
- */
+    /**
+     * @param array{title: string, author: string, hashtags: list<string>} $context
+     * @return array{html: string, title: string, author: string, hashtags: list<string>}
+     */
     private function processContent(\Dom\Element $messageDiv, array $context): array
     {
         foreach ($messageDiv->querySelectorAll(self::SELECTORS['UNSUPPORTED_CONT']) as $fake) {
@@ -605,18 +613,21 @@ CSS,
 
         $inner = $messageDiv->innerHTML;
 
-        $textPieces = [];
-
         $textDiv = $messageDiv->querySelector(self::SELECTORS['MESSAGE_TEXT']);
         if ($textDiv !== null) {
-            $outer = $textDiv->outerHTML;
-            $pos = strpos($inner, $outer);
-            $textPieces[] = [$pos !== false ? $pos : PHP_INT_MAX, 'processText', $textDiv];
+            $textResult = $this->processText($textDiv, $context);
+            $context = $textResult['context'];
+            if ($textResult['html'] !== '') {
+                if ($html !== '') {
+                    $html .= '<br /><br />';
+                }
+                $html .= $textResult['html'];
+            }
         }
 
         $mediaPieces = [];
 
-        foreach (self::MEDIA_HANDLERS as $type => $handler) {
+        foreach (self::MEDIA_HANDLERS as $handler) {
             $className = $handler['class'];
             $el = $messageDiv->querySelector('div.' . $className);
             if ($el === null) {
@@ -625,7 +636,7 @@ CSS,
             if ($el !== null) {
                 $outer = $el->outerHTML;
                 $pos = strpos($inner, $outer);
-                $mediaPieces[] = [$pos !== false ? $pos : PHP_INT_MAX, $handler['method'], $messageDiv];
+                $mediaPieces[] = [$pos !== false ? $pos : PHP_INT_MAX, $handler['method']];
             }
         }
 
@@ -636,27 +647,23 @@ CSS,
         if ($videoNotSupported === null && $messageDiv->querySelector('video') !== null) {
             $pos = strpos($inner, '<video');
             if ($pos !== false) {
-                $mediaPieces[] = [$pos, 'processVideo', $messageDiv];
+                $mediaPieces[] = [$pos, 'processVideo'];
             }
         }
 
-        usort($textPieces, fn($a, $b) => $a[0] <=> $b[0]);
         usort($mediaPieces, fn($a, $b) => $a[0] <=> $b[0]);
 
-        foreach (array_merge($textPieces, $mediaPieces) as $piece) {
+        foreach ($mediaPieces as $piece) {
             $method = $piece[1];
-            $element = $piece[2];
 
             $partResult = match ($method) {
-                'processText'        => $this->processText($element, $context),
-                'processVideo'       => $this->processVideo($element, $context),
-                'processPhoto'       => $this->processPhoto($element, $context),
-                'processPoll'        => $this->processPoll($element, $context),
-                'processAttachment'  => $this->processAttachment($element, $context),
-                'processLinkPreview' => $this->processLinkPreview($element, $context),
-                'processLocation'    => $this->processLocation($element, $context),
-                'processSticker'     => $this->processSticker($element, $context),
-                default              => ['html' => '', 'context' => $context],
+                'processVideo'       => $this->processVideo($messageDiv, $context),
+                'processPhoto'       => $this->processPhoto($messageDiv, $context),
+                'processPoll'        => $this->processPoll($messageDiv, $context),
+                'processAttachment'  => $this->processAttachment($messageDiv, $context),
+                'processLinkPreview' => $this->processLinkPreview($messageDiv, $context),
+                'processLocation'    => $this->processLocation($messageDiv, $context),
+                'processSticker'     => $this->processSticker($messageDiv, $context),
             };
 
             $partHtml = $partResult['html'];
@@ -673,17 +680,17 @@ CSS,
         }
 
         return [
-        'html' => $html,
-        'title' => $context['title'],
-        'author' => $context['author'],
-        'hashtags' => $context['hashtags'],
+            'html' => $html,
+            'title' => $context['title'],
+            'author' => $context['author'],
+            'hashtags' => $context['hashtags'],
         ];
     }
 
-/**
- * @param array{title: string, author: string, hashtags: list<string>} $context
- * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
- */
+    /**
+     * @param array{title: string, author: string, hashtags: list<string>} $context
+     * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
+     */
     private function processText(\Dom\Element $textDiv, array $context): array
     {
         $nested = $textDiv->querySelector(self::SELECTORS['MESSAGE_TEXT']);
@@ -693,7 +700,8 @@ CSS,
 
         $inner = $textDiv->innerHTML;
 
-        $extracted = $this->extractHashtags($inner);
+        $hideHashtags = (bool) $this->getInput('hide_hashtags');
+        $extracted = $this->extractHashtags($inner, $hideHashtags);
         $inner = $extracted['html'];
         $context['hashtags'] = $extracted['tags'];
 
@@ -712,15 +720,11 @@ CSS,
         }
 
         $dir = $textDiv->getAttribute('dir') ?? '';
-        $attr = $dir !== '' ? ' dir="' . $dir . '"' : '';
+        $attr = $dir !== '' ? ' dir="' . e($dir) . '"' : '';
 
         return [
-        'html' => sprintf(
-            '<div class="tgme_widget_message_text js-message_text"%s>%s</div>',
-            $attr,
-            $split['html']
-        ),
-        'context' => $context,
+            'html' => sprintf('<div%s>%s</div>', $attr, $split['html']),
+            'context' => $context,
         ];
     }
 
@@ -810,48 +814,66 @@ CSS,
         if ($tokens === false) {
             return $html;
         }
-        $void = ['br', 'img', 'hr', 'input', 'meta', 'link', 'source'];
+        $void = ['img', 'hr', 'input', 'meta', 'link', 'source'];
 
         $consumed = 0;
         $stack = [];
         $out = '';
         $cut = false;
+        $lastWasSpace = false;
 
         foreach ($tokens as $token) {
-            if ($token === '' || $cut === true) {
+            if ($token === '') {
+                continue;
+            }
+            if ($cut === true) {
                 $out .= $token;
                 continue;
             }
 
+            $units = null;
+
             if ($token[0] === '<') {
                 if (preg_match('/^<\s*\/\s*(\w+)/u', $token, $m) === 1) {
                     $tag = strtolower($m[1]);
-                    $stack = array_values(array_filter(
-                        $stack,
-                        fn($s) => $s['tag'] !== $tag
-                    ));
-                } elseif (preg_match('/^<\s*(\w+)/u', $token, $m) === 1) {
+                    for ($s = count($stack) - 1; $s >= 0; $s--) {
+                        if ($stack[$s]['tag'] === $tag) {
+                            array_splice($stack, $s, 1);
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                if (preg_match('/^<\s*(\w+)/u', $token, $m) === 1) {
                     $tag = strtolower($m[1]);
-                    if (in_array($tag, $void, true) === false && str_ends_with(rtrim($token, '>'), '/') === false) {
+                    if ($tag === 'br') {
+                        $units = [' '];
+                    } elseif (in_array($tag, $void, true) === false && str_ends_with(rtrim($token, '>'), '/') === false) {
                         $stack[] = ['tag' => $tag, 'html' => $token];
                     }
                 }
-                continue;
+                if ($units === null) {
+                    continue;
+                }
+            } else {
+                $collapsed = preg_replace('/\s+/u', ' ', $token) ?? $token;
+                preg_match_all('/&[a-zA-Z]+;|&#\d+;|&#x[0-9a-fA-F]+;|./us', $collapsed, $m);
+                $units = $m[0] ?? [];
             }
 
-            preg_match_all('/&[a-zA-Z]+;|&#\d+;|&#x[0-9a-fA-F]+;|./us', $token, $m);
-            $units = $m[0] ?? [];
-
-            if ($consumed + count($units) <= $limit) {
-                $consumed += count($units);
-                continue;
+            foreach ($units as $i => $unit) {
+                $isSpace = $unit === ' ';
+                if ($isSpace === true && $lastWasSpace === true) {
+                    continue;
+                }
+                if ($consumed >= $limit) {
+                    $cut = true;
+                    $out .= implode('', array_column($stack, 'html')) . implode('', array_slice($units, $i));
+                    break;
+                }
+                $consumed++;
+                $lastWasSpace = $isSpace;
             }
-
-            $cut = true;
-            $skip = $limit - $consumed;
-
-            $out .= implode('', array_column($stack, 'html'))
-                . implode('', array_slice($units, $skip));
         }
 
         if ($cut === false) {
@@ -865,15 +887,12 @@ CSS,
     {
         $replyText = $this->getPlaintext($reply, self::SELECTORS['REPLY_TEXT']);
         $author = $this->getPlaintext($reply, self::SELECTORS['REPLY_AUTHOR']);
-        $href = htmlspecialchars($reply->getAttribute('href') ?? '', ENT_QUOTES);
+        $href = e($reply->getAttribute('href') ?? '');
 
         if ($replyText !== '') {
-            $displayText = htmlspecialchars(
-                $this->truncateAtWord($replyText, self::MAX_TITLE_LENGTH),
-                ENT_QUOTES
-            );
+            $displayText = e($this->truncateAtWord($replyText, self::MAX_TITLE_LENGTH));
         } else {
-            $displayText = htmlspecialchars($author, ENT_QUOTES);
+            $displayText = e($author);
         }
 
         return sprintf(
@@ -885,10 +904,10 @@ CSS,
         );
     }
 
-/**
- * @param array{title: string, author: string, hashtags: list<string>} $context
- * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
- */
+    /**
+     * @param array{title: string, author: string, hashtags: list<string>} $context
+     * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
+     */
     private function processPhoto(\Dom\Element $messageDiv, array $context): array
     {
         if ($context['title'] === '') {
@@ -898,20 +917,20 @@ CSS,
         $out = '';
         foreach ($messageDiv->querySelectorAll(self::SELECTORS['PHOTO_LINK']) as $wrap) {
             $style = $wrap->getAttribute('style') ?? '';
-            $href = $wrap->getAttribute('href') ?? '';
+            $href = e($wrap->getAttribute('href') ?? '');
             $bg = extract_css_background_image($style);
             if ($bg !== null) {
-                $out .= sprintf('<a href="%s"><img src="%s" /></a>', $href, $bg);
+                $out .= sprintf('<a href="%s"><img src="%s" /></a>', $href, e($bg));
             }
         }
 
         return ['html' => $out, 'context' => $context];
     }
 
-/**
- * @param array{title: string, author: string, hashtags: list<string>} $context
- * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
- */
+    /**
+     * @param array{title: string, author: string, hashtags: list<string>} $context
+     * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
+     */
     private function processVideo(\Dom\Element $messageDiv, array $context): array
     {
         if ($context['title'] === '') {
@@ -920,9 +939,9 @@ CSS,
 
         $poster = '';
         $thumbs = [
-        self::SELECTORS['VIDEO_THUMB'],
-        self::SELECTORS['VIDEO_PREVIEW_THUMB'],
-        self::SELECTORS['ROUNDVIDEO_THUMB'],
+            self::SELECTORS['VIDEO_THUMB'],
+            self::SELECTORS['VIDEO_PREVIEW_THUMB'],
+            self::SELECTORS['ROUNDVIDEO_THUMB'],
         ];
 
         foreach ($thumbs as $sel) {
@@ -961,8 +980,8 @@ CSS,
             return ['html' => '', 'context' => $context];
         }
 
-        $href = $postHref !== '' ? $postHref : '#';
-        $channel = $this->feedName !== '' ? htmlspecialchars($this->feedName, ENT_QUOTES) : '@' . $this->getNormalizedUsername();
+        $href = e($postHref !== '' ? $postHref : '#');
+        $channel = $this->feedName !== '' ? e($this->feedName) : '@' . $this->getNormalizedUsername();
 
         $duration = $this->getPlaintext($messageDiv, self::SELECTORS['VIDEO_DURATION_TIME']);
         if ($duration === '') {
@@ -971,12 +990,12 @@ CSS,
         if ($duration === '') {
             $duration = $this->getPlaintext($messageDiv, self::SELECTORS['VIDEO_DURATION_FALLBACK']);
         }
-        $duration = htmlspecialchars($duration, ENT_QUOTES);
+        $duration = e($duration);
 
         $html = '';
 
         if ($poster !== '') {
-            $html .= sprintf('<a href="%s"><img src="%s" style="%s" /></a><br />', $href, $poster, self::CSS['video']);
+            $html .= sprintf('<a href="%s"><img src="%s" style="%s" /></a><br />', $href, e($poster), self::CSS['video']);
         }
 
         $html .= sprintf('<a href="%s">Video: %s%s</a>', $href, $channel, $duration !== '' ? ' (' . $duration . ')' : '');
@@ -984,10 +1003,10 @@ CSS,
         return ['html' => $html, 'context' => $context];
     }
 
-/**
- * @param array{title: string, author: string, hashtags: list<string>} $context
- * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
- */
+    /**
+     * @param array{title: string, author: string, hashtags: list<string>} $context
+     * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
+     */
     private function processSticker(\Dom\Element $messageDiv, array $context): array
     {
         if ($context['title'] === '') {
@@ -1014,17 +1033,17 @@ CSS,
             $style = $el->getAttribute('style') ?? '';
             $bg = extract_css_background_image($style);
             if ($bg !== null) {
-                return ['html' => sprintf('<img src="%s" />', $bg), 'context' => $context];
+                return ['html' => sprintf('<img src="%s" />', e($bg)), 'context' => $context];
             }
         }
 
         return ['html' => '', 'context' => $context];
     }
 
-/**
- * @param array{title: string, author: string, hashtags: list<string>} $context
- * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
- */
+    /**
+     * @param array{title: string, author: string, hashtags: list<string>} $context
+     * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
+     */
     private function processPoll(\Dom\Element $messageDiv, array $context): array
     {
         $poll = $messageDiv->querySelector(self::SELECTORS['POLL']);
@@ -1040,25 +1059,25 @@ CSS,
         }
 
         $html = sprintf('<div style="%s">', self::CSS['poll']);
-        $html .= sprintf('<p style="%s">%s</p>', self::CSS['poll_t'], htmlspecialchars($title, ENT_QUOTES));
+        $html .= sprintf('<p style="%s">%s</p>', self::CSS['poll_t'], e($title));
 
         foreach ($poll->querySelectorAll(self::SELECTORS['POLL_OPTION']) as $opt) {
             $percent = $this->getPlaintext($opt, self::SELECTORS['POLL_PERCENT']);
             $text = $this->getPlaintext($opt, self::SELECTORS['POLL_TEXT']);
 
-            $pct = max(0, min(100, (int) str_replace('%', '', $percent)));
+            $pct = max(0, min(100, (int) round((float) str_replace(['%', ','], ['', '.'], $percent))));
             $filled = (int) round($pct / 5);
             $bar = '[' . str_repeat('#', $filled) . str_repeat('.', 20 - $filled) . ']';
 
             $html .= sprintf('<div style="%s">', self::CSS['poll_o']);
-            $html .= sprintf('<b>%d%%</b> %s<br />', $pct, htmlspecialchars($text, ENT_QUOTES));
+            $html .= sprintf('<b>%d%%</b> %s<br />', $pct, e($text));
             $html .= sprintf('<code>%s</code>', $bar);
             $html .= '</div>';
         }
 
         $footer = [];
 
-        $voters = htmlspecialchars($this->getPlaintext($messageDiv, self::SELECTORS['VOTERS']), ENT_QUOTES);
+        $voters = e($this->getPlaintext($messageDiv, self::SELECTORS['VOTERS']));
         if ($voters !== '') {
             $footer[] = $voters . ' voters';
         }
@@ -1082,10 +1101,10 @@ CSS,
         return ['html' => $html, 'context' => $context];
     }
 
-/**
- * @param array{title: string, author: string, hashtags: list<string>} $context
- * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
- */
+    /**
+     * @param array{title: string, author: string, hashtags: list<string>} $context
+     * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
+     */
     private function processLinkPreview(\Dom\Element $messageDiv, array $context): array
     {
         $preview = $messageDiv->querySelector(self::SELECTORS['LINK_PREVIEW']);
@@ -1099,33 +1118,33 @@ CSS,
             $style = $el->getAttribute('style') ?? '';
             $bg = extract_css_background_image($style);
             if ($bg !== null) {
-                $img = sprintf('<img src="%s" />', $bg);
+                $img = sprintf('<img src="%s" />', e($bg));
             }
         }
 
-        $title = htmlspecialchars($this->getPlaintext($preview, self::SELECTORS['LINK_PREVIEW_TITLE']), ENT_QUOTES);
-        $site = htmlspecialchars($this->getPlaintext($preview, self::SELECTORS['LINK_PREVIEW_SITE']), ENT_QUOTES);
-        $desc = htmlspecialchars($this->getPlaintext($preview, self::SELECTORS['LINK_PREVIEW_DESC']), ENT_QUOTES);
-        $previewHref = $preview->getAttribute('href') ?? '';
+        $title = e($this->getPlaintext($preview, self::SELECTORS['LINK_PREVIEW_TITLE']));
+        $site = e($this->getPlaintext($preview, self::SELECTORS['LINK_PREVIEW_SITE']));
+        $desc = e($this->getPlaintext($preview, self::SELECTORS['LINK_PREVIEW_DESC']));
+        $previewHref = e($preview->getAttribute('href') ?? '');
 
         return [
-        'html' => sprintf(
-            '<blockquote><a href="%s">%s</a><br /><a href="%s">%s - %s</a><br />%s</blockquote>',
-            $previewHref,
-            $img,
-            $previewHref,
-            $title,
-            $site,
-            $desc
-        ),
-        'context' => $context,
+            'html' => sprintf(
+                '<blockquote><a href="%s">%s</a><br /><a href="%s">%s - %s</a><br />%s</blockquote>',
+                $previewHref,
+                $img,
+                $previewHref,
+                $title,
+                $site,
+                $desc
+            ),
+            'context' => $context,
         ];
     }
 
-/**
- * @param array{title: string, author: string, hashtags: list<string>} $context
- * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
- */
+    /**
+     * @param array{title: string, author: string, hashtags: list<string>} $context
+     * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
+     */
     private function processAttachment(\Dom\Element $messageDiv, array $context): array
     {
         if ($context['title'] === '') {
@@ -1134,18 +1153,18 @@ CSS,
 
         $out = 'File attachments:<br />';
         foreach ($messageDiv->querySelectorAll(self::SELECTORS['DOCUMENT']) as $doc) {
-            $docTitle = htmlspecialchars($this->getPlaintext($doc, self::SELECTORS['DOCUMENT_TITLE']), ENT_QUOTES);
-            $docExtra = htmlspecialchars($this->getPlaintext($doc, self::SELECTORS['DOCUMENT_EXTRA']), ENT_QUOTES);
+            $docTitle = e($this->getPlaintext($doc, self::SELECTORS['DOCUMENT_TITLE']));
+            $docExtra = e($this->getPlaintext($doc, self::SELECTORS['DOCUMENT_EXTRA']));
             $out .= sprintf('%s - %s<br />', $docTitle, $docExtra);
         }
 
         return ['html' => $out, 'context' => $context];
     }
 
-/**
- * @param array{title: string, author: string, hashtags: list<string>} $context
- * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
- */
+    /**
+     * @param array{title: string, author: string, hashtags: list<string>} $context
+     * @return array{html: string, context: array{title: string, author: string, hashtags: list<string>}}
+     */
     private function processLocation(\Dom\Element $messageDiv, array $context): array
     {
         if ($context['title'] === '') {
@@ -1160,8 +1179,8 @@ CSS,
         }
 
         $style = $el->getAttribute('style') ?? '';
-        $linkHref = $link->getAttribute('href') ?? '';
-        $imgSrc = extract_css_background_image($style) ?? '';
+        $linkHref = e($link->getAttribute('href') ?? '');
+        $imgSrc = e(extract_css_background_image($style) ?? '');
 
         return ['html' => sprintf('<a href="%s"><img src="%s" /></a>', $linkHref, $imgSrc), 'context' => $context];
     }
@@ -1169,17 +1188,17 @@ CSS,
     /**
      * @return array{html: string, tags: list<string>}
      */
-    private function extractHashtags(string $html): array
+    private function extractHashtags(string $html, bool $remove): array
     {
         $tags = [];
 
         $html = preg_replace_callback(
             '/<a\s[^>]*href="\?q=%23[^"]*"[^>]*>(.*?)<\/a>/is',
-            function (array $m) use (&$tags): string {
+            function (array $m) use (&$tags, $remove): string {
                 $text = trim(strip_tags($m[1]));
                 if ($text !== '' && $text[0] === '#') {
                     $tags[] = mb_substr($text, 1, encoding: 'UTF-8');
-                    return '';
+                    return $remove === true ? '' : $m[0];
                 }
                 return $m[0];
             },
@@ -1192,8 +1211,8 @@ CSS,
         $html = preg_replace('/\s*(?:<br\s*\/?>)+\s*$/i', '', $html) ?? $html;
 
         return [
-        'html' => $html,
-        'tags' => array_values(array_unique($tags))
+            'html' => $html,
+            'tags' => $remove === true ? array_values(array_unique($tags)) : [],
         ];
     }
 
@@ -1260,15 +1279,16 @@ CSS,
 
         if ($hasContent === false) {
             $item['title'] = $title;
-            $item['content'] = $this->renderUnsupported($item['uri'] ?? '#', $stubLabel);
+            $item['content'] = $this->renderUnsupported((string) ($item['uri'] ?? '#'), $stubLabel);
         } else {
-            $stub = $this->renderUnsupported($item['uri'] ?? '#', $stubLabel);
-            if (preg_match('/(<br\s*\/?>\s*){2,}\s*<\/div>\s*$/i', $item['content']) === 1) {
-                $item['content'] = preg_replace('/\s*<\/div>\s*$/', $stub . '</div>', $item['content']) ?? $item['content'];
-            } elseif (preg_match('/<br\s*\/?>\s*<\/div>\s*$/i', $item['content']) === 1) {
-                $item['content'] = preg_replace('/\s*<\/div>\s*$/', '<br />' . $stub . '</div>', $item['content']) ?? $item['content'];
+            $stub = $this->renderUnsupported((string) ($item['uri'] ?? '#'), $stubLabel);
+            $content = (string) ($item['content'] ?? '');
+            if (preg_match('/(<br\s*\/?>\s*){2,}\s*<\/div>\s*$/i', $content) === 1) {
+                $item['content'] = preg_replace('/\s*<\/div>\s*$/', $stub . '</div>', $content) ?? $content;
+            } elseif (preg_match('/<br\s*\/?>\s*<\/div>\s*$/i', $content) === 1) {
+                $item['content'] = preg_replace('/\s*<\/div>\s*$/', '<br />' . $stub . '</div>', $content) ?? $content;
             } else {
-                $item['content'] = preg_replace('/\s*<\/div>\s*$/', '<br /><br />' . $stub . '</div>', $item['content']) ?? $item['content'];
+                $item['content'] = preg_replace('/\s*<\/div>\s*$/', '<br /><br />' . $stub . '</div>', $content) ?? $content;
             }
         }
     }
@@ -1293,8 +1313,8 @@ CSS,
             '<blockquote style="%s"><div style="%s">%s</div><a href="%s" style="%s"><b>View in Telegram</b></a></blockquote>',
             self::CSS['unsup_wrap'],
             self::CSS['unsup_label'],
-            $label,
-            $uri,
+            e($label),
+            e($uri),
             self::CSS['unsup_btn']
         );
     }
@@ -1315,18 +1335,10 @@ CSS,
         $html = preg_replace('/[\x{00A0}\x{1680}\x{2000}-\x{200A}\x{202F}\x{205F}\x{3000}]/u', ' ', $html) ?? $html;
         $html = strip_invisible_unicode($html);
 
-        $normalized = \Normalizer::normalize($html, \Normalizer::FORM_KD);
-        if ($normalized !== false) {
-            $html = $normalized;
-        }
-
         $html = preg_replace_callback(
             '/href\s*=\s*["\'](https?:\/\/[^"\']+)["\']/i',
             function (array $m): string {
-                $url = preg_replace('/[?&](utm_\w+|fbclid|gclid|yclid|dclid|tg_rhash)=[^&]*/', '', $m[1]) ?? $m[1];
-                $url = preg_replace('/\?$/', '', $url) ?? $url;
-
-                return sprintf('href="%s"', $url);
+                return sprintf('href="%s"', $this->stripTrackingParams($m[1]));
             },
             $html
         ) ?? $html;
@@ -1334,12 +1346,40 @@ CSS,
         return preg_replace('/ {2,}/', ' ', $html) ?? $html;
     }
 
+    private function stripTrackingParams(string $url): string
+    {
+        $fragment = '';
+        $hashPos = strpos($url, '#');
+        if ($hashPos !== false) {
+            $fragment = substr($url, $hashPos);
+            $url = substr($url, 0, $hashPos);
+        }
+
+        $qPos = strpos($url, '?');
+        if ($qPos === false) {
+            return $url . $fragment;
+        }
+
+        $base = substr($url, 0, $qPos);
+        $query = substr($url, $qPos + 1);
+        if ($query === '') {
+            return $base . $fragment;
+        }
+
+        $separator = str_contains($query, '&amp;') === true ? '&amp;' : '&';
+        $kept = [];
+        foreach (explode($separator, $query) as $param) {
+            $key = explode('=', $param, 2)[0];
+            if (preg_match('/^(?:utm_\w+|fbclid|gclid|yclid|dclid|tg_rhash)$/', $key) === 0) {
+                $kept[] = $param;
+            }
+        }
+
+        return $base . ($kept !== [] ? '?' . implode($separator, $kept) : '') . $fragment;
+    }
+
     private function sanitizeContent(string $html): string
     {
-        $html = preg_replace('/\s+on\w+\s*=\s*"[^"]*"/i', '', $html) ?? $html;
-        $html = preg_replace('/\s+on\w+\s*=\s*\'[^\']*\'/i', '', $html) ?? $html;
-        $html = preg_replace('/\s+on\w+\s*=\s*[^\s>]+/i', '', $html) ?? $html;
-
         $html = preg_replace_callback(
             '/(href|src)\s*=\s*["\']([^"\']*)["\']/i',
             function (array $m): string {
@@ -1349,8 +1389,16 @@ CSS,
                     return sprintf('%s="#"', $m[1]);
                 }
 
-                if (str_starts_with($url, '?') === true || str_starts_with($url, '/') === true) {
+                if (str_starts_with($url, '//') === true) {
+                    return sprintf('%s="https:%s"', $m[1], $url);
+                }
+
+                if (str_starts_with($url, '?') === true) {
                     return sprintf('%s="%s/s/%s%s"', $m[1], self::URI, $this->getNormalizedUsername(), $url);
+                }
+
+                if (str_starts_with($url, '/') === true) {
+                    return sprintf('%s="%s%s"', $m[1], self::URI, $url);
                 }
 
                 return sprintf('%s="%s"', $m[1], $url);
@@ -1358,19 +1406,17 @@ CSS,
             $html
         ) ?? $html;
 
+        $html = preg_replace('/<\/?tg-spoiler>/i', '', $html) ?? $html;
+        $html = strip_tags($html, self::ALLOWED_TAGS);
+        $html = break_annoying_html_tags($html);
+
         $html = preg_replace('/\s+(class|id|data-[\w-]+)\s*=\s*["\'][^"\']*["\']/i', '', $html) ?? $html;
         $html = preg_replace('/\sexpandable(?=[\s>])/i', '', $html) ?? $html;
 
         $html = preg_replace_callback(
             '/\s+style\s*=\s*["\']([^"\']*)["\']/i',
             function (array $m): string {
-                $val = preg_replace('/expression\s*\(/i', '', $m[1]) ?? $m[1];
-                $val = preg_replace('/javascript\s*:/i', '', $val) ?? $val;
-                $val = preg_replace('/vbscript\s*:/i', '', $val) ?? $val;
-                $val = preg_replace('/behavior\s*:/i', '', $val) ?? $val;
-                $val = preg_replace('/@import\b/i', '', $val) ?? $val;
-                $val = preg_replace('/url\s*\(\s*["\']?\s*javascript:/i', 'url(', $val) ?? $val;
-                $val = trim($val);
+                $val = sanitize_inline_css($m[1]);
                 if ($val === '') {
                     return '';
                 }
@@ -1379,12 +1425,15 @@ CSS,
             $html
         ) ?? $html;
 
-        $html = preg_replace('/<\/?tg-spoiler>/i', '', $html) ?? $html;
-        $html = strip_tags($html, self::ALLOWED_TAGS);
-
-        $html = preg_replace(
+        $html = preg_replace_callback(
             '/<blockquote(\s[^>]*)?>/i',
-            sprintf('<blockquote$1 style="%s">', self::CSS['quote']),
+            function (array $m): string {
+                $attrs = $m[1] ?? '';
+                if (preg_match('/\sstyle\s*=/i', $attrs) === 1) {
+                    return $m[0];
+                }
+                return sprintf('<blockquote%s style="%s">', $attrs, self::CSS['quote']);
+            },
             $html
         ) ?? $html;
 
@@ -1428,7 +1477,10 @@ CSS,
     private function urlToDataUri(string $url): string
     {
         $embedMaxSize = $this->getOption('embed_max_size');
-        if ($embedMaxSize === null || $embedMaxSize === '') {
+        if (is_string($embedMaxSize) === false && is_int($embedMaxSize) === false && is_float($embedMaxSize) === false) {
+            $embedMaxSize = '32m';
+        }
+        if ($embedMaxSize === '') {
             $embedMaxSize = '32m';
         }
         $maxSize = \media_embed_parse_size($embedMaxSize);
@@ -1450,12 +1502,8 @@ CSS,
     /**
      * @param array<string, mixed> $item
      */
-    private function isBlocked(array $item, \Dom\Element $message): bool
+    private function isBlocked(array $item, string $plain): bool
     {
-        if ($this->isAd($message) === true) {
-            return true;
-        }
-
         if (
             $this->getInput('hide_external_links') === true
             && $this->hasExternalTelegramLinks($item) === true
@@ -1463,49 +1511,22 @@ CSS,
             return true;
         }
 
-        $haystack = $this->buildSearchHaystack($item);
-
-        $exclude = trim($this->getInput('exclude_keywords') ?? '');
-        if ($exclude !== '' && matches_keyword_rules($haystack, $exclude) === true) {
+        $exclude = trim((string) ($this->getInput('exclude_keywords') ?? ''));
+        if ($exclude !== '' && matches_keyword_rules($plain, $exclude) === true) {
             return true;
         }
 
-        $include = trim($this->getInput('include_keywords') ?? '');
-        if ($include !== '' && matches_keyword_rules($haystack, $include) === false) {
+        $include = trim((string) ($this->getInput('include_keywords') ?? ''));
+        if ($include !== '' && matches_keyword_rules($plain, $include) === false) {
             return true;
         }
 
         return false;
-    }
-
-    /**
-     * @param array<string, mixed> $item
-     */
-    private function buildSearchHaystack(array $item): string
-    {
-        return mb_strtolower(
-            trim(($item['title'] ?? '') . ' ' . strip_tags($item['content'] ?? '')),
-            'UTF-8'
-        );
     }
 
     private function isAd(\Dom\Element $message): bool
     {
-        foreach ($message->querySelectorAll(self::SELECTORS['ANY_WITH_CLASS']) as $el) {
-            if (str_contains($el->getAttribute('class') ?? '', 'sponsored') === true) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * @param array<string, mixed> $item
-     */
-    private function isShortPost(array $item): bool
-    {
-        $plain = trim(($item['title'] ?? '') . ' ' . strip_tags($item['content'] ?? ''));
-        return mb_strlen($plain, 'UTF-8') <= self::SHORT_POST_MAX_LENGTH;
+        return $message->querySelector('[class*="sponsored"]') !== null;
     }
 
     /**
@@ -1514,27 +1535,22 @@ CSS,
     private function hasExternalTelegramLinks(array $item): bool
     {
         $currentUsername = strtolower($this->getNormalizedUsername());
-        $content = ($item['content'] ?? '') . ' ' . ($item['title'] ?? '');
+        $content = (string) ($item['content'] ?? '') . ' ' . (string) ($item['title'] ?? '');
 
         $urlRe = '/(?:https?:\/\/)?(?:t\.me|telegram\.me)\/(?:s\/)?([a-zA-Z0-9_]{5,32})(?:\/\d+)?/i';
+        $mentionRe = '/(?<![\w.])@([a-zA-Z0-9_]{5,32})\b/';
 
-        if (preg_match_all($urlRe, $content, $matches, PREG_SET_ORDER) > 0) {
+        foreach ([$urlRe, $mentionRe] as $pattern) {
+            if (preg_match_all($pattern, $content, $matches, PREG_SET_ORDER) === false) {
+                continue;
+            }
+
             foreach ($matches as $m) {
                 $username = strtolower($m[1]);
-                if (
-                    $username !== $currentUsername
-                    && in_array($username, self::TELEGRAM_SPECIAL_PAGES, true) === false
-                ) {
-                    return true;
+                if ($username === '' || $username === $currentUsername) {
+                    continue;
                 }
-            }
-        }
-
-        $mentionRe = '/@([a-zA-Z0-9_]{5,32})\b/';
-
-        if (preg_match_all($mentionRe, $content, $matches, PREG_SET_ORDER) > 0) {
-            foreach ($matches as $m) {
-                if (strtolower($m[1]) !== $currentUsername) {
+                if (in_array($username, self::TELEGRAM_SPECIAL_PAGES, true) === false) {
                     return true;
                 }
             }
@@ -1545,12 +1561,11 @@ CSS,
 
     private function extractChannelIcon(\Dom\HTMLDocument $dom): string
     {
-        foreach ($dom->querySelectorAll(self::SELECTORS['META_TAGS']) as $meta) {
-            if ($meta->getAttribute('property') === 'og:image') {
-                $content = trim($meta->getAttribute('content') ?? '');
-                if ($content !== '') {
-                    return $content;
-                }
+        $meta = $dom->querySelector('meta[property="og:image"]');
+        if ($meta !== null) {
+            $content = trim($meta->getAttribute('content') ?? '');
+            if ($content !== '') {
+                return $content;
             }
         }
 

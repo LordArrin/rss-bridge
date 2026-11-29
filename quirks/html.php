@@ -190,9 +190,23 @@ function break_annoying_html_tags(string $html, bool $allowVideoEmbeds = false):
         $html
     );
 
-    $html = (string) preg_replace(
-        '#\b(href|src)\s*=\s*(?:"[^"]*javascript:[^"]*"|\'[^\']*javascript:[^\']*\'|[^\s>"\']*javascript:[^\s>"\']*)#i',
-        '$1="about:blank"',
+    $html = (string) preg_replace_callback(
+        '#\b(href|src)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>"\']+))#i',
+        function (array $m): string {
+            $value = $m[2] ?? '';
+            if ($value === '' && isset($m[3]) === true) {
+                $value = $m[3];
+            }
+            if ($value === '' && isset($m[4]) === true) {
+                $value = $m[4];
+            }
+            $decoded = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $decoded = preg_replace('/[\x00-\x20\x7F]+/u', '', $decoded) ?? $decoded;
+            if (preg_match('/^(?:javascript|vbscript):/i', $decoded) === 1) {
+                return $m[1] . '="about:blank"';
+            }
+            return $m[0];
+        },
         $html
     );
 
@@ -305,12 +319,11 @@ function sanitize_inline_css(string $css): string
 {
     // Remove IE expression() hacks
     $css = (string) preg_replace('/expression\s*\(/i', 'blocked(', $css);
-    // Remove behavior: url(...)
+     // Remove behavior: url(...)
     $css = (string) preg_replace('/behavior\s*:\s*url\s*\(/i', 'blocked:', $css);
-    // Remove @import
-    $css = (string) preg_replace('/@import/i', '', $css);
-    // Remove javascript: inside url()
-    $css = (string) preg_replace('/url\s*\(\s*["\']?\s*javascript:/i', 'url("about:blank")', $css);
+    $css = (string) preg_replace('/@import/i', 'blocked-import', $css);
+     // Remove javascript: inside url()
+    $css = (string) preg_replace('/url\s*\(\s*["\']?\s*(?:javascript|vbscript):/i', 'url("about:blank")', $css);
 
     return trim($css);
 }

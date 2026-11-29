@@ -15,9 +15,17 @@ final class PawchiveBridge extends BridgeAbstract
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 3600;
 
-    public const API_PREFIX = 'api/v1/';
+    private const string API_PREFIX = 'api/v1/';
+    private const string API_HOST = 'pawchive.pw';
 
-    public const PARAMETERS = [[
+    private const int PAGE_SIZE = 50;
+    private const int MAX_PAGES = 10;
+    private const int MAX_POSTS = 200;
+    private const int DEFAULT_POST_LIMIT = 10;
+    private const int MIN_QUERY_LENGTH = 3;
+    private const int THUMBNAILS_NEGATIVE_TTL = 300;
+
+    public const PARAMETERS = ['' => [
         'service' => [
             'name' => 'Content service',
             'type' => 'list',
@@ -33,7 +41,8 @@ final class PawchiveBridge extends BridgeAbstract
         'q' => [
             'name' => 'Search query',
             'type' => 'text',
-            'required' => false
+            'required' => false,
+            'title' => 'Search query, at least 3 characters long'
         ],
         'limit' => self::LIMIT,
         'hide_videos' => [
@@ -48,13 +57,32 @@ final class PawchiveBridge extends BridgeAbstract
             'title' => 'Skip posts without media (text-only posts will be hidden)',
             'defaultValue' => false,
         ],
+        'include_keywords' => [
+            'name' => 'Include keywords',
+            'type' => 'text',
+            'required' => false,
+            'title' => <<<'TXT'
+Show ONLY posts whose title matches.
+Comma-separated rules act as OR; "+" inside a rule joins words with AND.
+Example: "episode, new+chapter" keeps posts with "episode" OR both "new" and "chapter".
+TXT,
+        ],
+        'exclude_keywords' => [
+            'name' => 'Exclude keywords',
+            'type' => 'text',
+            'required' => false,
+            'title' => <<<'TXT'
+Hide posts whose title matches. Same syntax as Include keywords.
+Applied AFTER Include: a post must first match Include (if set), then survive Exclude.
+TXT,
+        ],
     ]];
 
     protected const LIMIT = [
         'name' => 'Limit',
         'type' => 'number',
         'required' => false,
-        'defaultValue' => 10,
+        'defaultValue' => self::DEFAULT_POST_LIMIT,
         'title' => 'Maximum number of posts to fetch',
     ];
 
@@ -128,70 +156,81 @@ final class PawchiveBridge extends BridgeAbstract
         'embed',
         'applet',
         'noscript',
+        'svg',
+        'math',
+        'base',
+        'template',
     ];
 
-    private const array SANITIZE_ATTRIBUTES_TO_KEEP = [
-        'title',
-        'href',
-        'src',
-        'alt',
-        'style',
-        'class',
-        'id',
-        'width',
-        'height',
-        'controls',
-        'poster',
-        'type',
-        'target',
-        'rel',
-        'loading',
-        'decoding',
-        'srcset',
-        'sizes',
-        'data-src',
-        'data-srcset',
-        'data-lazy-src',
-        'data-orig-file',
-        'autoplay',
-        'loop',
-        'muted',
-        'playsinline',
-        'preload',
+    private const array SANITIZE_ATTRIBUTES = [
+        'a' => ['href', 'title', 'target', 'rel'],
+        'img' => ['src', 'alt', 'title', 'width', 'height', 'style', 'srcset', 'sizes', 'loading', 'decoding'],
+        'video' => ['controls', 'poster', 'width', 'height', 'preload', 'loop', 'muted', 'autoplay', 'playsinline', 'style'],
+        'audio' => ['controls', 'src', 'preload', 'loop', 'muted', 'style'],
+        'source' => ['src', 'type', 'srcset', 'sizes'],
+        'p' => ['class', 'id', 'style'],
+        'div' => ['class', 'id', 'style'],
+        'span' => ['class', 'id', 'style'],
+        'h1' => ['class', 'id', 'style'],
+        'h2' => ['class', 'id', 'style'],
+        'h3' => ['class', 'id', 'style'],
+        'h4' => ['class', 'id', 'style'],
+        'h5' => ['class', 'id', 'style'],
+        'h6' => ['class', 'id', 'style'],
+        'b' => ['style'],
+        'i' => ['style'],
+        'u' => ['style'],
+        's' => ['style'],
+        'em' => ['style'],
+        'strong' => ['style'],
+        'small' => ['style'],
+        'sub' => ['style'],
+        'sup' => ['style'],
+        'del' => ['style'],
+        'ins' => ['style'],
+        'mark' => ['style'],
+        'code' => ['style'],
+        'pre' => ['style'],
+        'blockquote' => ['style'],
+        'ul' => ['style'],
+        'ol' => ['style'],
+        'li' => ['style'],
+        'table' => ['style'],
+        'thead' => ['style'],
+        'tbody' => ['style'],
+        'tr' => ['style'],
+        'td' => ['style', 'colspan', 'rowspan'],
+        'th' => ['style', 'colspan', 'rowspan'],
+        'figure' => ['style'],
+        'figcaption' => ['style'],
     ];
 
     public const CONFIGURATION = [
         'session' => [
-            'required' => true,
+            'required' => false,
         ],
     ];
 
-    private const array DOMAINS = ['pawchive.pw'];
-    private const string CACHE_KEY_ACTIVE_DOMAIN = 'active_domain';
     private const string CACHE_KEY_THUMBNAILS_AVAILABLE = 'thumbnails_available';
 
     private ?string $author = null;
     private ?string $authorAvatarUrl = null;
 
-    /** @var array<string, string> */
-    private array $mimeCache = [];
-
-    private ?string $activeDomainHost = null;
-
     public function getIcon(): string
     {
-        $icon = $this->authorAvatarUrl ?? parent::getIcon();
-
-        return $this->normalizeUrls($icon);
+        return $this->authorAvatarUrl ?? parent::getIcon();
     }
 
     public function getURI(): string
     {
-        $service = $this->getInput('service');
-        $user = $this->getInput('user');
-        $uri = $this->baseURI() . $service . '/user/' . $user;
+        $service = (string) $this->getInput('service');
+        $user = (string) $this->getInput('user');
 
-        return $this->normalizeUrls($uri);
+        if ($service === '' || $user === '') {
+            return parent::getURI();
+        }
+
+        return $this->baseUri() . $service . '/user/' . $user;
     }
 
     public function getName(): string
@@ -199,126 +238,157 @@ final class PawchiveBridge extends BridgeAbstract
         return $this->author ?? parent::getName();
     }
 
+    /**
+     * @param mixed $url
+     * @return array<string, string>|null
+     */
+    public function detectParameters(mixed $url): ?array
+    {
+        if (is_string($url) === false) {
+            return null;
+        }
+
+        $re = '~^https?://(?:www\.)?' . preg_quote(self::API_HOST, '~') . '/(fanbox|patreon)/user/(\d+)(?:/post/\d+)?/?$~i';
+        if (preg_match($re, $url, $m) !== 1) {
+            return null;
+        }
+
+        return ['service' => strtolower($m[1]), 'user' => $m[2]];
+    }
+
     public function collectData(): void
     {
-        $service = $this->getInput('service');
-        $userId = (string)$this->getInput('user');
+        $service = (string) $this->getInput('service');
+        $userId = (string) $this->getInput('user');
         $userPath = '/user/' . $userId;
 
-        $profile = $this->getJson("{$userPath}/profile");
-        $this->author = $profile['name'] ?? 'Unknown';
-        $this->authorAvatarUrl = $this->getAvatarUrl($service, $userId);
+        $profile = $this->getJson($userPath . '/profile');
+        $this->author = (string) ($profile['name'] ?? 'Unknown');
+        $this->authorAvatarUrl = $this->baseUri() . 'icons/' . $service . '/' . $userId;
 
         $queryParams = [];
-        $q = $this->getInput('q');
-
-        if ($q !== null && $q !== '') {
+        $q = trim((string) ($this->getInput('q') ?? ''));
+        if ($q !== '') {
+            if (mb_strlen($q, 'UTF-8') < self::MIN_QUERY_LENGTH) {
+                throwClientException(sprintf('Search query must be at least %d characters long.', self::MIN_QUERY_LENGTH));
+            }
             $queryParams['q'] = $q;
         }
 
-        $queryString = $queryParams !== [] ? '?' . http_build_query($queryParams) : '';
-
-        $json = $this->getJson("{$userPath}{$queryString}");
-
-        $hideAttachments = (bool)$this->getInput('hide_videos');
-        $hideEmpty = (bool)$this->getInput('hide_empty');
-        $limit = $this->getInput('limit');
+        $hideAttachments = (bool) $this->getInput('hide_videos');
+        $hideEmpty = (bool) $this->getInput('hide_empty');
+        $limit = max(1, min(self::MAX_POSTS, (int) ($this->getInput('limit') ?? self::DEFAULT_POST_LIMIT)));
+        $include = trim((string) ($this->getInput('include_keywords') ?? ''));
+        $exclude = trim((string) ($this->getInput('exclude_keywords') ?? ''));
 
         $count = 0;
+        $seenUids = [];
 
-        foreach ($json as $post) {
-            if ($hideEmpty === true && $this->hasMedia($post) === false) {
-                continue;
+        for ($page = 0; $page < self::MAX_PAGES; $page++) {
+            $params = $queryParams;
+            $offset = $page * self::PAGE_SIZE;
+            if ($offset > 0) {
+                $params['o'] = $offset;
+            }
+            $queryString = $params !== [] ? '?' . http_build_query($params) : '';
+
+            $posts = $this->getJson($userPath . $queryString);
+            if ($posts === []) {
+                break;
             }
 
-            $this->items[] = $this->createItem($post, $hideAttachments);
-            $count++;
+            $newOnPage = 0;
 
-            if ($limit !== null && $count >= $limit) {
+            foreach ($posts as $post) {
+                if ($hideEmpty === true && $this->hasMedia($post) === false) {
+                    continue;
+                }
+
+                $postTitle = $this->sanitizeText((string) ($post['title'] ?? ''));
+                if ($postTitle === '') {
+                    $postId = $post['id'] ?? null;
+                    $postTitle = $postId !== null ? 'Post ' . $postId : 'Post ?';
+                }
+                if ($this->isTitleFiltered($postTitle, $include, $exclude) === true) {
+                    continue;
+                }
+
+                $item = $this->createItem($post, $hideAttachments);
+                $uid = (string) ($item['uid'] ?? '');
+                if ($uid !== '' && isset($seenUids[$uid]) === true) {
+                    continue;
+                }
+                $seenUids[$uid] = true;
+                $newOnPage++;
+
+                $this->items[] = $item;
+                $count++;
+
+                if ($count >= $limit) {
+                    break 2;
+                }
+            }
+
+            if ($newOnPage === 0 || count($posts) < self::PAGE_SIZE) {
                 break;
             }
         }
     }
 
-    private function getActiveDomainHost(): string
+    private function baseUri(): string
     {
-        if ($this->activeDomainHost === null) {
-            $cached = $this->loadCacheValue(self::CACHE_KEY_ACTIVE_DOMAIN);
-            $this->activeDomainHost = match (true) {
-                is_string($cached) && in_array($cached, self::DOMAINS, true) === true => $cached,
-                default => self::DOMAINS[0],
-            };
-        }
-
-        return $this->activeDomainHost;
+        return self::URI;
     }
 
-    private function setActiveDomainHost(string $host): void
+    private function fileBase(): string
     {
-        $this->activeDomainHost = $host;
-        $this->saveCacheValue(self::CACHE_KEY_ACTIVE_DOMAIN, $host, self::CACHE_TIMEOUT);
+        return 'https://file.' . self::API_HOST;
     }
 
-    private function baseURI(): string
+    private function thumbnailBase(): string
     {
-        return 'https://' . $this->getActiveDomainHost() . '/';
-    }
-
-    private function getFileDomain(): string
-    {
-        return 'https://file.' . $this->getActiveDomainHost();
-    }
-
-    private function getThumbnailDomain(): string
-    {
-        return 'https://img.' . $this->getActiveDomainHost();
+        return 'https://img.' . self::API_HOST;
     }
 
     private function getFileUrl(string $path, ?string $filename = null): string
     {
-        $url = $this->getFileDomain() . '/data' . $path;
+        $url = $this->fileBase() . '/data' . $path;
 
-        return $filename !== null ? $url . '?f=' . urlencode($filename) : $url;
+        return $filename !== null ? $url . '?f=' . rawurlencode($filename) : $url;
     }
 
     private function getThumbnailUrl(string $path): string
     {
-        return $this->getThumbnailDomain() . '/thumbnail/data' . $path;
+        return $this->thumbnailBase() . '/thumbnail/data' . $path;
     }
 
-    private function getAvatarUrl(string $service, string $userId): string
+    private function resolveRelativeUrls(\Dom\Element $root): void
     {
-        return $this->baseURI() . 'icons/' . $service . '/' . $userId;
-    }
+        $base = rtrim($this->baseUri(), '/');
+        $fileBase = $this->fileBase();
 
-    private function normalizeUrls(string $content): string
-    {
-        $activeHost = $this->getActiveDomainHost();
+        foreach ($root->querySelectorAll('[href],[src]') as $el) {
+            foreach (['href', 'src'] as $attribute) {
+                $value = $el->getAttribute($attribute);
+                if ($value === null || $value === '') {
+                    continue;
+                }
 
-        foreach (self::DOMAINS as $host) {
-            if ($host !== $activeHost) {
-                $content = str_replace('https://file.' . $host, 'https://file.' . $activeHost, $content);
-                $content = str_replace('https://img.' . $host, 'https://img.' . $activeHost, $content);
-                $content = str_replace('https://' . $host, 'https://' . $activeHost, $content);
+                if (str_starts_with($value, '//') === true) {
+                    $el->setAttribute($attribute, 'https:' . $value);
+                    continue;
+                }
+
+                if (str_starts_with($value, '/data/') === true) {
+                    $el->setAttribute($attribute, $fileBase . $value);
+                    continue;
+                }
+
+                if (str_starts_with($value, '/') === true) {
+                    $el->setAttribute($attribute, $base . $value);
+                }
             }
         }
-
-        return $content;
-    }
-
-    private function resolveRelativeUrls(string $html): string
-    {
-        if ($html === '') {
-            return '';
-        }
-
-        $base = rtrim($this->baseURI(), '/');
-        $fileBase = $this->getFileDomain();
-
-        $html = (string)preg_replace('/\b(src|href)="(\/data\/[^"]+)"/i', '$1="' . $fileBase . '$2"', $html);
-        $html = (string)preg_replace('/\b(src|href)="(\/(?!\/)[^"]+)"/i', '$1="' . $base . '$2"', $html);
-
-        return $html;
     }
 
     private function cleanFilename(?string $filename): ?string
@@ -327,28 +397,22 @@ final class PawchiveBridge extends BridgeAbstract
             return null;
         }
 
-        $clean = (string)preg_replace('/[^\x20-\x7E]/', '', $filename);
-        return trim($clean);
+        return trim(preg_replace('/[\x00-\x1F\x7F]/', '', $filename) ?? $filename);
     }
 
     private function cleanPath(string $path): string
     {
-        return trim((string)preg_replace('/[^\x20-\x7E]/', '', $path));
+        return trim(preg_replace('/[\x00-\x1F\x7F]/', '', $path) ?? $path);
     }
 
     private function getMimeType(string $filename): string
     {
-        $ext = $this->getExtension($filename);
-
-        return $this->mimeCache[$ext] ??= self::MIME_TYPES[$ext] ?? 'application/octet-stream';
+        return self::MIME_TYPES[$this->getExtension($filename)] ?? 'application/octet-stream';
     }
 
     private function getExtension(string $filename): string
     {
-        $cleanFilename = (string)preg_replace('/[^\x20-\x7E]/', '', $filename);
-        $cleanFilename = trim($cleanFilename);
-
-        return strtolower(trim(pathinfo($cleanFilename, PATHINFO_EXTENSION)));
+        return strtolower(pathinfo($filename, PATHINFO_EXTENSION));
     }
 
     private function isImageByExtension(string $filename): bool
@@ -361,92 +425,92 @@ final class PawchiveBridge extends BridgeAbstract
         return in_array($this->getExtension($filename), self::VIDEO_EXTENSIONS, true);
     }
 
-    private function isMediaByExtension(string $filename): bool
-    {
-        return match (true) {
-            $this->isImageByExtension($filename), $this->isVideoByExtension($filename) => true,
-            default => false,
-        };
-    }
-
     /**
      * @param array<string, mixed> $post
      */
     private function hasMedia(array $post): bool
     {
-        if (isset($post['file']['path']) === true && $post['file']['path'] !== '') {
-            $name = $post['file']['name'] ?? basename($post['file']['path']);
+        $file = $post['file'] ?? null;
+        if (is_array($file) === true && (string) ($file['path'] ?? '') !== '') {
+            return true;
+        }
 
-            if ($this->isMediaByExtension((string)$name) === true) {
-                return true;
+        $attachments = $post['attachments'] ?? null;
+        if (is_array($attachments) === true) {
+            foreach ($attachments as $attachment) {
+                if (is_array($attachment) === true && (string) ($attachment['path'] ?? '') !== '') {
+                    return true;
+                }
             }
         }
 
-        if (isset($post['attachments']) === true && is_array($post['attachments']) === true && $post['attachments'] !== []) {
-            foreach ($post['attachments'] as $file) {
-                if (isset($file['path']) === true && $file['path'] !== '') {
-                    $name = $file['name'] ?? basename($file['path']);
+        $embed = $post['embed'] ?? null;
+        if (is_array($embed) === true && (string) ($embed['url'] ?? '') !== '') {
+            return true;
+        }
 
-                    if ($this->isMediaByExtension((string)$name) === true) {
-                        return true;
-                    }
-                }
-            }
+        $poll = $post['poll'] ?? null;
+        if (is_array($poll) === true && $poll !== []) {
+            return true;
         }
 
         return false;
     }
 
-    private function cleanUnicodeCharacters(string $text): string
+    private function isTitleFiltered(string $title, string $include, string $exclude): bool
     {
-        $text = (string)preg_replace_callback(
-            '/[\x{10000}-\x{10FFFF}]/u',
-            static fn(): string => '',
-            $text
-        );
+        if ($include !== '' && matches_keyword_rules($title, $include) === false) {
+            return true;
+        }
 
-        return (string)preg_replace(
-            ['/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '/[\x{FFFE}\x{FEFF}]/u'],
-            '',
-            $text
-        );
+        if ($exclude !== '' && matches_keyword_rules($title, $exclude) === true) {
+            return true;
+        }
+
+        return false;
     }
 
-    private function formatUrlsInText(string $text): string
+    /**
+     * @param list<string> $filenames
+     */
+    private function processTextSegments(string $html, array $filenames): string
     {
-        $parts = preg_split('/(<[^>]+>)/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+        $parts = preg_split('/(<[^>]+>)/', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
         if ($parts === false) {
-            return $text;
+            return $html;
         }
 
         $inAnchor = false;
         $result = '';
-        $style = self::CSS['url-link'];
 
         foreach ($parts as $part) {
-            if (preg_match('/^<a\b/i', $part) === 1) {
-                $inAnchor = true;
-            } elseif (preg_match('/^<\/a>$/i', $part) === 1) {
-                $inAnchor = false;
-            } else {
-                $isNotAnchor = ($inAnchor === false);
-                $isNotEmpty = (trim($part) !== '');
-                $isNotTagStart = (str_starts_with(ltrim($part), '<') === false);
-
-                if ($isNotAnchor === true && $isNotEmpty === true && $isNotTagStart === true) {
-                    $part = (string)preg_replace_callback(
-                        '/(https?:\/\/[^\s<>\"]+)/i',
-                        static function (array $matches) use ($style): string {
-                            return sprintf(
-                                '<a href="%s" style="%s">%s</a>',
-                                htmlspecialchars($matches[1], ENT_QUOTES | ENT_HTML5),
-                                $style,
-                                htmlspecialchars($matches[1], ENT_QUOTES | ENT_HTML5)
-                            );
-                        },
-                        $part
-                    );
+            if (str_starts_with($part, '<') === true) {
+                if (preg_match('/^<a\b/i', $part) === 1) {
+                    $inAnchor = true;
+                } elseif (preg_match('/^<\/a\s*>/i', $part) === 1) {
+                    $inAnchor = false;
                 }
+                $result .= $part;
+                continue;
+            }
+
+            if ($part === '') {
+                continue;
+            }
+
+            foreach ($filenames as $filename) {
+                $part = preg_replace('/(?<![a-zA-Z0-9])' . preg_quote($filename, '/') . '(?![a-zA-Z0-9])/i', '', $part) ?? $part;
+            }
+
+            if ($inAnchor === false) {
+                $part = preg_replace_callback(
+                    '/https?:\/\/[^\s<>"]+/i',
+                    static function (array $m): string {
+                        $url = e($m[0]);
+                        return sprintf('<a href="%s" style="%s">%s</a>', $url, self::CSS['url-link'], $url);
+                    },
+                    $part
+                ) ?? $part;
             }
 
             $result .= $part;
@@ -457,42 +521,29 @@ final class PawchiveBridge extends BridgeAbstract
 
     private function sanitizeHtml(string $html): string
     {
-        if ($html === '') {
+        if (trim($html) === '') {
             return '';
         }
 
-        $html = $this->cleanUnicodeCharacters($html);
-
-        $dom = parseHtmlDocument('<div>' . $html . '</div>');
-
-        $wrapper = $dom->querySelector('div');
-        if ($wrapper === null) {
-            return $this->fallbackSanitize($html);
+        $dom = parseHtmlDocument(strip_invisible_unicode($html));
+        $body = $dom->querySelector('body');
+        if ($body === null) {
+            return '';
         }
 
         foreach (self::SANITIZE_TAGS_TO_REMOVE as $tag) {
-            foreach ($wrapper->querySelectorAll($tag) as $el) {
+            foreach ($body->querySelectorAll($tag) as $el) {
                 $el->remove();
             }
         }
 
-        foreach ($wrapper->querySelectorAll('*') as $el) {
-            $attributesToRemove = [];
-            foreach ($el->attributes as $attr) {
-                if (in_array($attr->name, self::SANITIZE_ATTRIBUTES_TO_KEEP, true) === false) {
-                    $attributesToRemove[] = $attr->name;
-                }
-            }
-            foreach ($attributesToRemove as $attrName) {
-                $el->removeAttribute($attrName);
-            }
+        $this->resolveRelativeUrls($body);
+
+        foreach ($body->querySelectorAll('*') as $el) {
+            sanitize_dom_element_attributes($el, self::SANITIZE_ATTRIBUTES);
         }
 
-        $result = $wrapper->innerHTML ?? '';
-
-        if ($result === '') {
-            $result = $this->fallbackSanitize($html);
-        }
+        $result = break_annoying_html_tags($body->innerHTML);
 
         $replacements = [
             '/<p>\s*<\/p>/i' => '',
@@ -502,27 +553,7 @@ final class PawchiveBridge extends BridgeAbstract
             '/&nbsp;/i' => ' ',
         ];
 
-        return trim((string)preg_replace(array_keys($replacements), array_values($replacements), $result));
-    }
-
-    private function fallbackSanitize(string $html): string
-    {
-        $dangerousTags = ['script', 'iframe', 'object', 'embed', 'applet', 'form', 'input', 'style'];
-
-        foreach ($dangerousTags as $tag) {
-            $html = (string)preg_replace(
-                '/<' . $tag . '\b[^>]*>.*?<\/' . $tag . '>/is',
-                '',
-                $html
-            );
-            $html = (string)preg_replace(
-                '/<' . $tag . '\b[^>]*\/?>/i',
-                '',
-                $html
-            );
-        }
-
-        return $html;
+        return trim(preg_replace(array_keys($replacements), array_values($replacements), $result) ?? $result);
     }
 
     private function sanitizeText(string $text): string
@@ -531,7 +562,7 @@ final class PawchiveBridge extends BridgeAbstract
             return '';
         }
 
-        $text = $this->cleanUnicodeCharacters($text);
+        $text = strip_invisible_unicode($text);
 
         $replacements = [
             '/\h+/' => ' ',
@@ -539,15 +570,15 @@ final class PawchiveBridge extends BridgeAbstract
             '/\n{3,}/' => "\n\n",
         ];
 
-        return trim((string)preg_replace(array_keys($replacements), array_values($replacements), $text));
+        return trim(preg_replace(array_keys($replacements), array_values($replacements), $text) ?? $text);
     }
 
     private function renderImage(string $url, string $alt): string
     {
         return sprintf(
             '<img src="%s" alt="%s" style="%s">',
-            htmlspecialchars($url, ENT_QUOTES | ENT_HTML5),
-            htmlspecialchars($alt, ENT_QUOTES | ENT_HTML5),
+            e($url),
+            e($alt),
             self::CSS['image']
         );
     }
@@ -557,14 +588,14 @@ final class PawchiveBridge extends BridgeAbstract
         return sprintf(
             '<video controls style="%s"><source src="%s" type="%s">Your browser does not support the video tag.</video>',
             self::CSS['video'],
-            htmlspecialchars($url, ENT_QUOTES | ENT_HTML5),
-            $mimeType
+            e($url),
+            e($mimeType)
         );
     }
 
     private function renderExternalLink(string $url): string
     {
-        $escapedUrl = htmlspecialchars($url, ENT_QUOTES | ENT_HTML5);
+        $escapedUrl = e($url);
 
         return sprintf(
             '<div style="%s"><strong>External Link:</strong><br><a href="%s" style="%s">%s</a></div>',
@@ -575,21 +606,10 @@ final class PawchiveBridge extends BridgeAbstract
         );
     }
 
-    private function esc(mixed $s): string
-    {
-        return htmlspecialchars(
-            string: (string)$s,
-            flags: ENT_QUOTES | ENT_HTML5,
-            encoding: 'UTF-8'
-        );
-    }
-
-    private function style(string $key, string $extra = ''): string
+    private function style(string $key): string
     {
         $css = self::CSS[$key] ?? '';
-        if ($extra !== '') {
-            $css = ($css !== '' ? $css . ';' : '') . $extra;
-        }
+
         return $css !== '' ? ' style="' . $css . '"' : '';
     }
 
@@ -598,74 +618,73 @@ final class PawchiveBridge extends BridgeAbstract
      */
     private function renderPoll(array $poll): string
     {
-        $title = $poll['title'] ?? '';
-        if (is_array($title) === true) {
-            $title = implode(' ', $title);
-        }
-
         $choices = $poll['choices'] ?? [];
-        $allowMultiple = (bool)($poll['allow_multiple'] ?? false);
-        $isFinished = (bool)($poll['is_finished'] ?? false);
-        $showResults = (bool)($poll['show_results'] ?? true);
-        $isResultVisible = (bool)($poll['is_result_visible'] ?? true);
-
         if (is_array($choices) === false || $choices === []) {
             return '';
         }
 
-        $total = (int)($poll['counter'] ?? 0);
+        $title = $poll['title'] ?? '';
+        if (is_array($title) === true) {
+            $title = implode(' ', array_map(static fn(mixed $part): string => (string) $part, $title));
+        }
+        $title = trim((string) $title);
+
+        $allowMultiple = (bool) ($poll['allow_multiple'] ?? false);
+        $isFinished = (bool) ($poll['is_finished'] ?? false);
+        $showResults = (bool) ($poll['show_results'] ?? true);
+        $isResultVisible = (bool) ($poll['is_result_visible'] ?? true);
+
+        $total = (int) ($poll['counter'] ?? 0);
         if ($total === 0) {
             foreach ($choices as $choice) {
-                $total += (int)($choice['votes'] ?? 0);
-            }
-        }
-
-        $resultsVisible = $isFinished === true
-            || $showResults === true
-            || $isResultVisible === true;
-
-        if ($resultsVisible === false) {
-            foreach ($choices as $choice) {
-                if (isset($choice['votes']) === true && $choice['votes'] > 0) {
-                    $resultsVisible = true;
-                    break;
+                if (is_array($choice) === true) {
+                    $total += (int) ($choice['votes'] ?? 0);
                 }
             }
         }
 
-        $h = '<div' . $this->style('poll') . '>';
+        $resultsVisible = $isFinished === true || $showResults === true || $isResultVisible === true;
 
-        if ($title !== '') {
-            $h .= '<p' . $this->style('poll_t') . '>' . $this->esc($title) . '</p>';
-        }
-
+        /** @var list<array{text: string, votes: int}> $options */
+        $options = [];
         foreach ($choices as $choice) {
-            $text = $this->esc($choice['text'] ?? '');
-            $votes = (int)($choice['votes'] ?? 0);
+            if (is_array($choice) === false) {
+                continue;
+            }
 
+            $text = trim((string) ($choice['text'] ?? ''));
             if ($text === '') {
                 continue;
             }
 
-            $h .= '<div' . $this->style('poll_o') . '>';
-
-            if ($resultsVisible === true) {
-                $pct = $total > 0 ? (int)round(($votes / $total) * 100) : 0;
-                $pct = max(0, min(100, $pct));
-                $filled = (int)round($pct / 5);
-                $bar = '[' . str_repeat('#', $filled) . str_repeat('.', 20 - $filled) . ']';
-
-                $h .= '<b>' . $pct . '%</b> ' . $text . '<br />';
-                $h .= '<code>' . $bar . '</code>';
-            } else {
-                $h .= $text;
+            $votes = (int) ($choice['votes'] ?? 0);
+            if ($votes > 0) {
+                $resultsVisible = true;
             }
 
-            $h .= '</div>';
+            $options[] = ['text' => $text, 'votes' => $votes];
+        }
+
+        if ($options === []) {
+            return '';
+        }
+
+        $html = '<div' . $this->style('poll') . '>';
+
+        if ($title !== '') {
+            $html .= '<p' . $this->style('poll_t') . '>' . e($title) . '</p>';
+        }
+
+        if ($resultsVisible === true) {
+            $html .= render_ascii_poll($options, $total);
+        } else {
+            foreach ($options as $option) {
+                $html .= '<div' . $this->style('poll_o') . '>' . e($option['text']) . '</div>';
+            }
         }
 
         $footer = [];
-        if ($total > 0) {
+        if ($resultsVisible === false && $total > 0) {
             $footer[] = $total . ' voters';
         }
         if ($allowMultiple === true) {
@@ -676,10 +695,10 @@ final class PawchiveBridge extends BridgeAbstract
         }
 
         if ($footer !== []) {
-            $h .= '<p' . $this->style('poll_f') . '>' . implode(' &#183; ', $footer) . '</p>';
+            $html .= '<p' . $this->style('poll_f') . '>' . implode(' &#183; ', $footer) . '</p>';
         }
 
-        return $h . '</div>';
+        return $html . '</div>';
     }
 
     /**
@@ -687,78 +706,38 @@ final class PawchiveBridge extends BridgeAbstract
      */
     private function getJson(string $endpoint): array
     {
-        $service = $this->getInput('service');
+        $service = (string) $this->getInput('service');
+        $url = $this->baseUri() . self::API_PREFIX . $service . $endpoint;
+
+        $headers = [];
+        $session = $this->getOption('session');
+        if (is_string($session) === true && trim($session) !== '') {
+            $headers[] = 'Cookie: session=' . trim($session);
+        }
+
         $curlOptions = [
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_MAXREDIRS => 0,
         ];
 
-        $activeHost = $this->getActiveDomainHost();
-        $hostsToTry = [$activeHost];
-
-        foreach (self::DOMAINS as $host) {
-            if ($host !== $activeHost) {
-                $hostsToTry[] = $host;
-            }
+        try {
+            $data = Json::decode(getContents($url, $headers, $curlOptions));
+        } catch (\JsonException $e) {
+            throwServerException(sprintf('Invalid JSON response from Pawchive: %s', $e->getMessage()));
+        } catch (\Exception $e) {
+            $this->logger?->warning(sprintf('Pawchive request failed for %s: %s', $endpoint, $e->getMessage()));
+            throwServerException(sprintf('Pawchive request failed: %s', $e->getMessage()));
         }
 
-        $lastException = null;
-
-        foreach ($hostsToTry as $host) {
-            $url = 'https://' . $host . '/' . self::API_PREFIX . $service . $endpoint;
-
-            try {
-                $apiResponse = getContents($url, [], $curlOptions);
-
-                if (is_string($apiResponse) === false) {
-                    $lastException = new \Exception(
-                        sprintf('getContents() returned non-string (%s) from %s', get_debug_type($apiResponse), $host)
-                    );
-                    continue;
-                }
-
-                if (json_validate($apiResponse) === false) {
-                    $lastException = new \Exception(
-                        sprintf('Invalid JSON response from %s', $host)
-                    );
-                    continue;
-                }
-
-                $data = Json::decode($apiResponse);
-
-                if (is_array($data) === false) {
-                    $lastException = new \Exception(
-                        sprintf('Unexpected JSON type from %s: %s', $host, get_debug_type($data))
-                    );
-                    continue;
-                }
-
-                if (isset($data['error']) === true) {
-                    $lastException = new \Exception(
-                        sprintf('API error from %s: %s', $host, (string)$data['error'])
-                    );
-                    continue;
-                }
-
-                $this->setActiveDomainHost($host);
-
-                return $data;
-            } catch (\Exception $e) {
-                $lastException = $e;
-                $this->logger?->warning(sprintf(
-                    'Pawchive mirror %s failed for %s: %s',
-                    $host,
-                    $endpoint,
-                    $e->getMessage()
-                ));
-                continue;
-            }
+        if (is_array($data) === false) {
+            throwServerException(sprintf('Unexpected JSON type from Pawchive: %s', get_debug_type($data)));
         }
 
-        throwServerException(sprintf(
-            'All Pawchive mirrors failed. Last error: %s',
-            $lastException->getMessage()
-        ));
+        if (isset($data['error']) === true) {
+            throwServerException(sprintf('Pawchive API error: %s', (string) $data['error']));
+        }
+
+        return $data;
     }
 
     /**
@@ -770,27 +749,30 @@ final class PawchiveBridge extends BridgeAbstract
         $files = [];
         $seenPaths = [];
 
-        if (isset($post['file']['path']) === true && $post['file']['path'] !== '') {
-            $file = $post['file'];
-            $file['name'] = $this->cleanFilename($file['name'] ?? null);
-            $file['path'] = $this->cleanPath($file['path']);
+        $file = $post['file'] ?? null;
+        if (is_array($file) === true && (string) ($file['path'] ?? '') !== '') {
+            $file['name'] = $this->cleanFilename(isset($file['name']) === true ? (string) $file['name'] : null);
+            $file['path'] = $this->cleanPath((string) $file['path']);
             $seenPaths[$file['path']] = true;
             $files[] = $file;
         }
 
-        if (isset($post['attachments']) === true && is_array($post['attachments']) === true && $post['attachments'] !== []) {
-            foreach ($post['attachments'] as $file) {
-                if (isset($file['path']) === true && $file['path'] !== '') {
-                    $file['name'] = $this->cleanFilename($file['name'] ?? null);
-                    $file['path'] = $this->cleanPath($file['path']);
-
-                    if (isset($seenPaths[$file['path']]) === true) {
-                        continue;
-                    }
-
-                    $seenPaths[$file['path']] = true;
-                    $files[] = $file;
+        $attachments = $post['attachments'] ?? null;
+        if (is_array($attachments) === true) {
+            foreach ($attachments as $attachment) {
+                if (is_array($attachment) === false || (string) ($attachment['path'] ?? '') === '') {
+                    continue;
                 }
+
+                $attachment['name'] = $this->cleanFilename(isset($attachment['name']) === true ? (string) $attachment['name'] : null);
+                $attachment['path'] = $this->cleanPath((string) $attachment['path']);
+
+                if (isset($seenPaths[$attachment['path']]) === true) {
+                    continue;
+                }
+
+                $seenPaths[$attachment['path']] = true;
+                $files[] = $attachment;
             }
         }
 
@@ -802,8 +784,7 @@ final class PawchiveBridge extends BridgeAbstract
      */
     private function thumbnailsAvailable(array $files): bool
     {
-        $thumbnailDomain = $this->getThumbnailDomain();
-        $cacheKey = self::CACHE_KEY_THUMBNAILS_AVAILABLE . '_' . $thumbnailDomain;
+        $cacheKey = self::CACHE_KEY_THUMBNAILS_AVAILABLE . '_' . $this->thumbnailBase();
 
         $cached = $this->loadCacheValue($cacheKey);
         if (is_bool($cached) === true) {
@@ -813,13 +794,13 @@ final class PawchiveBridge extends BridgeAbstract
         $available = false;
 
         foreach ($files as $file) {
-            $fileName = trim($file['name'] ?? basename($file['path']));
+            $fileName = trim((string) ($file['name'] ?? basename((string) $file['path'])));
 
             if ($fileName === '' || $this->isImageByExtension($fileName) === false) {
                 continue;
             }
 
-            $thumbnailUrl = $this->getThumbnailUrl($file['path']);
+            $thumbnailUrl = $this->getThumbnailUrl((string) $file['path']);
 
             try {
                 $curlOptions = [
@@ -829,25 +810,18 @@ final class PawchiveBridge extends BridgeAbstract
                 ];
 
                 $response = getContents($thumbnailUrl, [], $curlOptions, true);
-
-                if ($response instanceof \RSSBridge\Http\Response) {
-                    $code = $response->getCode();
-                    if ($code >= 200 && $code < 400) {
-                        $available = true;
-                        break;
-                    }
+                $code = $response->getCode();
+                if ($code >= 200 && $code < 400) {
+                    $available = true;
+                    break;
                 }
             } catch (\Exception $e) {
-                $this->logger?->debug(sprintf(
-                    'Thumbnail check failed for %s: %s',
-                    $thumbnailUrl,
-                    $e->getMessage()
-                ));
+                $this->logger?->debug(sprintf('Thumbnail check failed for %s: %s', $thumbnailUrl, $e->getMessage()));
                 continue;
             }
         }
 
-        $this->saveCacheValue($cacheKey, $available, self::CACHE_TIMEOUT);
+        $this->saveCacheValue($cacheKey, $available, $available === true ? self::CACHE_TIMEOUT : self::THUMBNAILS_NEGATIVE_TTL);
 
         return $available;
     }
@@ -864,29 +838,22 @@ final class PawchiveBridge extends BridgeAbstract
         $useThumbnails = $this->thumbnailsAvailable($files);
 
         foreach ($files as $file) {
-            $fileName = $file['name'] ?? basename($file['path']);
-            $fileName = trim($fileName);
+            $fileName = trim((string) ($file['name'] ?? basename((string) $file['path'])));
 
             if ($fileName === '') {
                 continue;
             }
 
-            $fullUrl = $this->getFileUrl($file['path'], $fileName);
+            $fullUrl = $this->getFileUrl((string) $file['path'], $fileName);
+            $isImage = $this->isImageByExtension($fileName);
+            $isVideo = $this->isVideoByExtension($fileName);
 
-            $fileType = match (true) {
-                $this->isImageByExtension($fileName) === true => 'image',
-                $this->isVideoByExtension($fileName) === true => 'video',
-                default => 'file',
-            };
-
-            if (($fileType === 'image') === true) {
-                $imageUrl = $useThumbnails === true ? $this->getThumbnailUrl($file['path']) : $fullUrl;
-
-                $contentHtml .= sprintf(
-                    '<div style="%s">%s</div>',
-                    $containerStyle,
-                    $this->renderImage($imageUrl, $fileName)
-                );
+            if ($isImage === true) {
+                if ($useThumbnails === true) {
+                    $contentHtml .= sprintf('<div style="%s">%s</div>', $containerStyle, $this->renderImage($this->getThumbnailUrl((string) $file['path']), $fileName));
+                } elseif ($hideAttachments === false) {
+                    $contentHtml .= sprintf('<div style="%s">%s</div>', $containerStyle, $this->renderImage($fullUrl, $fileName));
+                }
 
                 if ($hideAttachments === false) {
                     $downloadLinks[] = ['url' => $fullUrl, 'name' => $fileName];
@@ -895,14 +862,9 @@ final class PawchiveBridge extends BridgeAbstract
                 continue;
             }
 
-            if (($fileType === 'video') === true) {
+            if ($isVideo === true) {
                 if ($hideAttachments === false) {
-                    $contentHtml .= sprintf(
-                        '<div style="%s">%s</div>',
-                        $containerStyle,
-                        $this->renderVideo($fullUrl, $this->getMimeType($fileName))
-                    );
-
+                    $contentHtml .= sprintf('<div style="%s">%s</div>', $containerStyle, $this->renderVideo($fullUrl, $this->getMimeType($fileName)));
                     $downloadLinks[] = ['url' => $fullUrl, 'name' => $fileName];
                 }
 
@@ -927,16 +889,14 @@ final class PawchiveBridge extends BridgeAbstract
         }
 
         $itemsHtml = '';
-        $linkStyle = self::CSS['file-link'];
-        $itemStyle = self::CSS['attachments-item'];
 
         foreach ($downloadLinks as $link) {
             $itemsHtml .= sprintf(
                 '<li style="%s"><a href="%s" style="%s" download>%s</a></li>',
-                $itemStyle,
-                htmlspecialchars($link['url'], ENT_QUOTES | ENT_HTML5),
-                $linkStyle,
-                htmlspecialchars($link['name'], ENT_QUOTES | ENT_HTML5)
+                self::CSS['attachments-item'],
+                e($link['url']),
+                self::CSS['file-link'],
+                e($link['name'])
             );
         }
 
@@ -955,64 +915,56 @@ final class PawchiveBridge extends BridgeAbstract
      */
     private function createItem(array $post, bool $hideAttachments): array
     {
-        $content = ($post['content'] ?? '')
-            |> $this->normalizeUrls(...)
-            |> $this->resolveRelativeUrls(...)
-            |> $this->sanitizeHtml(...);
-
         $files = $this->collectFiles($post);
 
+        $filenames = [];
         foreach ($files as $file) {
-            $fileName = $file['name'] ?? basename($file['path']);
-            $fileName = trim($fileName);
-
+            $fileName = trim((string) ($file['name'] ?? basename((string) $file['path'])));
             if ($fileName !== '') {
-                $content = (string)preg_replace(
-                    '/(?<![a-zA-Z0-9])' . preg_quote($fileName, '/') . '(?![a-zA-Z0-9])/i',
-                    '',
-                    $content
-                );
+                $filenames[] = $fileName;
             }
         }
 
-        $content = $this->formatUrlsInText($content);
+        $content = $this->processTextSegments($this->sanitizeHtml((string) ($post['content'] ?? '')), $filenames);
+
+        $postId = (string) ($post['id'] ?? '');
+        $title = $this->sanitizeText((string) ($post['title'] ?? ''));
+        if ($title === '') {
+            $title = 'Post ' . ($postId !== '' ? $postId : '?');
+        }
 
         $timestamp = null;
         $dateStr = $post['published'] ?? $post['added'] ?? null;
-
         if ($dateStr !== null) {
-            $parsed = strtotime((string)$dateStr);
-
+            $parsed = strtotime((string) $dateStr);
             if ($parsed !== false) {
                 $timestamp = $parsed;
             }
         }
 
-        $item = [
-            'author' => $this->author,
-            'content' => $content,
-            'timestamp' => $timestamp,
-            'title' => $this->sanitizeText($post['title'] ?? 'Post ' . ($post['id'] ?? '?')),
-            'uid' => (string)($post['id'] ?? uniqid('pawchive_', true)),
-            'uri' => $this->normalizeUrls($this->getURI() . '/post/' . ($post['id'] ?? '')),
-        ];
+        $contentHtml = $content;
 
-        $contentHtml = $item['content'];
-
-        if (isset($post['embed']['url']) === true && $post['embed']['url'] !== '') {
-            $contentHtml .= $this->renderExternalLink($this->normalizeUrls((string)$post['embed']['url']));
+        $embedUrl = (string) ($post['embed']['url'] ?? '');
+        if ($embedUrl !== '' && is_safe_uri($embedUrl) === true) {
+            $contentHtml .= $this->renderExternalLink($embedUrl);
         }
 
         $processed = $this->processFiles($files, $hideAttachments);
         $contentHtml .= $processed['html'];
         $contentHtml .= $this->renderAttachmentsBlock($processed['links']);
 
-        if (isset($post['poll']) === true && is_array($post['poll']) === true && $post['poll'] !== []) {
-            $contentHtml .= $this->renderPoll($post['poll']);
+        $poll = $post['poll'] ?? null;
+        if (is_array($poll) === true && $poll !== []) {
+            $contentHtml .= $this->renderPoll($poll);
         }
 
-        $item['content'] = $contentHtml;
-
-        return $item;
+        return [
+            'author' => $this->author,
+            'content' => $contentHtml,
+            'timestamp' => $timestamp,
+            'title' => $title,
+            'uid' => $postId !== '' ? $postId : 'pawchive-' . md5($title . '|' . $content),
+            'uri' => $this->getURI() . '/post/' . $postId,
+        ];
     }
 }

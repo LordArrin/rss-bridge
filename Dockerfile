@@ -76,7 +76,7 @@ esac
 HARDENING_CFLAGS="-fstack-protector-strong -fstack-clash-protection --param=ssp-buffer-size=4 \
 -Wp,-U_FORTIFY_SOURCE,-D_FORTIFY_SOURCE=3 -Wformat -Werror=format-security ${CFI_FLAGS} \
 -fno-plt -fno-semantic-interposition -ftrivial-auto-var-init=zero -fzero-call-used-regs=used-gpr \
--ftrapv -fno-delete-null-pointer-checks -fipa-pta -fno-math-errno -fmerge-all-constants -fomit-frame-pointer"
+-ftrapv -fno-delete-null-pointer-checks -fipa-pta -fno-math-errno -fomit-frame-pointer"
 
 cat > /tmp/env.sh <<EOF
 export NB_PROC='$NB_PROC'
@@ -695,7 +695,9 @@ build_ext() {
     tar xzf "/tmp/${name}.tgz" -C "/tmp/ext-${name}" --strip-components=1
     cd "/tmp/ext-${name}"
     find . -name '*.[ch]' -exec sed -i -e 's/XtOffsetOf(/offsetof(/g' -e 's/EMPTY_SWITCH_DEFAULT_CASE()/default: ZEND_UNREACHABLE();/g' -e 's/zval_dtor(/zval_ptr_dtor_nogc(/g' -e 's/php_verror(NULL, "", /php_verror(NULL, /g' -e 's#PG(unserialize_callback_func)\[0\] == .\\0.#ZSTR_LEN(PG(unserialize_callback_func)) == 0#g' -e 's#ZVAL_STRING(&user_func, PG(unserialize_callback_func));#ZVAL_STR(\&user_func, zend_string_dup(PG(unserialize_callback_func), false));#g' {} +
-    if find . -name '*.[ch]' -exec grep -En 'XtOffsetOf\(|EMPTY_SWITCH_DEFAULT_CASE\(\)|zval_dtor\(|php_verror\(NULL, "", ' {} +; then
+    leftovers=$(find . -name '*.[ch]' -exec grep -En 'XtOffsetOf\(|EMPTY_SWITCH_DEFAULT_CASE\(\)|zval_dtor\(|php_verror\(NULL, "", ' {} + || true)
+    if [ -n "$leftovers" ]; then
+        printf '%s\n' "$leftovers" >&2
         fail "${name}-${version}: removed PHP API still present after shims"
     fi
     phpize

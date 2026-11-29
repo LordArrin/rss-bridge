@@ -52,10 +52,6 @@ final class Vk2Bridge extends BridgeAbstract
         ],
     ];
 
-    public const TEST_DETECT_PARAMETERS = [
-        'https://vk.ru/rebel_jack' => ['u' => 'rebel_jack'],
-    ];
-
     /** @var array<int, string> */
     private array $ownerNames = [];
     private ?string $pageName = null;
@@ -79,7 +75,7 @@ final class Vk2Bridge extends BridgeAbstract
 
     public function getIcon(): string
     {
-        return $this->iconUrl !== null ? $this->proxyImage($this->iconUrl) : parent::getIcon();
+        return $this->iconUrl ?? parent::getIcon();
     }
 
     /**
@@ -266,48 +262,39 @@ final class Vk2Bridge extends BridgeAbstract
         $fromId = (int) ($post['from_id'] ?? $post['owner_id'] ?? 0);
         $postAuthor = $fromId !== 0 ? ($this->ownerNames[$fromId] ?? $defaultAuthor) : $defaultAuthor;
 
-        $text = $post['text'] ?? '';
-        foreach ($this->findArticleLinks($text, $groupLower) as $url) {
-            $norm = $this->normalizeArticleUrl($url);
-            if (isset($articles[$norm]) === false) {
-                $articles[$norm] = [
-                    'url' => (string) $url,
-                    'timestamp' => $postTimestamp,
-                    'author' => $postAuthor,
-                ];
-            }
+        foreach ($this->findArticleLinks((string) ($post['text'] ?? ''), $groupLower) as $url) {
+            $this->addArticle($articles, $url, $postTimestamp, $postAuthor, $groupLower);
         }
 
         foreach ($post['attachments'] ?? [] as $attachment) {
             $type = $attachment['type'] ?? '';
 
             if ($type === 'article') {
-                $viewUrl = $attachment['article']['view_url'] ?? '';
-                if ($viewUrl !== '' && $this->isArticleUrl($viewUrl, $groupLower) === true) {
-                    $norm = $this->normalizeArticleUrl($viewUrl);
-                    if (isset($articles[$norm]) === false) {
-                        $articles[$norm] = [
-                            'url' => (string) $viewUrl,
-                            'timestamp' => $postTimestamp,
-                            'author' => $postAuthor,
-                        ];
-                    }
-                }
+                $this->addArticle($articles, (string) ($attachment['article']['view_url'] ?? ''), $postTimestamp, $postAuthor, $groupLower);
             }
 
             if ($type === 'link') {
-                $linkUrl = $attachment['link']['url'] ?? '';
-                if ($this->isArticleUrl($linkUrl, $groupLower) === true) {
-                    $norm = $this->normalizeArticleUrl($linkUrl);
-                    if (isset($articles[$norm]) === false) {
-                        $articles[$norm] = [
-                            'url' => (string) $linkUrl,
-                            'timestamp' => $postTimestamp,
-                            'author' => $postAuthor,
-                        ];
-                    }
-                }
+                $this->addArticle($articles, (string) ($attachment['link']['url'] ?? ''), $postTimestamp, $postAuthor, $groupLower);
             }
+        }
+    }
+
+    /**
+     * @param array<string, array{url: string, timestamp: int, author: string}> $articles
+     * @param-out array<string, array{url: string, timestamp: int, author: string}> $articles
+     */
+    private function addArticle(array &$articles, string $url, int $timestamp, string $author, string $groupLower): void
+    {
+        if ($url === '' || $this->isArticleUrl($url, $groupLower) === false) {
+            return;
+        }
+        $norm = $this->normalizeArticleUrl($url);
+        if (isset($articles[$norm]) === false) {
+            $articles[$norm] = [
+                'url' => $url,
+                'timestamp' => $timestamp,
+                'author' => $author,
+            ];
         }
     }
 
@@ -316,34 +303,19 @@ final class Vk2Bridge extends BridgeAbstract
      */
     private function findArticleLinks(string $text, string $groupLower): array
     {
+        $pattern = '~(?:https?://)?(?:www\.|m\.)?vk\.ru/@' . preg_quote($groupLower, '~') . '[^\s<\[\]|]*~iu';
+        if (preg_match_all($pattern, $text, $matches) === false) {
+            return [];
+        }
+
         $urls = [];
-        $groupPattern = preg_quote($groupLower, '~');
-
-        $patterns = [
-            '~https?://(?:www\.|m\.)?vk\.ru/@' . $groupPattern . '-[\p{L}0-9_-]+~iu',
-            '~\[(https?://(?:www\.|m\.)?vk\.ru/@' . $groupPattern . '-[\p{L}0-9_-]+)\|[^\]]+\]~iu',
-            '~https?://(?:www\.|m\.)?vk\.ru/@' . $groupPattern . '[^\s<\[\]]*~iu',
-            '~(?:www\.|m\.)?vk\.ru/@' . $groupPattern . '-[\p{L}0-9_-]+~iu',
-        ];
-
-        foreach ($patterns as $pattern) {
-            if (preg_match_all($pattern, $text, $matches) === 0) {
-                continue;
+        foreach ($matches[0] as $match) {
+            if (preg_match('~^https?://~i', $match) === 0) {
+                $match = 'https://' . $match;
             }
-
-            foreach ($matches as $matchGroup) {
-                if (is_array($matchGroup) === false) {
-                    continue;
-                }
-                foreach ($matchGroup as $match) {
-                    if (is_string($match) === false) {
-                        continue;
-                    }
-                    $cleanUrl = $this->normalizeArticleUrl($match);
-                    if ($cleanUrl !== '' && $this->isArticleUrl($cleanUrl, $groupLower) === true) {
-                        $urls[] = $cleanUrl;
-                    }
-                }
+            $cleanUrl = $this->normalizeArticleUrl($match);
+            if ($cleanUrl !== '' && $this->isArticleUrl($cleanUrl, $groupLower) === true) {
+                $urls[] = $cleanUrl;
             }
         }
 
@@ -377,7 +349,8 @@ final class Vk2Bridge extends BridgeAbstract
 
         try {
             $html = getContents($url);
-        } catch (\Exception) {
+        } catch (\Exception $e) {
+            $this->logger?->warning('Failed to fetch VK article', ['e' => $e, 'url' => $url]);
             return null;
         }
 
@@ -734,7 +707,7 @@ final class Vk2Bridge extends BridgeAbstract
 
         $parsed = parse_url($url);
         if ($parsed === false || isset($parsed['query']) === false) {
-            return $this->proxyImage($url);
+            return $url;
         }
 
         parse_str($parsed['query'], $queryParams);
@@ -766,7 +739,7 @@ final class Vk2Bridge extends BridgeAbstract
             }
         }
 
-        return $this->proxyImage($url);
+        return $url;
     }
 
     private function fixVkSrcset(string $srcset): string
@@ -813,34 +786,70 @@ final class Vk2Bridge extends BridgeAbstract
      */
     protected function renderAttachment(array $attachment): string
     {
-        $type = $attachment['type'] ?? '';
+        return $this->describeAttachment($attachment)['html'];
+    }
+
+    /**
+     * @param array<string, mixed> $attachment
+     * @return array{title: string, html: string}
+     */
+    private function describeAttachment(array $attachment): array
+    {
+        $type = (string) ($attachment['type'] ?? '');
         $d = $attachment[$type] ?? [];
 
         return match ($type) {
-            'photo' => $this->renderPhoto($d),
-            'video' => $this->renderVideo($d),
-            'clip' => $this->renderClip($d),
-            'audio' => $this->renderAudio($d),
-            'doc' => $this->renderDocAttachment($d),
-            'link' => $this->renderLinkAttachment($d),
-            'note' => $this->renderNote($d),
-            'poll' => $this->renderPoll($d),
-            'album' => $this->renderAlbum($d),
-            'article' => $this->renderArticle($d),
-            'wall' => $this->renderWall($d),
-            'market' => $this->renderMarket($d),
-            'audio_playlist' => $this->renderAudioPlaylist($d),
-            'video_playlist' => $this->renderVideoPlaylist($d),
-            'podcast' => $this->renderPodcast($d),
-            'event' => $this->renderEvent($d),
-            'graffiti' => $this->renderGraffiti($d),
-            'group' => $this->renderGroup($d),
-            'donut_link' => $this->renderDonutLink($d),
-            'textlive', 'textpost', 'textpost_publish' => $this->renderTextBroadcast($d),
-            'situational_theme' => $this->renderSituationalTheme($d),
-            'sticker' => $this->renderSticker($d),
-            default => "<p>Unknown attachment type: {$this->e($type)}</p>",
+            'photo' => ['title' => 'Photo', 'html' => $this->renderPhoto($d)],
+            'video' => ['title' => $this->videoAttachmentTitle($d), 'html' => $this->renderVideo($d)],
+            'clip' => ['title' => 'Clip: ' . $this->cleanClipTitle((string) ($d['title'] ?? '')), 'html' => $this->renderClip($d)],
+            'audio' => ['title' => 'Music: ' . ($d['artist'] ?? '') . ' - ' . ($d['title'] ?? ''), 'html' => $this->renderAudio($d)],
+            'doc' => ['title' => 'Document: ' . ($d['title'] ?? ''), 'html' => $this->renderDocAttachment($d)],
+            'link' => ['title' => $this->linkAttachmentTitle($d), 'html' => $this->renderLinkAttachment($d)],
+            'note' => ['title' => '', 'html' => $this->renderNote($d)],
+            'poll' => ['title' => 'Poll: ' . ($d['question'] ?? ''), 'html' => $this->renderPoll($d)],
+            'album' => ['title' => 'Album: ' . ($d['title'] ?? ''), 'html' => $this->renderAlbum($d)],
+            'article' => ['title' => 'Article: ' . ($d['title'] ?? ''), 'html' => $this->renderArticle($d)],
+            'wall' => ['title' => 'Attached post', 'html' => $this->renderWall($d)],
+            'market' => ['title' => 'Product: ' . ($d['title'] ?? ''), 'html' => $this->renderMarket($d)],
+            'audio_playlist' => ['title' => 'Playlist: ' . ($d['title'] ?? ''), 'html' => $this->renderAudioPlaylist($d)],
+            'video_playlist' => ['title' => 'Video playlist: ' . ($d['title'] ?? ''), 'html' => $this->renderVideoPlaylist($d)],
+            'podcast' => ['title' => 'Podcast: ' . ($d['podcast_title'] ?? $d['title'] ?? ''), 'html' => $this->renderPodcast($d)],
+            'event' => ['title' => 'Event: ' . ($d['text'] ?? ''), 'html' => $this->renderEvent($d)],
+            'graffiti' => ['title' => 'Graffiti', 'html' => $this->renderGraffiti($d)],
+            'group' => ['title' => 'Group: ' . ($d['name'] ?? ''), 'html' => $this->renderGroup($d)],
+            'donut_link' => ['title' => 'VK Donut', 'html' => $this->renderDonutLink($d)],
+            'textlive', 'textpost', 'textpost_publish' => ['title' => 'Text: ' . ($d['title'] ?? ''), 'html' => $this->renderTextBroadcast($d)],
+            'situational_theme' => ['title' => (string) ($d['title'] ?? ''), 'html' => $this->renderSituationalTheme($d)],
+            'sticker' => ['title' => 'Sticker', 'html' => $this->renderSticker($d)],
+            default => ['title' => '', 'html' => "<p>Unknown attachment type: {$this->e($type)}</p>"],
         };
+    }
+
+    /**
+     * @param array<string, mixed> $d
+     */
+    private function videoAttachmentTitle(array $d): string
+    {
+        $title = (string) ($d['title'] ?? '');
+        return $this->isClipTitle($title) === true ? 'Clip: ' . $this->cleanClipTitle($title) : 'Video: ' . $title;
+    }
+
+    /**
+     * @param array<string, mixed> $d
+     */
+    private function linkAttachmentTitle(array $d): string
+    {
+        return $this->isPlaylistUrl((string) ($d['url'] ?? '')) === true ? 'Playlist: ' . ($d['title'] ?? '') : 'Link: ' . ($d['title'] ?? '');
+    }
+
+    private function isClipTitle(string $title): bool
+    {
+        return mb_stripos($title, 'Клип ') === 0;
+    }
+
+    private function isPlaylistUrl(string $url): bool
+    {
+        return str_contains($url, 'audio_playlist');
     }
 
     /**
@@ -858,8 +867,8 @@ final class Vk2Bridge extends BridgeAbstract
      */
     private function renderVideo(array $d): string
     {
-        $title = $d['title'] ?? 'Video';
-        if (mb_stripos($title, 'Клип ') === 0) {
+        $title = (string) ($d['title'] ?? 'Video');
+        if ($this->isClipTitle($title) === true) {
             return $this->renderClip($d);
         }
 
@@ -917,7 +926,7 @@ final class Vk2Bridge extends BridgeAbstract
     private function renderDocAttachment(array $d): string
     {
         if (($d['ext'] ?? '') === 'gif') {
-            $imgUrl = $this->proxyImage($d['url'] ?? '');
+            $imgUrl = (string) ($d['url'] ?? '');
             $alt = $d['title'] ?? 'Document';
             return "<p>{$this->image($imgUrl, $alt)}</p>";
         }
@@ -980,7 +989,7 @@ final class Vk2Bridge extends BridgeAbstract
     {
         $price = $d['price']['text'] ?? '';
         $display = $price !== '' ? ($d['title'] ?? 'Product') . ' - ' . $price : ($d['title'] ?? 'Product');
-        $img = ($d['thumb_photo'] ?? '') !== '' ? $this->proxyImage($d['thumb_photo']) : '';
+        $img = (string) ($d['thumb_photo'] ?? '');
         return $this->renderLinkCard($d['url'] ?? '#', $display, $img);
     }
 
@@ -1087,7 +1096,7 @@ final class Vk2Bridge extends BridgeAbstract
 
         $html = '';
         if ($cover !== '') {
-            $html .= "<p>{$this->linkHtml($url, $this->image($this->proxyImage($cover), $title))}</p>";
+            $html .= "<p>{$this->linkHtml($url, $this->image($cover, $title))}</p>";
         }
         $html .= "<p>{$this->link($url, $display)}</p>";
 
@@ -1122,7 +1131,7 @@ final class Vk2Bridge extends BridgeAbstract
     private function renderGraffiti(array $d): string
     {
         $url = $d['photo_586'] ?? $d['photo_200'] ?? '';
-        return $url !== '' ? "<p>{$this->image($this->proxyImage($url), 'Graffiti')}</p>" : '';
+        return $url !== '' ? "<p>{$this->image($url, 'Graffiti')}</p>" : '';
     }
 
     /**
@@ -1134,7 +1143,7 @@ final class Vk2Bridge extends BridgeAbstract
         return $this->renderLinkCard(
             ($d['screen_name'] ?? '') !== '' ? 'https://vk.ru/' . $d['screen_name'] : '#',
             $d['name'] ?? 'Group',
-            $img !== '' ? $this->proxyImage($img) : ''
+            $img
         );
     }
 
@@ -1175,7 +1184,7 @@ final class Vk2Bridge extends BridgeAbstract
         }
         usort($images, fn($a, $b) => ($b['width'] ?? 0) <=> ($a['width'] ?? 0));
         $url = $images[0]['url'] ?? '';
-        return $url !== '' ? "<p>{$this->image($this->proxyImage($url), 'Sticker')}</p>" : '';
+        return $url !== '' ? "<p>{$this->image($url, 'Sticker')}</p>" : '';
     }
 
     private function renderLinkCard(string $url, string $title, string $img = '', string $extra = ''): string
@@ -1191,33 +1200,7 @@ final class Vk2Bridge extends BridgeAbstract
      */
     private function getAttachmentTitle(array $attachment): string
     {
-        $type = $attachment['type'] ?? '';
-        $d = $attachment[$type] ?? [];
-
-        return match ($type) {
-            'video' => (mb_stripos($d['title'] ?? '', 'Клип ') === 0) ? 'Clip: ' . $this->cleanClipTitle($d['title']) : 'Video: ' . ($d['title'] ?? ''),
-            'clip' => 'Clip: ' . $this->cleanClipTitle($d['title'] ?? ''),
-            'audio' => 'Music: ' . ($d['artist'] ?? '') . ' - ' . ($d['title'] ?? ''),
-            'link' => (strpos($d['url'] ?? '', 'audio_playlist') !== false) ? 'Playlist: ' . ($d['title'] ?? '') : 'Link: ' . ($d['title'] ?? ''),
-            'doc' => 'Document: ' . ($d['title'] ?? ''),
-            'album' => 'Album: ' . ($d['title'] ?? ''),
-            'poll' => 'Poll: ' . ($d['question'] ?? ''),
-            'photo' => 'Photo',
-            'article' => 'Article: ' . ($d['title'] ?? ''),
-            'wall' => 'Attached post',
-            'market' => 'Product: ' . ($d['title'] ?? ''),
-            'audio_playlist' => 'Playlist: ' . ($d['title'] ?? ''),
-            'video_playlist' => 'Video playlist: ' . ($d['title'] ?? ''),
-            'podcast' => 'Podcast: ' . ($d['podcast_title'] ?? $d['title'] ?? ''),
-            'event' => 'Event: ' . ($d['text'] ?? ''),
-            'graffiti' => 'Graffiti',
-            'group' => 'Group: ' . ($d['name'] ?? ''),
-            'donut_link' => 'VK Donut',
-            'textlive', 'textpost', 'textpost_publish' => 'Text: ' . ($d['title'] ?? ''),
-            'situational_theme' => $d['title'] ?? '',
-            'sticker' => 'Sticker',
-            default => '',
-        };
+        return $this->describeAttachment($attachment)['title'];
     }
 
     /**
@@ -1330,11 +1313,7 @@ final class Vk2Bridge extends BridgeAbstract
             return [$titlePart, implode("\n", $lines)];
         }
 
-        $cut = mb_substr($titlePart, 0, self::MAX_TITLE_LENGTH);
-        $lastSpace = mb_strrpos($cut, ' ');
-        $cutPos = ($lastSpace !== false && $lastSpace > self::MIN_TITLE_SPACE_POS) ? $lastSpace : self::MAX_TITLE_LENGTH;
-        $title = mb_substr($titlePart, 0, $cutPos) . '...';
-        $remainder = '...' . trim(mb_substr($titlePart, $cutPos));
+        [$title, $remainder] = $this->truncateWithEllipsis($titlePart, self::MAX_TITLE_LENGTH);
 
         if ($urlRemainder !== '') {
             $remainder .= ' ' . $urlRemainder;
@@ -1342,6 +1321,17 @@ final class Vk2Bridge extends BridgeAbstract
 
         $lines[$meaningfulIndex] = $remainder;
         return [$title, implode("\n", $lines)];
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function truncateWithEllipsis(string $text, int $maxLength): array
+    {
+        $cut = mb_substr($text, 0, $maxLength);
+        $lastSpace = mb_strrpos($cut, ' ');
+        $cutPos = ($lastSpace !== false && $lastSpace > self::MIN_TITLE_SPACE_POS) ? $lastSpace : $maxLength;
+        return [mb_substr($text, 0, $cutPos) . '...', '...' . trim(mb_substr($text, $cutPos))];
     }
 
     /**
@@ -1403,7 +1393,7 @@ final class Vk2Bridge extends BridgeAbstract
 
     private function cleanClipTitle(string $title): string
     {
-        if (mb_stripos($title, 'Клип ') === 0) {
+        if ($this->isClipTitle($title) === true) {
             return trim(mb_substr($title, mb_strlen('Клип ')));
         }
         return $title;
@@ -1527,16 +1517,16 @@ final class Vk2Bridge extends BridgeAbstract
 
     private function e(?string $value): string
     {
-        return htmlspecialchars($value ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        return e($value ?? '');
     }
 
     private function safeLink(string $url, string $text = ''): string
     {
         $url = trim($url);
-        if ($url === '' || preg_match('/^(javascript|data|vbscript):/i', $url) === 1) {
+        if ($url === '' || is_safe_uri($url) === false) {
             return $this->e($text !== '' ? $text : $url);
         }
-        return "<a href='{$this->e($url)}' target='_blank' rel='noopener noreferrer'>{$this->e($text !== '' ? $text : $url)}</a>";
+        return $this->linkHtml($url, $this->e($text !== '' ? $text : $url));
     }
 
     private function link(string $url, string $text): string
@@ -1554,11 +1544,6 @@ final class Vk2Bridge extends BridgeAbstract
         return "<img src='{$this->e($url)}' alt='{$this->e($alt)}' style='display: block; max-width: 1400px; width: auto; height: auto;'>";
     }
 
-    private function proxyImage(string $url): string
-    {
-        return $url;
-    }
-
     /**
      * @param list<array<string, mixed>> $sizes
      */
@@ -1567,11 +1552,7 @@ final class Vk2Bridge extends BridgeAbstract
         if ($sizes === []) {
             return '';
         }
-        $largest = array_reduce(
-            $sizes,
-            static fn(array $carry, array $item): array => ((($item['width'] ?? 0) > ($carry['width'] ?? 0)) === true) ? $item : $carry,
-            []
-        );
-        return $this->proxyImage($largest['url'] ?? '');
+        usort($sizes, static fn(array $a, array $b): int => ($b['width'] ?? 0) <=> ($a['width'] ?? 0));
+        return (string) ($sizes[0]['url'] ?? '');
     }
 }

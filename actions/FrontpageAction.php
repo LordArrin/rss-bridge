@@ -366,7 +366,13 @@ final class FrontpageAction implements ActionInterface
     {
         $default = $parameter['defaultValue'] ?? null;
 
-        return html_input([
+        $hidden = html_input([
+        'type'  => 'hidden',
+        'name'  => $name,
+        'value' => 'off',
+        ]);
+
+        return $hidden . html_input([
         'id'      => $id,
         'type'    => 'checkbox',
         'name'    => $name,

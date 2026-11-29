@@ -217,5 +217,7 @@ function keyword_normalize_text(string $text): string
     $text = mb_strtolower(trim($text), 'UTF-8');
     $normalized = preg_replace('/\s+/u', ' ', $text);
 
-    return is_string($normalized) === true ? $normalized : $text;
+    $text = is_string($normalized) === true ? $normalized : $text;
+
+    return normalize_unicode($text, 'NFC');
 }

@@ -275,7 +275,7 @@ final class ThreeDNewsBridge extends FeedExpander
         $body = trim($entry['content']);
         $body = html_entity_decode($body, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
-        if (preg_match(pattern: '/<(p|div|br|ul|ol|table|blockquote)\b/i', subject: $body) !== 1) {
+        if (preg_match(pattern: '/<(p|div|br|ul|ol|table|blockquote|a|img|b|strong|i|em|span|code|pre|h[1-6])\b/i', subject: $body) !== 1) {
             $body = sprintf('<p style="%s">%s</p>', self::CSS['text'], nl2br(e($body), false));
         }
 
