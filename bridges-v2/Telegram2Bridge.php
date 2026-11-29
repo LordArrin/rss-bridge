@@ -6,6 +6,8 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function html_remove_prefix;
+
 final class Telegram2Bridge extends BridgeAbstract
 {
     public const NAME = 'Telegram';
@@ -115,9 +117,7 @@ TXT,
 
     private const MAX_PAGES = 100;
     private const MAX_POSTS = 100;
-    private const PROXY_RETRIES = 2;
     private const PAGE_DELAY_US = 1000000;
-    private const RETRY_BUDGET_SECONDS = 15;
 
     private const MAX_TITLE_LENGTH = 60;
     private const MIN_TITLE_SPACE_POS = 30;
@@ -129,14 +129,6 @@ TXT,
         'addstickers', 'addtheme', 'boost', 'confirmphone', 'donate',
         'giftcode', 'invoice', 'joinchat', 'login', 'proxy',
         'socks', 'setlanguage', 'share', 'addemoji', 'addlist',
-    ];
-
-    private const FATAL_ERROR_PATTERNS = [
-        'port restricted',
-        'only supports port 443',
-        'authentication failed',
-        '403 forbidden',
-        '401 unauthorized',
     ];
 
     private const CSS = [
@@ -218,12 +210,23 @@ CSS,
         'META_TAGS'              => 'meta',
     ];
 
-    private const MEDIA_TYPE_STICKER = 'sticker';
-    private const MEDIA_TYPE_POLL = 'poll';
-    private const MEDIA_TYPE_PHOTO = 'photo';
-    private const MEDIA_TYPE_ATTACHMENT = 'attachment';
-    private const MEDIA_TYPE_LINK_PREVIEW = 'link_preview';
-    private const MEDIA_TYPE_LOCATION = 'location';
+    /**
+     * Media wrappers as a selector list. querySelectorAll() returns them in
+     * document order; each handler is invoked once per type (see $processed).
+     *
+     * @var list<string>
+     */
+    private const MEDIA_SELECTORS = [
+        'div.tgme_widget_message_sticker_wrap',
+        'div.tgme_widget_message_poll',
+        'a.tgme_widget_message_photo_wrap',
+        'div.tgme_widget_message_document',
+        'a.tgme_widget_message_link_preview',
+        'a.tgme_widget_message_location_wrap',
+        'a.tgme_widget_message_video_player:not(.not_supported)',
+        'div.tgme_widget_message_video_player:not(.not_supported)',
+        'video',
+    ];
 
     private const EMBED_MODE_AUTO = 'auto';
     private const EMBED_MODE_ALWAYS = 'on';
@@ -234,15 +237,6 @@ CSS,
 
     private const UNSUPPORTED_TYPE_VIDEO = 'video';
     private const UNSUPPORTED_TYPE_GENERIC = 'generic';
-
-    private const MEDIA_HANDLERS = [
-        self::MEDIA_TYPE_STICKER => ['class' => 'tgme_widget_message_sticker_wrap', 'method' => 'processSticker'],
-        self::MEDIA_TYPE_POLL => ['class' => 'tgme_widget_message_poll', 'method' => 'processPoll'],
-        self::MEDIA_TYPE_PHOTO => ['class' => 'tgme_widget_message_photo_wrap', 'method' => 'processPhoto'],
-        self::MEDIA_TYPE_ATTACHMENT => ['class' => 'tgme_widget_message_document', 'method' => 'processAttachment'],
-        self::MEDIA_TYPE_LINK_PREVIEW => ['class' => 'tgme_widget_message_link_preview', 'method' => 'processLinkPreview'],
-        self::MEDIA_TYPE_LOCATION => ['class' => 'tgme_widget_message_location_wrap', 'method' => 'processLocation'],
-    ];
 
     private string $feedName = '';
     private string $feedIcon = '';
@@ -309,25 +303,27 @@ CSS,
                     continue;
                 }
 
-                $item = $this->parseMessage($message);
                 $notSupported = $this->detectNotSupported($message);
+                $item = $this->parseMessage($message);
                 $plain = $this->itemPlainText($item);
                 $hasContent = $plain !== '';
 
                 if ($hasContent === false && $notSupported === null) {
                     continue;
                 }
-
                 if ($hasContent === false && $this->getInput('skip_unsupported') === true) {
                     continue;
                 }
-
                 if ($notSupported !== null && $hasContent === true && mb_strlen($plain, 'UTF-8') <= self::SHORT_POST_MAX_LENGTH) {
                     continue;
                 }
 
-                if ($notSupported !== null && $this->getInput('skip_unsupported') === false) {
-                    $this->applyNotSupportedStub($item, $message, $notSupported, $hasContent);
+                if ($hasContent === false) {
+                    $item['title'] = $notSupported['type'] === self::UNSUPPORTED_TYPE_VIDEO ? 'Unsupported media' : 'Unsupported content';
+                    $item['content'] = $this->renderUnsupported((string) ($item['uri'] ?? '#'), $this->unsupportedLabel($message, $notSupported['type']));
+                } elseif ($notSupported !== null && $this->getInput('skip_unsupported') === false) {
+                    $stub = $this->renderUnsupported((string) ($item['uri'] ?? '#'), $this->unsupportedLabel($message, $notSupported['type']));
+                    $item['content'] = $this->appendInsideWrapper((string) $item['content'], $stub);
                 }
 
                 if ($this->isBlocked($item, $plain) === true) {
@@ -401,75 +397,6 @@ CSS,
         return ['username' => $username];
     }
 
-    private function withRetry(\Closure $fn, string $context, string $url = ''): mixed
-    {
-        $deadline = microtime(true) + self::RETRY_BUDGET_SECONDS;
-        $lastException = null;
-
-        for ($i = 0; $i < self::PROXY_RETRIES; $i++) {
-            try {
-                return $fn();
-            } catch (\Throwable $e) {
-                $lastException = $e;
-                $errorMsg = $e->getMessage();
-
-                if ($this->isFatalError($errorMsg) === true) {
-                    break;
-                }
-
-                $remaining = $deadline - microtime(true);
-                if ($remaining <= 1.0) {
-                    if ($this->logger !== null) {
-                        $this->logger->warning(sprintf(
-                            '%s retry budget (%ds) exhausted after %d attempt(s)%s: %s',
-                            $context,
-                            self::RETRY_BUDGET_SECONDS,
-                            $i + 1,
-                            $url !== '' ? " for {$url}" : '',
-                            $errorMsg
-                        ));
-                    }
-                    break;
-                }
-
-                if ($i < self::PROXY_RETRIES - 1) {
-                    if ($this->logger !== null) {
-                        $this->logger->warning(sprintf(
-                            '%s failed (attempt %d/%d)%s: %s',
-                            $context,
-                            $i + 1,
-                            self::PROXY_RETRIES,
-                            $url !== '' ? " for {$url}" : '',
-                            $errorMsg
-                        ));
-                    }
-
-                    $delayUs = min(($i + 1) * 500000, 2000000);
-                    $delayUs = min($delayUs, (int) (($remaining - 1.0) * 1000000));
-                    usleep(max(100000, $delayUs));
-                }
-            }
-        }
-
-        if ($lastException !== null) {
-            throw $lastException;
-        }
-        throw new \RuntimeException(sprintf('%s failed completely without a specific exception', $context));
-    }
-
-    private function isFatalError(string $errorMsg): bool
-    {
-        $errorMsgLower = strtolower($errorMsg);
-
-        foreach (self::FATAL_ERROR_PATTERNS as $pattern) {
-            if (str_contains($errorMsgLower, $pattern) === true) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     private function validateUsername(): void
     {
         $username = $this->getNormalizedUsername();
@@ -491,47 +418,18 @@ CSS,
 
     private function fetchPage(string $url): ?\Dom\HTMLDocument
     {
-        $useProxy = (bool) $this->getInput('use_proxy');
-
-        if ($useProxy === true) {
+        if ((bool) $this->getInput('use_proxy') === true) {
             try {
-                return $this->withRetry(
-                    function () use ($url): \Dom\HTMLDocument {
-                        $html = getProtectedContents($url, self::PROXY_PROFILE);
-                        return parseHtmlDocument($html);
-                    },
-                    'TgWSProxy page fetch',
-                    $url
-                );
+                return parseHtmlDocument(getProtectedContents($url, self::PROXY_PROFILE));
             } catch (\Throwable $e) {
-                if ($this->logger !== null) {
-                    $this->logger->warning(sprintf(
-                        'TgWSProxy failed for %s: %s, falling back to direct',
-                        $url,
-                        $e->getMessage()
-                    ));
-                }
+                $this->logger?->warning(sprintf('TgWSProxy failed for %s: %s, falling back to direct', $url, $e->getMessage()));
             }
         }
 
-        return $this->fetchPageDirect($url);
-    }
-
-    private function fetchPageDirect(string $url): ?\Dom\HTMLDocument
-    {
         try {
-            return $this->withRetry(
-                function () use ($url): \Dom\HTMLDocument {
-                    $html = getContents($url);
-                    return parseHtmlDocument($html);
-                },
-                'Direct page fetch',
-                $url
-            );
+            return parseHtmlDocument(getContents($url));
         } catch (\Throwable $e) {
-            if ($this->logger !== null) {
-                $this->logger->warning(sprintf('Direct page fetch failed for %s: %s', $url, $e->getMessage()));
-            }
+            $this->logger?->warning(sprintf('Direct page fetch failed for %s: %s', $url, $e->getMessage()));
             return null;
         }
     }
@@ -573,20 +471,35 @@ CSS,
         return $item;
     }
 
+    /**
+     * Append a rendered block inside the final wrapper <div> produced by
+     * sanitizeContent(), keeping the wrapper intact.
+     */
+    private function appendInsideWrapper(string $wrapped, string $block): string
+    {
+        $inner = substr($wrapped, 0, -strlen('</div>'));
+        $separator = trim(strip_tags($inner)) !== '' ? '<br /><br />' : '';
+        return $inner . $separator . $block . '</div>';
+    }
+
     private function extractUri(\Dom\Element $message): string
     {
         $el = $message->querySelector(self::SELECTORS['MESSAGE_DATE_LINK']);
         return $el !== null ? ($el->getAttribute('href') ?? '') : '';
     }
 
-    private function extractTimestamp(\Dom\Element $message): ?string
+    private function extractTimestamp(\Dom\Element $message): ?int
     {
         $el = $message->querySelector(self::SELECTORS['MESSAGE_TIMESTAMP']);
         if ($el === null) {
             return null;
         }
         $dt = $el->getAttribute('datetime');
-        return ($dt !== null && $dt !== '') ? $dt : null;
+        if ($dt === null || $dt === '') {
+            return null;
+        }
+        $ts = strtotime($dt);
+        return $ts !== false ? $ts : null;
     }
 
     /**
@@ -611,8 +524,6 @@ CSS,
             $html .= $this->processReply($reply);
         }
 
-        $inner = $messageDiv->innerHTML;
-
         $textDiv = $messageDiv->querySelector(self::SELECTORS['MESSAGE_TEXT']);
         if ($textDiv !== null) {
             $textResult = $this->processText($textDiv, $context);
@@ -625,58 +536,43 @@ CSS,
             }
         }
 
-        $mediaPieces = [];
-
-        foreach (self::MEDIA_HANDLERS as $handler) {
-            $className = $handler['class'];
-            $el = $messageDiv->querySelector('div.' . $className);
-            if ($el === null) {
-                $el = $messageDiv->querySelector('a.' . $className);
-            }
-            if ($el !== null) {
-                $outer = $el->outerHTML;
-                $pos = strpos($inner, $outer);
-                $mediaPieces[] = [$pos !== false ? $pos : PHP_INT_MAX, $handler['method']];
-            }
-        }
-
-        $videoNotSupported = $messageDiv->querySelector(self::SELECTORS['VIDEO_PLAYER_LINK_NS']);
-        if ($videoNotSupported === null) {
-            $videoNotSupported = $messageDiv->querySelector(self::SELECTORS['VIDEO_PLAYER_DIV_NS']);
-        }
-        if ($videoNotSupported === null && $messageDiv->querySelector('video') !== null) {
-            $pos = strpos($inner, '<video');
-            if ($pos !== false) {
-                $mediaPieces[] = [$pos, 'processVideo'];
-            }
-        }
-
-        usort($mediaPieces, fn($a, $b) => $a[0] <=> $b[0]);
-
-        foreach ($mediaPieces as $piece) {
-            $method = $piece[1];
-
-            $partResult = match ($method) {
-                'processVideo'       => $this->processVideo($messageDiv, $context),
-                'processPhoto'       => $this->processPhoto($messageDiv, $context),
-                'processPoll'        => $this->processPoll($messageDiv, $context),
-                'processAttachment'  => $this->processAttachment($messageDiv, $context),
-                'processLinkPreview' => $this->processLinkPreview($messageDiv, $context),
-                'processLocation'    => $this->processLocation($messageDiv, $context),
-                'processSticker'     => $this->processSticker($messageDiv, $context),
+        $processed = [];
+        foreach ($messageDiv->querySelectorAll(implode(',', self::MEDIA_SELECTORS)) as $el) {
+            $type = match (true) {
+                $el->localName === 'video'                                   => 'video',
+                $el->classList->contains('tgme_widget_message_sticker_wrap')  => 'sticker',
+                $el->classList->contains('tgme_widget_message_poll')          => 'poll',
+                $el->classList->contains('tgme_widget_message_photo_wrap')    => 'photo',
+                $el->classList->contains('tgme_widget_message_document')      => 'attachment',
+                $el->classList->contains('tgme_widget_message_link_preview')  => 'link_preview',
+                $el->classList->contains('tgme_widget_message_location_wrap') => 'location',
+                $el->classList->contains('tgme_widget_message_video_player')  => 'video',
+                default => '',
             };
 
-            $partHtml = $partResult['html'];
-            $context = $partResult['context'];
-
-            if ($partHtml === '') {
+            if ($type === '' || isset($processed[$type]) === true) {
                 continue;
             }
+            $processed[$type] = true;
 
+            $partResult = match ($type) {
+                'sticker'      => $this->processSticker($messageDiv, $context),
+                'poll'         => $this->processPoll($messageDiv, $context),
+                'photo'        => $this->processPhoto($messageDiv, $context),
+                'attachment'   => $this->processAttachment($messageDiv, $context),
+                'link_preview' => $this->processLinkPreview($messageDiv, $context),
+                'location'     => $this->processLocation($messageDiv, $context),
+                'video'        => $this->processVideo($messageDiv, $context),
+            };
+
+            $context = $partResult['context'];
+            if ($partResult['html'] === '') {
+                continue;
+            }
             if ($html !== '') {
                 $html .= '<br /><br />';
             }
-            $html .= $partHtml;
+            $html .= $partResult['html'];
         }
 
         return [
@@ -698,12 +594,14 @@ CSS,
             $textDiv = $nested;
         }
 
-        $inner = $textDiv->innerHTML;
-
         $hideHashtags = (bool) $this->getInput('hide_hashtags');
-        $extracted = $this->extractHashtags($inner, $hideHashtags);
-        $inner = $extracted['html'];
-        $context['hashtags'] = $extracted['tags'];
+        $context['hashtags'] = $this->extractHashtags($textDiv, $hideHashtags);
+
+        $inner = $textDiv->innerHTML;
+        $inner = preg_replace('/<b>\s*<\/b>/i', '', $inner) ?? $inner;
+        $inner = preg_replace('/ {2,}/', ' ', $inner) ?? $inner;
+        $inner = preg_replace('/^(?:\s*<br\s*\/?>)+\s*/i', '', $inner) ?? $inner;
+        $inner = preg_replace('/\s*(?:<br\s*\/?>)+\s*$/i', '', $inner) ?? $inner;
 
         $plain = $this->htmlToPlain($inner);
 
@@ -771,7 +669,8 @@ CSS,
             }
         }
 
-        $firstHtml = $this->removeTextPrefix($paragraphs[0], $prefix);
+        $rest = html_remove_prefix($paragraphs[0], mb_strlen($prefix));
+        $firstHtml = $rest !== '' ? '... ' . $rest : '';
         $restHtml = implode('<br /><br />', array_slice($paragraphs, 1));
         $contentHtml = trim($firstHtml . ($restHtml !== '' ? '<br /><br />' . $restHtml : ''));
 
@@ -801,86 +700,6 @@ CSS,
         }
 
         return rtrim($cut);
-    }
-
-    private function removeTextPrefix(string $html, string $prefix): string
-    {
-        $limit = mb_strlen($prefix);
-        if ($limit <= 0) {
-            return $html;
-        }
-
-        $tokens = preg_split('/(<[^>]*>)/u', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
-        if ($tokens === false) {
-            return $html;
-        }
-        $void = ['img', 'hr', 'input', 'meta', 'link', 'source'];
-
-        $consumed = 0;
-        $stack = [];
-        $out = '';
-        $cut = false;
-        $lastWasSpace = false;
-
-        foreach ($tokens as $token) {
-            if ($token === '') {
-                continue;
-            }
-            if ($cut === true) {
-                $out .= $token;
-                continue;
-            }
-
-            $units = null;
-
-            if ($token[0] === '<') {
-                if (preg_match('/^<\s*\/\s*(\w+)/u', $token, $m) === 1) {
-                    $tag = strtolower($m[1]);
-                    for ($s = count($stack) - 1; $s >= 0; $s--) {
-                        if ($stack[$s]['tag'] === $tag) {
-                            array_splice($stack, $s, 1);
-                            break;
-                        }
-                    }
-                    continue;
-                }
-                if (preg_match('/^<\s*(\w+)/u', $token, $m) === 1) {
-                    $tag = strtolower($m[1]);
-                    if ($tag === 'br') {
-                        $units = [' '];
-                    } elseif (in_array($tag, $void, true) === false && str_ends_with(rtrim($token, '>'), '/') === false) {
-                        $stack[] = ['tag' => $tag, 'html' => $token];
-                    }
-                }
-                if ($units === null) {
-                    continue;
-                }
-            } else {
-                $collapsed = preg_replace('/\s+/u', ' ', $token) ?? $token;
-                preg_match_all('/&[a-zA-Z]+;|&#\d+;|&#x[0-9a-fA-F]+;|./us', $collapsed, $m);
-                $units = $m[0] ?? [];
-            }
-
-            foreach ($units as $i => $unit) {
-                $isSpace = $unit === ' ';
-                if ($isSpace === true && $lastWasSpace === true) {
-                    continue;
-                }
-                if ($consumed >= $limit) {
-                    $cut = true;
-                    $out .= implode('', array_column($stack, 'html')) . implode('', array_slice($units, $i));
-                    break;
-                }
-                $consumed++;
-                $lastWasSpace = $isSpace;
-            }
-        }
-
-        if ($cut === false) {
-            return '';
-        }
-
-        return '... ' . ltrim(preg_replace('/^(?:\s*<br\s*\/?>)+\s*/i', '', $out) ?? '');
     }
 
     private function processReply(\Dom\Element $reply): string
@@ -1186,34 +1005,25 @@ CSS,
     }
 
     /**
-     * @return array{html: string, tags: list<string>}
+     * Collect hashtags from the DOM (search links) and optionally remove them.
+     *
+     * @return list<string>
      */
-    private function extractHashtags(string $html, bool $remove): array
+    private function extractHashtags(\Dom\Element $textDiv, bool $remove): array
     {
         $tags = [];
 
-        $html = preg_replace_callback(
-            '/<a\s[^>]*href="\?q=%23[^"]*"[^>]*>(.*?)<\/a>/is',
-            function (array $m) use (&$tags, $remove): string {
-                $text = trim(strip_tags($m[1]));
-                if ($text !== '' && $text[0] === '#') {
-                    $tags[] = mb_substr($text, 1, encoding: 'UTF-8');
-                    return $remove === true ? '' : $m[0];
+        foreach ($textDiv->querySelectorAll('a[href*="?q=%23"]') as $link) {
+            $text = trim($link->textContent ?? '');
+            if ($text !== '' && $text[0] === '#') {
+                $tags[] = mb_substr($text, 1, encoding: 'UTF-8');
+                if ($remove === true) {
+                    $link->outerHTML = '';
                 }
-                return $m[0];
-            },
-            $html
-        ) ?? $html;
+            }
+        }
 
-        $html = preg_replace('/<b>\s*<\/b>/i', '', $html) ?? $html;
-        $html = preg_replace('/ {2,}/', ' ', $html) ?? $html;
-        $html = preg_replace('/^(?:\s*<br\s*\/?>)+\s*/i', '', $html) ?? $html;
-        $html = preg_replace('/\s*(?:<br\s*\/?>)+\s*$/i', '', $html) ?? $html;
-
-        return [
-            'html' => $html,
-            'tags' => $remove === true ? array_values(array_unique($tags)) : [],
-        ];
+        return $remove === true ? array_values(array_unique($tags)) : [];
     }
 
     /**
@@ -1221,76 +1031,40 @@ CSS,
      */
     private function detectNotSupported(\Dom\Element $message): ?array
     {
-        $videoPlayer = $message->querySelector(self::SELECTORS['VIDEO_PLAYER_LINK_NS']);
-        if ($videoPlayer === null) {
-            $videoPlayer = $message->querySelector(self::SELECTORS['VIDEO_PLAYER_DIV_NS']);
+        $nsPlayer = $message->querySelector(self::SELECTORS['VIDEO_PLAYER_LINK_NS']) ?? $message->querySelector(self::SELECTORS['VIDEO_PLAYER_DIV_NS']);
+        if ($nsPlayer !== null) {
+            return ['type' => self::UNSUPPORTED_TYPE_VIDEO, 'element' => $nsPlayer];
         }
 
-        if ($videoPlayer !== null) {
-            return ['type' => self::UNSUPPORTED_TYPE_VIDEO, 'element' => $videoPlayer];
-        }
-
-        if ($message->querySelector(self::SELECTORS['SUPPORTED_CONT']) !== null) {
+        if (
+            $message->querySelector(self::SELECTORS['SUPPORTED_CONT']) !== null
+            || $message->querySelector('video') !== null
+            || $message->querySelector(self::SELECTORS['PHOTO_LINK']) !== null
+            || $message->querySelector(self::SELECTORS['VIDEO_PLAYER_LINK']) !== null
+            || $message->querySelector(self::SELECTORS['VIDEO_PLAYER_DIV']) !== null
+            || $message->querySelector(self::SELECTORS['STICKER_WRAP']) !== null
+            || $message->querySelector(self::SELECTORS['POLL']) !== null
+        ) {
             return null;
         }
 
-        if ($message->querySelector('video') !== null) {
-            return null;
+        $wrap = $message->querySelector(self::SELECTORS['UNSUPPORTED_WRAP']);
+        if ($wrap !== null) {
+            return ['type' => self::UNSUPPORTED_TYPE_GENERIC, 'element' => $wrap];
         }
-
-        if ($message->querySelector(self::SELECTORS['PHOTO_LINK']) !== null) {
-            return null;
-        }
-
-        $notSupportedWrap = $message->querySelector(self::SELECTORS['UNSUPPORTED_WRAP']);
-        if ($notSupportedWrap !== null) {
-            return ['type' => self::UNSUPPORTED_TYPE_GENERIC, 'element' => $notSupportedWrap];
-        }
-
         return null;
     }
 
-    /**
-     * @param array<string, mixed> $item
-     * @param array{type: string, element: \Dom\Element} $info
-     */
-    private function applyNotSupportedStub(
-        array &$item,
-        \Dom\Element $message,
-        array $info,
-        bool $hasContent
-    ): void {
-        $type = $info['type'];
-
+    private function unsupportedLabel(\Dom\Element $message, string $type): string
+    {
         $isTooBig = $this->getUnsupportedReason($message) === self::UNSUPPORTED_REASON_TOO_BIG;
         $mediaLabel = $isTooBig === true ? 'Media is too big' : 'Unsupported media';
 
-        $stubLabel = match ($type) {
+        return match ($type) {
             self::UNSUPPORTED_TYPE_VIDEO => $mediaLabel,
             self::UNSUPPORTED_TYPE_GENERIC => 'Please open Telegram to view this post',
             default => 'Unsupported content',
         };
-
-        $title = match ($type) {
-            self::UNSUPPORTED_TYPE_VIDEO => 'Unsupported media',
-            self::UNSUPPORTED_TYPE_GENERIC => 'Unsupported content',
-            default => 'Unsupported content',
-        };
-
-        if ($hasContent === false) {
-            $item['title'] = $title;
-            $item['content'] = $this->renderUnsupported((string) ($item['uri'] ?? '#'), $stubLabel);
-        } else {
-            $stub = $this->renderUnsupported((string) ($item['uri'] ?? '#'), $stubLabel);
-            $content = (string) ($item['content'] ?? '');
-            if (preg_match('/(<br\s*\/?>\s*){2,}\s*<\/div>\s*$/i', $content) === 1) {
-                $item['content'] = preg_replace('/\s*<\/div>\s*$/', $stub . '</div>', $content) ?? $content;
-            } elseif (preg_match('/<br\s*\/?>\s*<\/div>\s*$/i', $content) === 1) {
-                $item['content'] = preg_replace('/\s*<\/div>\s*$/', '<br />' . $stub . '</div>', $content) ?? $content;
-            } else {
-                $item['content'] = preg_replace('/\s*<\/div>\s*$/', '<br /><br />' . $stub . '</div>', $content) ?? $content;
-            }
-        }
     }
 
     private function getUnsupportedReason(\Dom\Element $message): string

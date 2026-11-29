@@ -6,6 +6,8 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
+
 final class BlueskyBridge extends BridgeAbstract
 {
     public const NAME = 'Bluesky';
@@ -91,11 +93,6 @@ final class BlueskyBridge extends BridgeAbstract
         return parent::getDescription();
     }
 
-    private function e(?string $value): string
-    {
-        return htmlspecialchars($value ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    }
-
     /**
      * @param array<string, mixed> $external
      */
@@ -103,8 +100,8 @@ final class BlueskyBridge extends BridgeAbstract
     {
         $description = '';
         $externalUri = $external['uri'] ?? '';
-        $externalTitle = $this->e($external['title'] ?? '');
-        $externalDescription = $this->e($external['description'] ?? '');
+        $externalTitle = e((string)($external['title'] ?? ''));
+        $externalDescription = e((string)($external['description'] ?? ''));
         $thumb = $external['thumb'] ?? null;
 
         if (preg_match('/http(|s):\/\/media\.tenor\.com/', $externalUri) === 1) {
@@ -116,7 +113,7 @@ final class BlueskyBridge extends BridgeAbstract
             if ($thumb !== null && isset($thumb['ref']['$link']) === true) {
                 $thumbDesc = '<img src="https://cdn.bsky.app/img/feed_thumbnail/plain/' . $did . '/' . $thumb['ref']['$link'] . '@jpeg"/>';
             }
-            $externalDescriptionTag = strlen($externalDescription) > 0 ? "<figcaption>({$host}) {$externalDescription}</figcaption>" : '';
+            $externalDescriptionTag = $externalDescription !== '' ? "<figcaption>({$host}) {$externalDescription}</figcaption>" : '';
             $description .= '<br><blockquote><b><a href="' . $externalUri . '">' . $externalTitle . '</a></b>';
             $description .= '<figure>' . $thumbDesc . $externalDescriptionTag . '</figure></blockquote>';
         }
@@ -124,28 +121,53 @@ final class BlueskyBridge extends BridgeAbstract
     }
 
     /**
+     * Render the post text with link facets applied.
+     *
+     * Facet indices are byte offsets into the RAW text, so the text is walked
+     * segment by segment: plain spans are escaped, link spans are wrapped in
+     * an anchor with an escaped href. This avoids the previous bugs where the
+     * substring was taken from raw text but searched in escaped text (links
+     * with &/<>' were lost), every occurrence was replaced, and the href/label
+     * were injected unescaped.
+     *
      * @param array<string, mixed> $record
      */
     private function textToDescription(array $record): string
     {
-        if (isset($record['value']) === true) {
+        if (isset($record['value']) === true && is_array($record['value']) === true) {
             $record = $record['value'];
         }
-        $text = $record['text'] ?? '';
-        $textCopy = $text;
-        $text = nl2br($this->e($text));
-        if (isset($record['facets']) === true && is_array($record['facets']) === true) {
-            foreach ($record['facets'] as $facet) {
-                if (isset($facet['features'][0]['$type']) === true && $facet['features'][0]['$type'] === 'app.bsky.richtext.facet#link') {
-                    $byteStart = (int)($facet['index']['byteStart'] ?? 0);
-                    $byteEnd = (int)($facet['index']['byteEnd'] ?? 0);
-                    $substring = substr($textCopy, $byteStart, $byteEnd - $byteStart);
-                    $uri = $facet['features'][0]['uri'] ?? '';
-                    $text = str_replace($substring, '<a href="' . $uri . '">' . $substring . '</a>', $text);
+        $text = (string)($record['text'] ?? '');
+        $len = strlen($text);
+
+        $links = [];
+        $facets = $record['facets'] ?? [];
+        if (is_array($facets) === true) {
+            foreach ($facets as $facet) {
+                if (is_array($facet) === true && ($facet['features'][0]['$type'] ?? '') === 'app.bsky.richtext.facet#link') {
+                    $start = (int)($facet['index']['byteStart'] ?? 0);
+                    $end = (int)($facet['index']['byteEnd'] ?? 0);
+                    if ($start >= 0 && $end > $start && $end <= $len) {
+                        $links[] = [$start, $end, (string)($facet['features'][0]['uri'] ?? '')];
+                    }
                 }
             }
         }
-        return $text;
+        usort($links, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
+
+        $out = '';
+        $cursor = 0;
+        foreach ($links as [$start, $end, $uri]) {
+            if ($start < $cursor) {
+                continue;
+            }
+            $out .= e(substr($text, $cursor, $start - $cursor));
+            $out .= '<a href="' . e($uri) . '">' . e(substr($text, $start, $end - $start)) . '</a>';
+            $cursor = $end;
+        }
+        $out .= e(substr($text, $cursor));
+
+        return nl2br($out);
     }
 
     public function collectData(): void
@@ -215,7 +237,7 @@ final class BlueskyBridge extends BridgeAbstract
             $postAuthorDID = (string)($post['post']['author']['did'] ?? '');
             $postAuthorHandleRaw = (string)($post['post']['author']['handle'] ?? '');
             $postAuthorHandle = $postAuthorHandleRaw !== 'handle.invalid' ? '<i>@' . $postAuthorHandleRaw . '</i>' : '';
-            $postDisplayName = $this->e((string)($post['post']['author']['displayName'] ?? ''));
+            $postDisplayName = e((string)($post['post']['author']['displayName'] ?? ''));
             $postUri = $item['uri'];
 
             $description = '<p>';
@@ -227,51 +249,14 @@ final class BlueskyBridge extends BridgeAbstract
                 'post'
             );
 
-            if (isset($postRecord['embed']['$type']) === true) {
-                $embedType = (string)$postRecord['embed']['$type'];
-
-                if ($embedType === 'app.bsky.embed.external') {
-                    $description .= $this->parseExternal($postRecord['embed']['external'] ?? [], $postAuthorDID);
-                } elseif (
-                    $embedType === 'app.bsky.embed.recordWithMedia' &&
-                    isset($postRecord['embed']['media']['$type']) === true &&
-                    (string)$postRecord['embed']['media']['$type'] === 'app.bsky.embed.external'
-                ) {
-                    $description .= $this->parseExternal($postRecord['embed']['media']['external'] ?? [], $postAuthorDID);
+            $recordEmbed = $postRecord['embed'] ?? [];
+            if (is_array($recordEmbed) === true) {
+                $description .= $this->renderEmbedExternal($recordEmbed, $postAuthorDID);
+                $viewEmbed = $post['post']['embed'] ?? [];
+                if (is_array($viewEmbed) === true) {
+                    $description .= $this->renderImages($viewEmbed);
                 }
-
-                if (
-                    $embedType === 'app.bsky.embed.gallery' ||
-                    $embedType === 'app.bsky.embed.images' ||
-                    (
-                        $embedType === 'app.bsky.embed.recordWithMedia' &&
-                        isset($postRecord['embed']['media']['$type']) === true &&
-                        (string)$postRecord['embed']['media']['$type'] === 'app.bsky.embed.images'
-                    )
-                ) {
-                    $images = $post['post']['embed']['items'] ?? $post['post']['embed']['images'] ?? $post['post']['embed']['media']['images'] ?? [];
-                    if (is_array($images) === true) {
-                        foreach ($images as $image) {
-                            if (is_array($image) === true) {
-                                $description .= $this->getPostImageDescription($image);
-                            }
-                        }
-                    }
-                }
-
-                if (
-                    $embedType === 'app.bsky.embed.video' ||
-                    (
-                        $embedType === 'app.bsky.embed.recordWithMedia' &&
-                        isset($postRecord['embed']['media']['$type']) === true &&
-                        (string)$postRecord['embed']['media']['$type'] === 'app.bsky.embed.video'
-                    )
-                ) {
-                    $videoData = $postRecord['embed']['video'] ?? $postRecord['embed']['media']['video'] ?? [];
-                    if (is_array($videoData) === true) {
-                        $description .= $this->getPostVideoDescription($videoData, $postAuthorDID);
-                    }
-                }
+                $description .= $this->renderEmbedVideo($recordEmbed, $postAuthorDID);
             }
             $description .= '</p>';
 
@@ -308,7 +293,7 @@ final class BlueskyBridge extends BridgeAbstract
                         $description .= $this->getStarterPackDescription($post['post']['embed']['record'] ?? []);
                     } else {
                         $quotedAuthorDid = (string)($quotedRecord['author']['did'] ?? '');
-                        $quotedDisplayName = $this->e((string)($quotedRecord['author']['displayName'] ?? ''));
+                        $quotedDisplayName = e((string)($quotedRecord['author']['displayName'] ?? ''));
                         $quotedAuthorHandleRaw = (string)($quotedRecord['author']['handle'] ?? '');
                         $quotedAuthorHandle = $quotedAuthorHandleRaw !== 'handle.invalid' ? '<i>@' . $quotedAuthorHandleRaw . '</i>' : '';
 
@@ -324,60 +309,11 @@ final class BlueskyBridge extends BridgeAbstract
                             'quote'
                         );
 
-                        if (isset($quotedRecord['value']['embed']['$type']) === true) {
-                            $quotedEmbedType = (string)$quotedRecord['value']['embed']['$type'];
-
-                            if ($quotedEmbedType === 'app.bsky.embed.external') {
-                                $description .= $this->parseExternal($quotedRecord['value']['embed']['external'] ?? [], $quotedAuthorDid);
-                            }
-
-                            if (
-                                $quotedEmbedType === 'app.bsky.embed.video' ||
-                                (
-                                    $quotedEmbedType === 'app.bsky.embed.recordWithMedia' &&
-                                    isset($quotedRecord['value']['embed']['media']['$type']) === true &&
-                                    (string)$quotedRecord['value']['embed']['media']['$type'] === 'app.bsky.embed.video'
-                                )
-                            ) {
-                                $quotedVideoData = $quotedRecord['value']['embed']['video'] ?? $quotedRecord['value']['embed']['media']['video'] ?? [];
-                                if (is_array($quotedVideoData) === true) {
-                                    $description .= $this->getPostVideoDescription($quotedVideoData, $quotedAuthorDid);
-                                }
-                            }
-
-                            if (
-                                $quotedEmbedType === 'app.bsky.embed.gallery' ||
-                                $quotedEmbedType === 'app.bsky.embed.images' ||
-                                (
-                                    $quotedEmbedType === 'app.bsky.embed.recordWithMedia' &&
-                                    isset($quotedRecord['value']['embed']['media']['$type']) === true &&
-                                    (string)$quotedRecord['value']['embed']['media']['$type'] === 'app.bsky.embed.images'
-                                )
-                            ) {
-                                $quotedEmbeds = $quotedRecord['embeds'] ?? [];
-                                if (is_array($quotedEmbeds) === true) {
-                                    foreach ($quotedEmbeds as $embed) {
-                                        if (is_array($embed) === false) {
-                                            continue;
-                                        }
-                                        $embedTypeCheck = (string)($embed['$type'] ?? '');
-                                        if (
-                                            $embedTypeCheck === 'app.bsky.embed.gallery#view' ||
-                                            $embedTypeCheck === 'app.bsky.embed.images#view' ||
-                                            ($embedTypeCheck === 'app.bsky.embed.recordWithMedia#view' && isset($embed['media']['$type']) === true && (string)$embed['media']['$type'] === 'app.bsky.embed.images#view')
-                                        ) {
-                                            $quotedImages = $embed['items'] ?? $embed['images'] ?? $embed['media']['images'] ?? [];
-                                            if (is_array($quotedImages) === true) {
-                                                foreach ($quotedImages as $quotedImage) {
-                                                    if (is_array($quotedImage) === true) {
-                                                        $description .= $this->getPostImageDescription($quotedImage);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        $quotedEmbed = $quotedRecord['value']['embed'] ?? [];
+                        if (is_array($quotedEmbed) === true) {
+                            $description .= $this->renderEmbedExternal($quotedEmbed, $quotedAuthorDid);
+                            $description .= $this->renderEmbedVideo($quotedEmbed, $quotedAuthorDid);
+                            $description .= $this->renderImagesFromViews($quotedRecord['embeds'] ?? []);
                         }
                     }
                 }
@@ -399,7 +335,7 @@ final class BlueskyBridge extends BridgeAbstract
                         $replyPostAuthorDID = (string)($replyPost['author']['did'] ?? '');
                         $replyPostAuthorHandleRaw = (string)($replyPost['author']['handle'] ?? '');
                         $replyPostAuthorHandle = $replyPostAuthorHandleRaw !== 'handle.invalid' ? '<i>@' . $replyPostAuthorHandleRaw . '</i>' : '';
-                        $replyPostDisplayName = $this->e((string)($replyPost['author']['displayName'] ?? ''));
+                        $replyPostDisplayName = e((string)($replyPost['author']['displayName'] ?? ''));
                         $replyPostUriParts = explode('app.bsky.feed.post/', (string)($replyPost['uri'] ?? ''));
                         $replyPostUri = self::URI . '/profile/' . $this->fallbackAuthor($replyPost['author'] ?? [], 'url') . '/post/' . end($replyPostUriParts);
 
@@ -412,51 +348,14 @@ final class BlueskyBridge extends BridgeAbstract
                                 'reply'
                             );
 
-                            if (isset($replyPostRecord['embed']['$type']) === true) {
-                                $replyEmbedType = (string)$replyPostRecord['embed']['$type'];
-
-                                if ($replyEmbedType === 'app.bsky.embed.external') {
-                                    $description .= $this->parseExternal($replyPostRecord['embed']['external'] ?? [], $replyPostAuthorDID);
-                                } elseif (
-                                    $replyEmbedType === 'app.bsky.embed.recordWithMedia' &&
-                                    isset($replyPostRecord['embed']['media']['$type']) === true &&
-                                    (string)$replyPostRecord['embed']['media']['$type'] === 'app.bsky.embed.external'
-                                ) {
-                                    $description .= $this->parseExternal($replyPostRecord['embed']['media']['external'] ?? [], $replyPostAuthorDID);
+                            $replyEmbed = $replyPostRecord['embed'] ?? [];
+                            if (is_array($replyEmbed) === true) {
+                                $description .= $this->renderEmbedExternal($replyEmbed, $replyPostAuthorDID);
+                                $replyView = $replyPost['embed'] ?? [];
+                                if (is_array($replyView) === true) {
+                                    $description .= $this->renderImages($replyView);
                                 }
-
-                                if (
-                                    $replyEmbedType === 'app.bsky.embed.gallery' ||
-                                    $replyEmbedType === 'app.bsky.embed.images' ||
-                                    (
-                                        $replyEmbedType === 'app.bsky.embed.recordWithMedia' &&
-                                        isset($replyPostRecord['embed']['media']['$type']) === true &&
-                                        (string)$replyPostRecord['embed']['media']['$type'] === 'app.bsky.embed.images'
-                                    )
-                                ) {
-                                    $replyImages = $replyPost['embed']['items'] ?? $replyPost['embed']['images'] ?? $replyPost['embed']['media']['images'] ?? [];
-                                    if (is_array($replyImages) === true) {
-                                        foreach ($replyImages as $replyImage) {
-                                            if (is_array($replyImage) === true) {
-                                                $description .= $this->getPostImageDescription($replyImage);
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (
-                                    $replyEmbedType === 'app.bsky.embed.video' ||
-                                    (
-                                        $replyEmbedType === 'app.bsky.embed.recordWithMedia' &&
-                                        isset($replyPostRecord['embed']['media']['$type']) === true &&
-                                        (string)$replyPostRecord['embed']['media']['$type'] === 'app.bsky.embed.video'
-                                    )
-                                ) {
-                                    $replyVideoData = $replyPostRecord['embed']['video'] ?? $replyPostRecord['embed']['media']['video'] ?? [];
-                                    if (is_array($replyVideoData) === true) {
-                                        $description .= $this->getPostVideoDescription($replyVideoData, $replyPostAuthorDID);
-                                    }
-                                }
+                                $description .= $this->renderEmbedVideo($replyEmbed, $replyPostAuthorDID);
                             }
                         }
                         $description .= '</p>';
@@ -480,7 +379,7 @@ final class BlueskyBridge extends BridgeAbstract
                                     $uriReconstructed = self::URI . '/profile/' . ($uriExplode[2] ?? '') . '/post/' . ($uriExplode[4] ?? '');
                                     $description .= '<a href="' . $uriReconstructed . '">Quoted post detached.</a>';
                                 } elseif (isset($replyQuotedRecord['blocked']) === true && $replyQuotedRecord['blocked'] === true) {
-                                    $description .= 'Author of quoted post has blocked OP.';
+                                    $description .= 'Author of replied to post has blocked OP.';
                                 } elseif (
                                     (($replyQuotedRecord['$type'] ?? '') === 'app.bsky.feed.defs#generatorView') ||
                                     (($replyQuotedRecord['$type'] ?? '') === 'app.bsky.graph.defs#listView')
@@ -493,7 +392,7 @@ final class BlueskyBridge extends BridgeAbstract
                                     $description .= $this->getStarterPackDescription($replyPost['embed']['record'] ?? []);
                                 } else {
                                     $rqAuthorDid = (string)($replyQuotedRecord['author']['did'] ?? '');
-                                    $rqDisplayName = $this->e((string)($replyQuotedRecord['author']['displayName'] ?? ''));
+                                    $rqDisplayName = e((string)($replyQuotedRecord['author']['displayName'] ?? ''));
                                     $rqAuthorHandleRaw = (string)($replyQuotedRecord['author']['handle'] ?? '');
                                     $rqAuthorHandle = $rqAuthorHandleRaw !== 'handle.invalid' ? '<i>@' . $rqAuthorHandleRaw . '</i>' : '';
 
@@ -509,60 +408,11 @@ final class BlueskyBridge extends BridgeAbstract
                                         'quote'
                                     );
 
-                                    if (isset($replyQuotedRecord['value']['embed']['$type']) === true) {
-                                        $rqEmbedType = (string)$replyQuotedRecord['value']['embed']['$type'];
-
-                                        if ($rqEmbedType === 'app.bsky.embed.external') {
-                                            $description .= $this->parseExternal($replyQuotedRecord['value']['embed']['external'] ?? [], $rqAuthorDid);
-                                        }
-
-                                        if (
-                                            $rqEmbedType === 'app.bsky.embed.video' ||
-                                            (
-                                                $rqEmbedType === 'app.bsky.embed.recordWithMedia' &&
-                                                isset($replyQuotedRecord['value']['embed']['media']['$type']) === true &&
-                                                (string)$replyQuotedRecord['value']['embed']['media']['$type'] === 'app.bsky.embed.video'
-                                            )
-                                        ) {
-                                            $rqVideoData = $replyQuotedRecord['value']['embed']['video'] ?? $replyQuotedRecord['value']['embed']['media']['video'] ?? [];
-                                            if (is_array($rqVideoData) === true) {
-                                                $description .= $this->getPostVideoDescription($rqVideoData, $rqAuthorDid);
-                                            }
-                                        }
-
-                                        if (
-                                            $rqEmbedType === 'app.bsky.embed.gallery' ||
-                                            $rqEmbedType === 'app.bsky.embed.images' ||
-                                            (
-                                                $rqEmbedType === 'app.bsky.embed.recordWithMedia' &&
-                                                isset($replyQuotedRecord['value']['embed']['media']['$type']) === true &&
-                                                (string)$replyQuotedRecord['value']['embed']['media']['$type'] === 'app.bsky.embed.images'
-                                            )
-                                        ) {
-                                            $rqEmbeds = $replyQuotedRecord['embeds'] ?? [];
-                                            if (is_array($rqEmbeds) === true) {
-                                                foreach ($rqEmbeds as $rqEmbed) {
-                                                    if (is_array($rqEmbed) === false) {
-                                                        continue;
-                                                    }
-                                                    $rqEmbedTypeCheck = (string)($rqEmbed['$type'] ?? '');
-                                                    if (
-                                                        $rqEmbedTypeCheck === 'app.bsky.embed.gallery#view' ||
-                                                        $rqEmbedTypeCheck === 'app.bsky.embed.images#view' ||
-                                                        ($rqEmbedTypeCheck === 'app.bsky.embed.recordWithMedia#view' && isset($rqEmbed['media']['$type']) === true && (string)$rqEmbed['media']['$type'] === 'app.bsky.embed.images#view')
-                                                    ) {
-                                                        $rqImages = $rqEmbed['items'] ?? $rqEmbed['images'] ?? $rqEmbed['media']['images'] ?? [];
-                                                        if (is_array($rqImages) === true) {
-                                                            foreach ($rqImages as $rqImage) {
-                                                                if (is_array($rqImage) === true) {
-                                                                    $description .= $this->getPostImageDescription($rqImage);
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                    $rqEmbed = $replyQuotedRecord['value']['embed'] ?? [];
+                                    if (is_array($rqEmbed) === true) {
+                                        $description .= $this->renderEmbedExternal($rqEmbed, $rqAuthorDid);
+                                        $description .= $this->renderEmbedVideo($rqEmbed, $rqAuthorDid);
+                                        $description .= $this->renderImagesFromViews($replyQuotedRecord['embeds'] ?? []);
                                     }
                                 }
                             }
@@ -575,6 +425,95 @@ final class BlueskyBridge extends BridgeAbstract
             $item['content'] = $description;
             $this->items[] = $item;
         }
+    }
+
+    /**
+     * Render an external-link embed (plain or recordWithMedia) from a record embed.
+     *
+     * @param array<string, mixed> $embed
+     */
+    private function renderEmbedExternal(array $embed, string $did): string
+    {
+        $type = (string)($embed['$type'] ?? '');
+
+        if ($type === 'app.bsky.embed.external') {
+            $external = $embed['external'] ?? [];
+            return is_array($external) === true ? $this->parseExternal($external, $did) : '';
+        }
+
+        if ($type === 'app.bsky.embed.recordWithMedia' && (string)($embed['media']['$type'] ?? '') === 'app.bsky.embed.external') {
+            $external = $embed['media']['external'] ?? [];
+            return is_array($external) === true ? $this->parseExternal($external, $did) : '';
+        }
+
+        return '';
+    }
+
+    /**
+     * Render a video embed (plain or recordWithMedia) from a record embed.
+     *
+     * @param array<string, mixed> $embed
+     */
+    private function renderEmbedVideo(array $embed, string $did): string
+    {
+        $type = (string)($embed['$type'] ?? '');
+        $video = null;
+
+        if ($type === 'app.bsky.embed.video') {
+            $video = $embed['video'] ?? null;
+        } elseif ($type === 'app.bsky.embed.recordWithMedia' && (string)($embed['media']['$type'] ?? '') === 'app.bsky.embed.video') {
+            $video = $embed['media']['video'] ?? null;
+        }
+
+        return is_array($video) === true ? $this->getPostVideoDescription($video, $did) : '';
+    }
+
+    /**
+     * Render images from a single view embed (items / images / media.images).
+     *
+     * @param array<string, mixed> $viewEmbed
+     */
+    private function renderImages(array $viewEmbed): string
+    {
+        $images = $viewEmbed['items'] ?? $viewEmbed['images'] ?? $viewEmbed['media']['images'] ?? [];
+        if (is_array($images) === false) {
+            return '';
+        }
+
+        $out = '';
+        foreach ($images as $image) {
+            if (is_array($image) === true) {
+                $out .= $this->getPostImageDescription($image);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Render images from an array of view embeds (gallery#view / images#view /
+     * recordWithMedia#view), as used by quoted records.
+     */
+    private function renderImagesFromViews(mixed $embeds): string
+    {
+        if (is_array($embeds) === false) {
+            return '';
+        }
+
+        $out = '';
+        foreach ($embeds as $embed) {
+            if (is_array($embed) === false) {
+                continue;
+            }
+            $type = (string)($embed['$type'] ?? '');
+            if (
+                $type === 'app.bsky.embed.gallery#view'
+                || $type === 'app.bsky.embed.images#view'
+                || ($type === 'app.bsky.embed.recordWithMedia#view' && (string)($embed['media']['$type'] ?? '') === 'app.bsky.embed.images#view')
+            ) {
+                $out .= $this->renderImages($embed);
+            }
+        }
+        return $out;
     }
 
     /**
@@ -596,7 +535,8 @@ final class BlueskyBridge extends BridgeAbstract
     {
         $thumbnailUrl = (string)($image['thumb'] ?? $image['thumbnail'] ?? '');
         $fullsizeUrl = (string)($image['fullsize'] ?? '');
-        $alt = strlen((string)($image['alt'] ?? '')) > 0 ? '<figcaption>' . $this->e((string)$image['alt']) . '</figcaption>' : '';
+        $altText = (string)($image['alt'] ?? '');
+        $alt = $altText !== '' ? '<figcaption>' . e($altText) . '</figcaption>' : '';
         return "<figure><a href=\"{$fullsizeUrl}\"><img src=\"{$thumbnailUrl}\"></a>{$alt}</figure>";
     }
 
@@ -635,7 +575,7 @@ final class BlueskyBridge extends BridgeAbstract
                 return (string)($author['did'] ?? '');
             }
             if ($reason === 'display') {
-                return $this->e((string)($author['displayName'] ?? ''));
+                return e((string)($author['displayName'] ?? ''));
             }
         }
         return (string)($author['handle'] ?? '');
@@ -773,11 +713,11 @@ final class BlueskyBridge extends BridgeAbstract
     private function getListFeedDescription(array $record): string
     {
         $avatar = isset($record['avatar']) === true ? '<img src="' . preg_replace('/\/img\/avatar\//', '/img/avatar_thumbnail/', (string)$record['avatar']) . '">' : '';
-        $feedViewName = $this->e((string)($record['displayName'] ?? $record['name'] ?? ''));
-        $feedViewDescription = $this->e((string)($record['description'] ?? ''));
-        $authorDisplayName = $this->e((string)($record['creator']['displayName'] ?? ''));
-        $authorHandle = $this->e((string)($record['creator']['handle'] ?? ''));
-        $likeCount = isset($record['likeCount']) === true ? '<br>Liked by ' . $this->e((string)$record['likeCount']) . ' users' : '';
+        $feedViewName = e((string)($record['displayName'] ?? $record['name'] ?? ''));
+        $feedViewDescription = e((string)($record['description'] ?? ''));
+        $authorDisplayName = e((string)($record['creator']['displayName'] ?? ''));
+        $authorHandle = e((string)($record['creator']['handle'] ?? ''));
+        $likeCount = isset($record['likeCount']) === true ? '<br>Liked by ' . e((string)$record['likeCount']) . ' users' : '';
 
         preg_match('/\/([^\/]+)$/', (string)($record['uri'] ?? ''), $matches);
         $uriId = $matches[1] ?? '';
@@ -793,7 +733,7 @@ final class BlueskyBridge extends BridgeAbstract
             $typeDesc = 'feed';
         }
 
-        $uri = $this->e('https://bsky.app/profile/' . ($record['creator']['did'] ?? '') . $typeURL . $uriId);
+        $uri = e('https://bsky.app/profile/' . (string)($record['creator']['did'] ?? '') . $typeURL . $uriId);
 
         return <<<END
 <blockquote>
@@ -816,14 +756,14 @@ END;
             return 'Failed to get starter pack information.';
         }
         $starterpackRecord = $record['record'];
-        $starterpackName = $this->e((string)($starterpackRecord['name'] ?? ''));
-        $starterpackDescription = $this->e((string)($starterpackRecord['description'] ?? ''));
-        $creatorDisplayName = $this->e((string)($record['creator']['displayName'] ?? ''));
-        $creatorHandle = $this->e((string)($record['creator']['handle'] ?? ''));
+        $starterpackName = e((string)($starterpackRecord['name'] ?? ''));
+        $starterpackDescription = e((string)($starterpackRecord['description'] ?? ''));
+        $creatorDisplayName = e((string)($record['creator']['displayName'] ?? ''));
+        $creatorHandle = e((string)($record['creator']['handle'] ?? ''));
 
         preg_match('/\/([^\/]+)$/', (string)($starterpackRecord['list'] ?? ''), $matches);
         $listId = $matches[1] ?? '';
-        $uri = $this->e('https://bsky.app/starter-pack/' . ($record['creator']['did'] ?? '') . '/' . $listId);
+        $uri = e('https://bsky.app/starter-pack/' . (string)($record['creator']['did'] ?? '') . '/' . $listId);
 
         return <<<END
 <blockquote>

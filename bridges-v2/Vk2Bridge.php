@@ -542,18 +542,12 @@ final class Vk2Bridge extends BridgeAbstract
             }
         }
 
-        $src = $img->getAttribute('src');
-        $dataSrc = $img->getAttribute('data-src');
-        $dataFull = $img->getAttribute('data-full');
-        $dataOriginal = $img->getAttribute('data-original');
-
-        foreach ([$dataFull, $dataOriginal, $dataSrc, $src] as $candidate) {
-            if ($candidate !== null && $candidate !== '' && preg_match('/^(?:data:|javascript:)/i', $candidate) === 0) {
-                return $candidate;
-            }
-        }
-
-        return null;
+        return $this->pickImageSrc(
+            $img->getAttribute('data-full'),
+            $img->getAttribute('data-original'),
+            $img->getAttribute('data-src'),
+            $img->getAttribute('src')
+        );
     }
 
     private function extractCaptionFromFigure(\Dom\Element $figure, \Dom\Node $parent): void
@@ -619,12 +613,21 @@ final class Vk2Bridge extends BridgeAbstract
 
     private function getBestImageSrc(\Dom\Element $img): ?string
     {
-        $src = $img->getAttribute('src');
-        $dataSrc = $img->getAttribute('data-src');
-        $dataFull = $img->getAttribute('data-full');
-        $dataOriginal = $img->getAttribute('data-original');
+        return $this->pickImageSrc(
+            $img->getAttribute('data-full'),
+            $img->getAttribute('data-original'),
+            $img->getAttribute('data-src'),
+            $img->getAttribute('src')
+        );
+    }
 
-        foreach ([$dataFull, $dataOriginal, $dataSrc, $src] as $candidate) {
+    /**
+     * Pick the first usable image URL from candidates, in priority order.
+     * Skips empty values and data:/javascript: schemes.
+     */
+    private function pickImageSrc(?string ...$candidates): ?string
+    {
+        foreach ($candidates as $candidate) {
             if ($candidate !== null && $candidate !== '' && preg_match('/^(?:data:|javascript:)/i', $candidate) === 0) {
                 return $candidate;
             }
@@ -873,11 +876,7 @@ final class Vk2Bridge extends BridgeAbstract
         }
 
         $isLive = ($d['live'] ?? 0) === 1;
-        $duration = $d['duration'] ?? 0;
-        $dur = $duration > 0 ? ' (' . gmdate('i:s', $duration) . ')' : '';
-        $w = $d['width'] ?? 0;
-        $h = $d['height'] ?? 0;
-        $res = ($w > 0 && $h > 0) === true ? " ({$w}x{$h})" : '';
+        $suffix = $this->formatDurationResolution($d);
 
         if ($isLive === true) {
             $labels = ['waiting' => 'Scheduled', 'started' => 'LIVE', 'finished' => 'Ended', 'failed' => 'Failed', 'upcoming' => 'Upcoming'];
@@ -887,7 +886,7 @@ final class Vk2Bridge extends BridgeAbstract
                 $title .= " ({$d['spectators']} viewers)";
             }
         } else {
-            $title = "Video: {$title}{$dur}{$res}";
+            $title = "Video: {$title}{$suffix}";
         }
 
         $url = 'https://vk.ru/video' . ($d['owner_id'] ?? 0) . '_' . ($d['id'] ?? 0);
@@ -900,12 +899,7 @@ final class Vk2Bridge extends BridgeAbstract
     private function renderClip(array $d): string
     {
         $title = $this->cleanClipTitle($d['title'] ?? 'Clip');
-        $duration = $d['duration'] ?? 0;
-        $dur = $duration > 0 ? ' (' . gmdate('i:s', $duration) . ')' : '';
-        $w = $d['width'] ?? 0;
-        $h = $d['height'] ?? 0;
-        $res = ($w > 0 && $h > 0) === true ? " ({$w}x{$h})" : '';
-        $title = "Clip: {$title}{$dur}{$res}";
+        $title = "Clip: {$title}" . $this->formatDurationResolution($d);
         $url = 'https://vk.ru/clip' . ($d['owner_id'] ?? 0) . '_' . ($d['id'] ?? 0);
         return $this->renderLinkCard($url, $title, $this->getLargestImageUrl($d['image'] ?? []));
     }
@@ -1193,6 +1187,21 @@ final class Vk2Bridge extends BridgeAbstract
         $inner = $img !== '' ? $this->image($img, $title) . "<br>{$eTitle}" : $eTitle;
         $html = "<p>{$this->linkHtml($url, $inner)}</p>";
         return $extra !== '' ? $html . $extra : $html;
+    }
+
+    /**
+     * Format a " (mm:ss) (WxH)" suffix from a video/clip attachment.
+     *
+     * @param array<string, mixed> $d
+     */
+    private function formatDurationResolution(array $d): string
+    {
+        $duration = (int) ($d['duration'] ?? 0);
+        $dur = $duration > 0 ? ' (' . gmdate('i:s', $duration) . ')' : '';
+        $w = (int) ($d['width'] ?? 0);
+        $h = (int) ($d['height'] ?? 0);
+        $res = ($w > 0 && $h > 0) === true ? " ({$w}x{$h})" : '';
+        return $dur . $res;
     }
 
     /**

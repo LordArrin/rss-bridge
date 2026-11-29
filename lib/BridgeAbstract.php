@@ -218,12 +218,9 @@ abstract class BridgeAbstract
 
                 switch ($type) {
                     case 'checkbox':
-                        // Preserve the legacy nested lookup, but guard every level
-                        // so mixed offsets are never accessed without a type check.
+                        // An absent checkbox means "unchecked" (false). defaultValue
+                        // only controls the initial form state, not the parsed value.
                         $checkboxValue = false;
-                        if (isset($parameter['defaultValue']) === true) {
-                            $checkboxValue = filter_var($parameter['defaultValue'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === true;
-                        }
                         if (isset($input[$context]) === true && is_array($input[$context]) === true) {
                             $contextInput = $input[$context];
                             if (isset($contextInput[$name]) === true && is_array($contextInput[$name]) === true) {

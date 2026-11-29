@@ -43,6 +43,7 @@ parameters:
         - quirks/extract.php
         - quirks/filter.php
         - quirks/html.php
+        - quirks/html_prefix.php
         - quirks/json_path.php
         - quirks/media.php
         - quirks/media_embed.php
