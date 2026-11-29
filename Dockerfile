@@ -1,5 +1,9 @@
 ARG ALPINE_VERSION=3.24
 
+# RSS Bridge
+ARG IMAGE_VERSION=1.3.2
+ARG VERSION_PLACEHOLDER=__RSSBRIDGE_IMAGE_VERSION__
+
 # Versions
 ARG CURL_VERSION=2.3.3
 ARG NGINX_VERSION=1.31.6
@@ -9,8 +13,7 @@ ARG MIMALLOC_VERSION=3.7.1
 ARG ZLIB_NG_VERSION=2.3.3
 ARG LIBEVENT_VERSION=2.2.2-alpha
 ARG MEMCACHED_VERSION=1.6.45
-ARG IMAGE_VERSION=1.3.2
-ARG VERSION_PLACEHOLDER=__RSSBRIDGE_IMAGE_VERSION__
+ARG S6_OVERLAY_VERSION=3.2.3.2
 
 # PHP
 ARG PHP_VERSION=8.6.0
@@ -253,14 +256,14 @@ strip --strip-unneeded memcached
 make install
 SCRIPT
 
-# OpenSSL (shared; also replaces system libs in runtime)
+# OpenSSL (shared; private prefix, resolved via RPATH — system OpenSSL 3.x stays for distro binaries)
 RUN --mount=type=cache,target=/ccache <<'SCRIPT'
 set -eu
 . /tmp/env.sh
 
 wget -O - --tries=3 "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" | tar xzf - -C /tmp
 cd "/tmp/openssl-${OPENSSL_VERSION}"
-LDFLAGS="$OPT_LDFLAGS" ./config \
+LDFLAGS="$OPT_LDFLAGS -Wl,-rpath,/usr/local/ssl/lib64 -Wl,-rpath,/usr/local/ssl/lib" ./config \
     --prefix=/usr/local/ssl \
     --openssldir=/usr/local/ssl \
     shared \
@@ -341,8 +344,7 @@ sed -E -i 's@"<hr><center>"[[:space:]]+NGINX_(VER_BUILD|VER|NAME)[[:space:]]+"</
 
 # ========================= GATE: fingerprint patches applied =========================
 if grep -q 'r->headers_out.server == NULL' "$h1" "$h2" "$h3" || grep -q '<hr><center>' "$sp"; then
-    echo "GATE FAILED: fingerprinting patches were not applied" >&2
-    exit 1
+    echo "GATE FAILED: fingerprinting patches were not applied" >&2; exit 1
 fi
 echo "fingerprinting patches: OK"
 SCRIPT
@@ -350,7 +352,7 @@ SCRIPT
 # Configure + build freenginx
 RUN --mount=type=cache,target=/ccache \
     . /tmp/env.sh && \
-    cd /tmp/freenginx-${NGINX_VERSION} && \
+    cd "/tmp/freenginx-${NGINX_VERSION}" && \
     ./configure \
         --prefix=/usr/share/nginx --sbin-path=/usr/sbin/nginx \
         --conf-path=/etc/nginx/nginx.conf \
@@ -393,7 +395,7 @@ readelf -dW "$BIN" | grep 'libssl' >/dev/null || fail "nginx is not linked again
 strings "$BIN" | grep 'zlib-ng' >/dev/null || fail "zlib-ng signature missing"
 strings "$BIN" | grep "${PCRE_VERSION} 20" >/dev/null || fail "PCRE2 ${PCRE_VERSION} not linked into nginx"
 readelf -sW "$BIN" | grep 'pcre2_jit_compile' >/dev/null || fail "PCRE2 JIT missing"
-if readelf -dW "$BIN" | grep 'libpcre2' >/dev/null; then
+if readelf -dW "$BIN" | grep 'libpcre2'; then
     fail "PCRE2 is linked dynamically, expected static"
 fi
 
@@ -402,7 +404,7 @@ file "$BIN" | grep 'pie executable' >/dev/null || fail "binary is not PIE"
 readelf -lW "$BIN" | grep 'GNU_RELRO' >/dev/null || fail "no GNU_RELRO segment"
 readelf -dW "$BIN" | grep 'NOW' >/dev/null || fail "no BIND_NOW (partial RELRO only)"
 readelf -lW "$BIN" | grep 'GNU_STACK' >/dev/null || fail "no GNU_STACK segment"
-if readelf -lW "$BIN" | grep 'GNU_STACK' | grep 'RWE' >/dev/null; then
+if readelf -lW "$BIN" | grep 'GNU_STACK' | grep 'RWE'; then
     fail "executable stack"
 fi
 readelf -sW "$BIN" | grep '__stack_chk_fail' >/dev/null || fail "stack protector dropped"
@@ -498,7 +500,7 @@ export PKG_CONFIG_PATH="/usr/local/pcre2/lib/pkgconfig:/usr/local/ssl/lib64/pkgc
 export LD_LIBRARY_PATH="/usr/local/ssl/lib64:/usr/local/ssl/lib:/tmp/curl-install/lib"
 export CFLAGS="$OPT_CFLAGS -fPIE"
 export CXXFLAGS="$OPT_CFLAGS -fPIE"
-export LDFLAGS="-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,--build-id=sha1 $CFI_FLAGS $LTO_FLAG -fuse-ld=mold"
+export LDFLAGS="-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,--build-id=sha1 -Wl,-rpath,/usr/local/ssl/lib64 -Wl,-rpath,/usr/local/ssl/lib $CFI_FLAGS $LTO_FLAG -fuse-ld=mold"
 export EXTRA_LDFLAGS_PROGRAM="-Wl,-pie -Wl,-z,defs"
 export EXTENSION_DIR=/usr/local/php/lib/php/extensions
 
@@ -602,12 +604,12 @@ for BIN in "$PHP_BIN" "$FPM_BIN"; do
     readelf -lW "$BIN" | grep 'GNU_RELRO' >/dev/null || fail "no GNU_RELRO: $BIN"
     readelf -dW "$BIN" | grep 'NOW' >/dev/null || fail "no BIND_NOW: $BIN"
     readelf -lW "$BIN" | grep 'GNU_STACK' >/dev/null || fail "no GNU_STACK: $BIN"
-    if readelf -lW "$BIN" | grep 'GNU_STACK' | grep 'RWE' >/dev/null; then
+    if readelf -lW "$BIN" | grep 'GNU_STACK' | grep 'RWE'; then
         fail "executable stack: $BIN"
     fi
     readelf -sW "$BIN" | grep '__stack_chk_fail' >/dev/null || fail "stack protector dropped: $BIN"
     strings "$BIN" | grep "${PCRE_VERSION} 20" >/dev/null || fail "PCRE2 ${PCRE_VERSION} not linked into $BIN"
-    if readelf -dW "$BIN" | grep 'libpcre2' >/dev/null; then
+    if readelf -dW "$BIN" | grep 'libpcre2'; then
         fail "PCRE2 is linked dynamically, expected static: $BIN"
     fi
 done
@@ -694,7 +696,7 @@ build_ext() {
     mkdir -p "/tmp/ext-${name}"
     tar xzf "/tmp/${name}.tgz" -C "/tmp/ext-${name}" --strip-components=1
     cd "/tmp/ext-${name}"
-    find . -name '*.[ch]' -exec sed -i -e 's/XtOffsetOf(/offsetof(/g' -e 's/EMPTY_SWITCH_DEFAULT_CASE()/default: ZEND_UNREACHABLE();/g' -e 's/zval_dtor(/zval_ptr_dtor_nogc(/g' -e 's/php_verror(NULL, "", /php_verror(NULL, /g' -e 's#PG(unserialize_callback_func)\[0\] == .\\0.#ZSTR_LEN(PG(unserialize_callback_func)) == 0#g' -e 's#ZVAL_STRING(&user_func, PG(unserialize_callback_func));#ZVAL_STR(\&user_func, zend_string_dup(PG(unserialize_callback_func), false));#g' {} +
+    find . -name '*.[ch]' -exec sed -i -e 's/XtOffsetOf(/offsetof(/g' -e 's/EMPTY_SWITCH_DEFAULT_CASE()/default: ZEND_UNREACHABLE();/g' -e 's/zval_dtor(/zval_ptr_dtor_nogc(/g' -e 's/php_verror(NULL, "", /php_verror(NULL, /g' -e 's#PG(unserialize_callback_func)\[0\]#ZSTR_VAL(PG(unserialize_callback_func))[0]#g' -e 's#ZVAL_STRING(&user_func, PG(unserialize_callback_func));#ZVAL_STR(\&user_func, zend_string_dup(PG(unserialize_callback_func), false));#g' {} +
     leftovers=$(find . -name '*.[ch]' -exec grep -En 'XtOffsetOf\(|EMPTY_SWITCH_DEFAULT_CASE\(\)|zval_dtor\(|php_verror\(NULL, "", ' {} + || true)
     if [ -n "$leftovers" ]; then
         printf '%s\n' "$leftovers" >&2
@@ -760,6 +762,7 @@ FROM alpine:${ALPINE_VERSION} AS runtime
 
 ARG IMAGE_VERSION
 ARG VERSION_PLACEHOLDER
+ARG S6_OVERLAY_VERSION
 
 ENV CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
@@ -773,7 +776,7 @@ LABEL org.opencontainers.image.title="RSS Bridge" \
       org.opencontainers.image.version="${IMAGE_VERSION}" \
       org.opencontainers.image.source="https://github.com/LordArrin/rss-bridge"
 
-# Runtime deps + users
+# Runtime deps + users (supervisor/python removed; s6-overlay is PID 1)
 RUN set -xe && \
     apk update && \
     apk upgrade --no-cache && \
@@ -782,7 +785,6 @@ RUN set -xe && \
       libxml2 sqlite-libs oniguruma tidyhtml-libs libsodium icu-libs \
       libpng freetype libjpeg-turbo libwebp libwebpdemux libwebpmux libavif \
       zstd-libs brotli-libs \
-      supervisor \
       libgcc libstdc++ libatomic libmemcached \
       tzdata \
     && \
@@ -796,7 +798,6 @@ RUN set -xe && \
       /app/cache /app/cache/opcache \
       /etc/php/conf.d /etc/php/php-fpm.d \
       /etc/nginx/http.d /usr/share/nginx/conf \
-      /var/log/supervisor /etc/supervisor/conf.d \
       /var/run/memcached \
     && \
     addgroup -S nginx && \
@@ -810,21 +811,11 @@ RUN set -xe && \
     chmod 770 /var/run/memcached && \
     rm -rf /var/cache/apk/*
 
-# Replace system OpenSSL
-RUN rm -f /usr/lib/libssl.so* /usr/lib/libcrypto.so*
-COPY --from=builder /usr/local/ssl/lib*/libssl.so* /usr/lib/
-COPY --from=builder /usr/local/ssl/lib*/libcrypto.so* /usr/lib/
-COPY --from=builder /usr/local/ssl/bin/openssl /usr/bin/openssl
-
-RUN SSL_LIB=$(ls /usr/lib/libssl.so* | grep -v '\.so$' | head -n1) && \
-    CRYPTO_LIB=$(ls /usr/lib/libcrypto.so* | grep -v '\.so$' | head -n1) && \
-    ln -sf "$SSL_LIB" /usr/lib/libssl.so.3 && \
-    ln -sf "$SSL_LIB" /usr/lib/libssl.so && \
-    ln -sf "$CRYPTO_LIB" /usr/lib/libcrypto.so.3 && \
-    ln -sf "$CRYPTO_LIB" /usr/lib/libcrypto.so && \
-    ldconfig && \
-    echo "libssl3" >> /etc/apk/protected_paths.d/lst && \
-    echo "libcrypto3" >> /etc/apk/protected_paths.d/lst
+# Custom OpenSSL 4.1 in a private prefix; PHP/nginx resolve it via RPATH.
+# Alpine OpenSSL 3.x stays in /usr/lib for busybox/libevent: OpenSSL 4 removed
+# TLSv1_2_method & the ENGINE API, which 3.x-era distro binaries still need.
+COPY --from=builder /usr/local/ssl/ /usr/local/ssl/
+RUN ln -sf /usr/local/ssl/bin/openssl /usr/bin/openssl && ldconfig
 
 # Replace system curl with curl-impersonate
 COPY --from=builder /tmp/curl-install/ /tmp/curl-install/
@@ -881,18 +872,42 @@ RUN ln -sf /usr/local/php/bin/php /usr/bin/php && \
     php -m | grep -ix memcached >/dev/null && \
     composer --version
 
+# =============================================================================
+# s6-overlay (PID 1, replaces supervisor + python)
+# =============================================================================
+RUN set -eux; \
+    case "$(uname -m)" in \
+      x86_64)  S6_ARCH=x86_64 ;; \
+      aarch64) S6_ARCH=aarch64 ;; \
+      *) echo "unsupported arch for s6-overlay: $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/s6-noarch.tar.xz "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz"; \
+    curl -fsSL -o /tmp/s6-arch.tar.xz "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${S6_ARCH}.tar.xz"; \
+    tar -C / -Jxpf /tmp/s6-noarch.tar.xz; \
+    tar -C / -Jxpf /tmp/s6-arch.tar.xz; \
+    rm -f /tmp/s6-noarch.tar.xz /tmp/s6-arch.tar.xz
+
+# s6 service tree lives in /s6 at the repo root and mirrors /etc/s6-overlay.
+# Edit files there directly; no Dockerfile changes needed to tweak a service.
+COPY ./s6/ /etc/s6-overlay/
+RUN set -eux; \
+    chmod +x \
+      /etc/s6-overlay/s6-rc.d/memcached/run \
+      /etc/s6-overlay/s6-rc.d/nginx/run \
+      /etc/s6-overlay/s6-rc.d/php-fpm/run \
+      /etc/s6-overlay/scripts/cache-warmup; \
+    sed -i 's/\r$//' \
+      /etc/s6-overlay/s6-rc.d/init-config/type /etc/s6-overlay/s6-rc.d/init-config/up \
+      /etc/s6-overlay/s6-rc.d/cache-warmup/type /etc/s6-overlay/s6-rc.d/cache-warmup/up \
+      /etc/s6-overlay/s6-rc.d/memcached/run /etc/s6-overlay/s6-rc.d/nginx/run \
+      /etc/s6-overlay/s6-rc.d/php-fpm/run /etc/s6-overlay/scripts/cache-warmup
+
 # Application configs and source
 COPY ./config/php-fpm.conf /etc/php/php-fpm.conf
 COPY ./config/php-fpm-pool.conf.template /app/config/php-fpm-pool.conf.template
 COPY ./config/php.ini /etc/php/conf.d/rss-bridge.ini
 COPY ./config/nginx-main.conf /etc/nginx/nginx.conf
 COPY ./config/nginx.conf /etc/nginx/http.d/default.conf
-
-COPY ./supervisor/supervisord.conf /etc/supervisord.conf
-COPY ./supervisor/nginx.conf /etc/supervisor/conf.d/nginx.conf
-COPY ./supervisor/php-fpm.conf /etc/supervisor/conf.d/php-fpm.conf
-COPY ./supervisor/memcached.conf /etc/supervisor/conf.d/memcached.conf
-COPY ./supervisor/cache-warmup.conf /etc/supervisor/conf.d/cache-warmup.conf
 
 COPY LICENSE ./
 COPY --chown=nginx:nginx ./ /app/
@@ -901,7 +916,7 @@ WORKDIR /app
 
 # ========================= GATE: no versioned PHP paths in configs =========================
 RUN ! grep -RInE '/etc/php8[0-9]|/run/php8[0-9]|php-fpm8[0-9]' \
-      /app/config /app/supervisor /app/bin /etc/nginx/http.d /etc/php \
+      /app/config /app/bin /etc/nginx/http.d /etc/php \
       || { echo "GATE FAILED: versioned PHP path leaked into configs" >&2; exit 1; }
 
 RUN echo -n "${IMAGE_VERSION}" > /app/VERSION && \
@@ -926,4 +941,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
 
 EXPOSE 80/tcp 80/udp
 
-ENTRYPOINT ["/app/docker-entrypoint.sh"]
+ENTRYPOINT ["/init"]

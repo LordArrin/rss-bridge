@@ -1,0 +1,6 @@
+#!/command/with-contenv sh
+. /run/rssbridge.env
+if [ "${MEMCACHED_TYPE:-internal}" != "internal" ]; then
+    exec tail -f /dev/null
+fi
+exec /usr/local/bin/memcached $MEMCACHED_ARGS

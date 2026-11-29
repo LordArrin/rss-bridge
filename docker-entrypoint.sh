@@ -2,9 +2,10 @@
 
 set -e
 
-# 1. Load environment variables and generate service configs
-# This merges .env.default with /config/.env and creates override files
-eval "$(php /app/bin/load-env)"
+# 1. Load environment variables and generate service configs.
+#    Persist the normalized env for s6 services (they source this file).
+php /app/bin/load-env > /run/rssbridge.env
+. /run/rssbridge.env
 
 # 1.5. Import custom bridges config (Fixes host permission issues for PHP-FPM)
 if [ -f /config/.bridges ]; then
@@ -17,7 +18,6 @@ else
 fi
 
 # 2. Count custom bridge settings compared to defaults
-# Note: We read from /app/.bridges here to ensure consistency with what PHP-FPM will see
 CUSTOM_SETTINGS=$(php -r '
     $default = parse_ini_file("/app/.bridges.default", true, INI_SCANNER_RAW) ?: [];
     $user = parse_ini_file("/app/.bridges", true, INI_SCANNER_RAW) ?: [];
@@ -48,7 +48,7 @@ if [ -d /config/bridges-v2 ]; then
             *" "*) continue ;;
         esac
         mkdir -p /app/bridges-v2
-        cp "$f" /app/bridges-v2/
+        cp "$f" "/app/bridges-v2/$name"
         chown nginx:nginx "/app/bridges-v2/$name"
         BRIDGE_COUNT=$((BRIDGE_COUNT + 1))
     done
@@ -74,15 +74,14 @@ if [ ! -f /app/vendor/autoload.php ]; then
     cd /app && composer dump-autoload --optimize --no-interaction --classmap-authoritative >/dev/null 2>&1
 fi
 
-# 6. Read memcached configuration
-eval "$(php /app/config/memcached-config.php)"
+# 6. Read memcached configuration and persist it for the memcached service
+php /app/config/memcached-config.php >> /run/rssbridge.env
+. /run/rssbridge.env
 
 if [ "$MEMCACHED_TYPE" = "none" ]; then
     echo "Cache: backend ${CACHE_TYPE} (memcached skipped)"
-    rm -f /etc/supervisor/conf.d/memcached.conf
 elif [ "$MEMCACHED_TYPE" = "external" ]; then
     echo "Cache: external (${MEMCACHED_HOST}:${MEMCACHED_PORT})"
-    rm -f /etc/supervisor/conf.d/memcached.conf
     for i in $(seq 1 10); do
         if nc -z "$MEMCACHED_HOST" "$MEMCACHED_PORT" 2>/dev/null; then
             break
@@ -117,13 +116,9 @@ else
     [ "$MEMCACHED_LOCK_MEMORY" = "true" ] && MEMCACHED_ARGS="$MEMCACHED_ARGS -k"
 
     export MEMCACHED_ARGS
+    printf "export MEMCACHED_ARGS='%s'\n" "$MEMCACHED_ARGS" >> /run/rssbridge.env
 fi
 
-# 7. Ensure supervisor runtime directory exists
-mkdir -p /var/run/supervisor
-chmod 700 /var/run/supervisor
-
-# 8. Start supervisord
-echo "Starting web services..."
+# 7. Hand over to s6 (services source /run/rssbridge.env)
 ulimit -c 0
-exec supervisord -n -c /etc/supervisord.conf
+exit 0

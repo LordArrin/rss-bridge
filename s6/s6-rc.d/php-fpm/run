@@ -1,0 +1,3 @@
+#!/command/with-contenv sh
+. /run/rssbridge.env
+exec /usr/sbin/php-fpm --nodaemonize --fpm-config /etc/php/php-fpm.conf
