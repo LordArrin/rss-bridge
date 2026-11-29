@@ -102,22 +102,18 @@ function extract_css_background_image(string $style): ?string
 }
 
 /**
- * Extract a global JSON variable from a SPA HTML page.
+ * Locate a SPA global JSON variable and return its raw JSON object substring.
  *
- * Modern single-page applications (YouTube, Twitter, etc.) often embed their initial
- * state in a <script> tag as a global variable (e.g. `var ytInitialData = {...};` or
- * `window.ytInitialData = {...};`). This function extracts and decodes the JSON payload.
- *
- * The opening '{' is located with a cheap regex, then the matching closing brace is
- * found with an O(n) scan that ignores braces inside JSON strings. This avoids PCRE
- * recursion/backtrack limits on multi-megabyte payloads and correctly handles '}' or
- * '{' characters appearing inside string values.
+ * The opening '{' is located with a cheap regex, then the matching closing brace
+ * is found with an O(n) scan that ignores braces inside JSON strings. This avoids
+ * PCRE recursion/backtrack limits on multi-megabyte payloads and correctly handles
+ * '}' or '{' characters appearing inside string values.
  *
  * @param string $html The raw HTML content.
  * @param string $variableName The name of the JavaScript variable (e.g. 'ytInitialData').
- * @return array<mixed>|null The decoded JSON as an associative array, or null on failure.
+ * @return string|null The raw JSON substring (including braces), or null if not found.
  */
-function extract_spa_json_variable(string $html, string $variableName): ?array
+function extract_spa_json_raw(string $html, string $variableName): ?string
 {
     $safeVarName = preg_quote($variableName, '/');
 
@@ -168,14 +164,62 @@ function extract_spa_json_variable(string $html, string $variableName): ?array
         return null;
     }
 
-    $jsonString = substr($html, $start, $end - $start + 1);
+    return substr($html, $start, $end - $start + 1);
+}
+
+/**
+ * Extract a global JSON variable from a SPA HTML page.
+ *
+ * Modern single-page applications (YouTube, Twitter, etc.) often embed their initial
+ * state in a <script> tag as a global variable (e.g. `var ytInitialData = {...};` or
+ * `window.ytInitialData = {...};`). This function extracts and decodes the JSON payload.
+ *
+ * @param string $html The raw HTML content.
+ * @param string $variableName The name of the JavaScript variable (e.g. 'ytInitialData').
+ * @return array<mixed>|null The decoded JSON as an associative array, or null on failure.
+ */
+function extract_spa_json_variable(string $html, string $variableName): ?array
+{
+    $jsonString = extract_spa_json_raw($html, $variableName);
+    if ($jsonString === null) {
+        return null;
+    }
 
     try {
         $decoded = json_decode($jsonString, true, 512, JSON_THROW_ON_ERROR);
         if (is_array($decoded) === true) {
             return $decoded;
         }
-    } catch (\JsonException $e) {
+    } catch (\JsonException) {
+        return null;
+    }
+
+    return null;
+}
+
+/**
+ * Extract a global JSON variable from a SPA HTML page as a stdClass object.
+ *
+ * Object-navigation variant of extract_spa_json_variable() for bridges that walk
+ * the payload with `->` (e.g. YouTube's ytInitialData). Shares the same scanner.
+ *
+ * @param string $html The raw HTML content.
+ * @param string $variableName The name of the JavaScript variable (e.g. 'ytInitialData').
+ * @return object|null The decoded JSON object, or null on failure.
+ */
+function extract_spa_json_object(string $html, string $variableName): ?object
+{
+    $jsonString = extract_spa_json_raw($html, $variableName);
+    if ($jsonString === null) {
+        return null;
+    }
+
+    try {
+        $decoded = json_decode($jsonString, false, 512, JSON_THROW_ON_ERROR);
+        if (is_object($decoded) === true) {
+            return $decoded;
+        }
+    } catch (\JsonException) {
         return null;
     }
 

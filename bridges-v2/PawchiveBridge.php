@@ -122,9 +122,6 @@ TXT,
         'psd' => 'application/x-photoshop',
     ];
 
-    private const array IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'jfif', 'bmp', 'svg', 'tiff', 'tif', 'ico'];
-    private const array VIDEO_EXTENSIONS = ['mp4', 'webm', 'mov', 'avi', 'mkv', 'm4v'];
-
     private const array CSS = [
         'image' => 'max-width:100%;height:auto;display:block;margin:0',
         'video' => 'max-width:100%;height:auto;display:block;margin:0',
@@ -415,14 +412,14 @@ TXT,
         return strtolower(pathinfo($filename, PATHINFO_EXTENSION));
     }
 
-    private function isImageByExtension(string $filename): bool
+    private function isImage(string $filename): bool
     {
-        return in_array($this->getExtension($filename), self::IMAGE_EXTENSIONS, true);
+        return str_starts_with($this->getMimeType($filename), 'image/');
     }
 
-    private function isVideoByExtension(string $filename): bool
+    private function isVideo(string $filename): bool
     {
-        return in_array($this->getExtension($filename), self::VIDEO_EXTENSIONS, true);
+        return str_starts_with($this->getMimeType($filename), 'video/');
     }
 
     /**
@@ -796,7 +793,7 @@ TXT,
         foreach ($files as $file) {
             $fileName = trim((string) ($file['name'] ?? basename((string) $file['path'])));
 
-            if ($fileName === '' || $this->isImageByExtension($fileName) === false) {
+            if ($fileName === '' || $this->isImage($fileName) === false) {
                 continue;
             }
 
@@ -845,8 +842,8 @@ TXT,
             }
 
             $fullUrl = $this->getFileUrl((string) $file['path'], $fileName);
-            $isImage = $this->isImageByExtension($fileName);
-            $isVideo = $this->isVideoByExtension($fileName);
+            $isImage = $this->isImage($fileName);
+            $isVideo = $this->isVideo($fileName);
 
             if ($isImage === true) {
                 if ($useThumbnails === true) {

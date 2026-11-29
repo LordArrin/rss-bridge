@@ -6,6 +6,7 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function extract_spa_json_object;
 use function urljoin;
 
 final class YoutubeBridge extends BridgeAbstract
@@ -134,7 +135,7 @@ final class YoutubeBridge extends BridgeAbstract
 
     public function getURI(): string
     {
-        $playlist = $this->stringInput('p');
+        $playlist = trim((string) $this->getInput('p'));
         if ($playlist !== '') {
             return self::URI . '/playlist?list=' . $playlist;
         }
@@ -160,13 +161,13 @@ final class YoutubeBridge extends BridgeAbstract
             return;
         }
 
-        $playlist = $this->stringInput('p');
+        $playlist = trim((string) $this->getInput('p'));
         if ($playlist !== '') {
             $this->collectFromPlaylist($playlist);
             return;
         }
 
-        $search = $this->stringInput('s');
+        $search = trim((string) $this->getInput('s'));
         if ($search !== '') {
             $this->collectFromSearch($search);
             return;
@@ -182,7 +183,7 @@ final class YoutubeBridge extends BridgeAbstract
      */
     private function resolveSources(): array
     {
-        $username = $this->stringInput('u');
+        $username = trim((string) $this->getInput('u'));
         if ($username !== '') {
             return [
                 self::URI . '/feeds/videos.xml?user=' . urlencode($username),
@@ -191,7 +192,7 @@ final class YoutubeBridge extends BridgeAbstract
             ];
         }
 
-        $channel = $this->stringInput('c');
+        $channel = trim((string) $this->getInput('c'));
         if ($channel !== '') {
             return [
                 self::URI . '/feeds/videos.xml?channel_id=' . urlencode($channel),
@@ -200,7 +201,7 @@ final class YoutubeBridge extends BridgeAbstract
             ];
         }
 
-        $custom = $this->stringInput('custom');
+        $custom = trim((string) $this->getInput('custom'));
         if ($custom !== '') {
             return ['', self::URI . '/' . urlencode($custom) . '/videos', true];
         }
@@ -305,33 +306,9 @@ final class YoutubeBridge extends BridgeAbstract
         $this->feedName = 'Search: ' . $search;
     }
 
-    private function stringInput(string $key): string
-    {
-        $value = $this->getInput($key);
-        return is_string($value) === true ? trim($value) : '';
-    }
-
-    private function intInput(string $key): int
-    {
-        $value = $this->getInput($key);
-        if (is_int($value) === true) {
-            return $value;
-        }
-        return is_numeric($value) === true ? (int) $value : 0;
-    }
-
-    private function boolInput(string $key): bool
-    {
-        $value = $this->getInput($key);
-        if (is_bool($value) === true) {
-            return $value;
-        }
-        return is_string($value) === true && $value === 'on';
-    }
-
     private function hasDurationFilter(): bool
     {
-        return $this->intInput('duration_min') > 0 || $this->intInput('duration_max') > 0;
+        return (int) $this->getInput('duration_min') > 0 || (int) $this->getInput('duration_max') > 0;
     }
 
     /**
@@ -486,11 +463,11 @@ final class YoutubeBridge extends BridgeAbstract
      */
     private function fetchItemsFromJsonData(array $jsonData): void
     {
-        $durationMin = $this->intInput('duration_min');
-        $durationMax = $this->intInput('duration_max');
+        $durationMin = (int) $this->getInput('duration_min');
+        $durationMax = (int) $this->getInput('duration_max');
         $minSeconds = $durationMin > 0 ? $durationMin * 60 : -1;
         $maxSeconds = $durationMax > 0 ? $durationMax * 60 : INF;
-        $skipDescription = $this->boolInput('skip_description');
+        $skipDescription = (bool) $this->getInput('skip_description');
 
         foreach ($jsonData as $item) {
             $wrapper = $this->unwrapVideo($item);
@@ -604,7 +581,7 @@ final class YoutubeBridge extends BridgeAbstract
 
     private function isMembersOnly(mixed $metadata): bool
     {
-        if ($this->boolInput('skip_members_only') === false || is_object($metadata) === false) {
+        if ((bool) $this->getInput('skip_members_only') === false || is_object($metadata) === false) {
             return false;
         }
 
@@ -949,73 +926,7 @@ final class YoutubeBridge extends BridgeAbstract
 
     private function extractJsonFromHtml(string $html): ?object
     {
-        foreach (['var ytInitialData = ', 'window["ytInitialData"] = ', 'ytInitialData = '] as $marker) {
-            $pos = strpos($html, $marker);
-            if ($pos === false) {
-                continue;
-            }
-
-            $json = self::scanJsonObject($html, $pos + strlen($marker));
-            if ($json === null) {
-                continue;
-            }
-
-            try {
-                $data = json_decode($json, false, 512, JSON_THROW_ON_ERROR);
-            } catch (\JsonException) {
-                continue;
-            }
-
-            if (is_object($data) === true) {
-                return $data;
-            }
-        }
-
-        return null;
-    }
-
-    private static function scanJsonObject(string $html, int $start): ?string
-    {
-        $length = strlen($html);
-        while ($start < $length && ($html[$start] === ' ' || $html[$start] === "\n" || $html[$start] === "\r" || $html[$start] === "\t")) {
-            $start++;
-        }
-
-        if ($start >= $length || $html[$start] !== '{') {
-            return null;
-        }
-
-        $depth = 0;
-        $inString = false;
-        $escaped = false;
-
-        for ($i = $start; $i < $length; $i++) {
-            $char = $html[$i];
-
-            if ($inString === true) {
-                if ($escaped === true) {
-                    $escaped = false;
-                } elseif ($char === '\\') {
-                    $escaped = true;
-                } elseif ($char === '"') {
-                    $inString = false;
-                }
-                continue;
-            }
-
-            if ($char === '"') {
-                $inString = true;
-            } elseif ($char === '{') {
-                $depth++;
-            } elseif ($char === '}') {
-                $depth--;
-                if ($depth === 0) {
-                    return substr($html, $start, $i - $start + 1);
-                }
-            }
-        }
-
-        return null;
+        return extract_spa_json_object($html, 'ytInitialData');
     }
 
     private function extractPageTitle(string $htmlString): string
@@ -1055,16 +966,6 @@ final class YoutubeBridge extends BridgeAbstract
      */
     private function getItemTimestamp(array $item): int
     {
-        $timestamp = $item['timestamp'] ?? null;
-        if (is_int($timestamp) === true) {
-            return $timestamp;
-        }
-        if (is_string($timestamp) === true) {
-            $parsed = strtotime($timestamp);
-            if ($parsed !== false) {
-                return $parsed;
-            }
-        }
-        return 0;
+        return (int) ($item['timestamp'] ?? 0);
     }
 }

@@ -7,6 +7,9 @@ namespace RSSBridge\Bridges;
 use RSSBridge\BridgeAbstract;
 use RSSBridge\Utils\Json;
 
+use function e;
+use function urljoin;
+
 final class AuthorTodayBridge extends BridgeAbstract
 {
     public const NAME = 'Author Today';
@@ -321,8 +324,8 @@ final class AuthorTodayBridge extends BridgeAbstract
         $content = $statusHtml;
 
         if ($coverUrl !== '') {
-            $escapedUri = htmlspecialchars($uri, ENT_QUOTES, 'UTF-8');
-            $escapedCover = htmlspecialchars($coverUrl, ENT_QUOTES, 'UTF-8');
+            $escapedUri = e($uri);
+            $escapedCover = e($coverUrl);
             $coverStyle = self::CSS['cover'];
             $content .= "<p><a href=\"{$escapedUri}\"><img src=\"{$escapedCover}\" alt=\"Cover\" style=\"{$coverStyle}\"></a></p>";
         }
@@ -503,7 +506,7 @@ final class AuthorTodayBridge extends BridgeAbstract
         };
 
         $noticeStyle = self::CSS['notice'];
-        $escapedLabel = htmlspecialchars($label, ENT_QUOTES, 'UTF-8');
+        $escapedLabel = e($label);
 
         return "<p style=\"{$noticeStyle}\">{$escapedLabel}</p>";
     }
@@ -557,7 +560,7 @@ final class AuthorTodayBridge extends BridgeAbstract
             return false;
         }
 
-        if (preg_match('//u', $html) !== 1) {
+        if (mb_check_encoding($html, 'UTF-8') === false) {
             return false;
         }
 
@@ -741,9 +744,13 @@ final class AuthorTodayBridge extends BridgeAbstract
 
     private function absoluteUrl(string $url): string
     {
-        return $url
-            |> trim(...)
-            |> (fn($u) => $u === '' || preg_match(pattern: '#^https?://#i', subject: $u) === 1 ? ($u !== '' ? $u : self::URI) : self::URI . '/' . ltrim($u, '/'))(...);
+        $url = trim($url);
+
+        if ($url === '') {
+            return self::URI;
+        }
+
+        return urljoin(self::URI, $url);
     }
 
     private function timestamp(string $value): ?int
@@ -775,20 +782,7 @@ final class AuthorTodayBridge extends BridgeAbstract
 
     private function plainText(\Dom\Node $node): string
     {
-        $innerHtml = '';
-        $doc = $node->ownerDocument;
-
-        foreach ($node->childNodes as $child) {
-            if ($doc instanceof \Dom\HTMLDocument) {
-                $innerHtml .= $doc->saveHtml($child);
-            } elseif ($child instanceof \Dom\Element) {
-                $innerHtml .= $child->outerHTML;
-            } else {
-                $innerHtml .= $child->textContent ?? '';
-            }
-        }
-
-        $text = html_entity_decode(strip_tags($innerHtml), ENT_QUOTES, 'UTF-8');
+        $text = $node->textContent ?? '';
 
         return trim((string)preg_replace(pattern: '/\s+/u', replacement: ' ', subject: $text));
     }
@@ -900,7 +894,7 @@ final class AuthorTodayBridge extends BridgeAbstract
 
         if ($adultText !== '') {
             $labelStyle = $this->labelStyle('label-danger');
-            $escapedAdult = htmlspecialchars($adultText, ENT_QUOTES, 'UTF-8');
+            $escapedAdult = e($adultText);
             $parts[] = "<span style=\"{$labelStyle}\">{$escapedAdult}</span>";
         }
 
@@ -908,7 +902,7 @@ final class AuthorTodayBridge extends BridgeAbstract
 
         if ($likes !== '') {
             $metaStyle = self::CSS['meta'];
-            $escapedLikes = htmlspecialchars($likes, ENT_QUOTES, 'UTF-8');
+            $escapedLikes = e($likes);
             $parts[] = "<span style=\"{$metaStyle}\">&#9829;&#160;{$escapedLikes}</span>";
         }
 
@@ -923,7 +917,7 @@ final class AuthorTodayBridge extends BridgeAbstract
         $sizeText = $this->extractSizeText($label, $labelText, $adultText);
 
         if ($sizeText !== '') {
-            $escapedSize = htmlspecialchars($sizeText, ENT_QUOTES, 'UTF-8');
+            $escapedSize = e($sizeText);
             $parts[] = "<span>{$escapedSize}</span>";
         }
 
@@ -947,7 +941,7 @@ final class AuthorTodayBridge extends BridgeAbstract
 
         $labelStyle = $this->labelStyle($labelClass);
         $statusIcon = $this->statusIcon($iconClass);
-        $escapedLabel = htmlspecialchars($labelText, ENT_QUOTES, 'UTF-8');
+        $escapedLabel = e($labelText);
 
         return "<span style=\"{$labelStyle}\">{$statusIcon}&#160;{$escapedLabel}</span>";
     }
@@ -960,7 +954,7 @@ final class AuthorTodayBridge extends BridgeAbstract
             return '';
         }
 
-        $formattedDate = htmlspecialchars(date('d.m.Y H:i', $timestamp), ENT_QUOTES, 'UTF-8');
+        $formattedDate = e(date('d.m.Y H:i', $timestamp));
 
         return "<span>{$formattedDate}</span>";
     }
