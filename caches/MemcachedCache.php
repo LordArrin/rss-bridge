@@ -167,6 +167,10 @@ final class MemcachedCache extends AbstractCache
             return ['fresh' => null, 'stale' => null];
         }
 
+        if (is_string($item) === true) {
+            $item = json_decode($item, true);
+        }
+
         if (is_array($item) === false || array_key_exists('value', $item) === false) {
             $this->logger->info(sprintf('Discarding invalid cache entry for key "%s"', $key));
             $this->delete($key);
@@ -298,14 +302,19 @@ final class MemcachedCache extends AbstractCache
             'value' => $storeValue,
         ];
 
-        if ($this->conn->set($cacheKey, $item, $serverExpiresAt) === false) {
+        $itemJson = json_encode($item, \JSON_UNESCAPED_UNICODE | \JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($itemJson === false) {
+            $this->logger->error(sprintf('Failed to encode cache metadata for key "%s"', $key));
+            return;
+        }
+
+        if ($this->conn->set($cacheKey, $itemJson, $serverExpiresAt) === false) {
             if ($chunkKeys !== []) {
                 foreach ($chunkKeys as $chunkKey) {
                     $this->conn->delete($chunkKey);
                 }
             }
-            $itemJson = json_encode($item);
-            $this->logStoreFailure($cacheKey, $itemJson === false ? 0 : strlen($itemJson));
+            $this->logStoreFailure($cacheKey, strlen($itemJson));
             return;
         }
 
@@ -331,6 +340,9 @@ final class MemcachedCache extends AbstractCache
     private function readChunkKeys(string $cacheKey): array
     {
         $item = $this->conn->get($cacheKey);
+        if (is_string($item) === true) {
+            $item = json_decode($item, true);
+        }
         $value = is_array($item) === true ? ($item['value'] ?? null) : null;
         if (
             is_array($value) === false

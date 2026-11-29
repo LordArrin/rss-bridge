@@ -952,9 +952,9 @@ final class CurlHttpClient implements HttpClient
         $config = array_merge($defaultConfig, $config);
 
         // Resolve the mixed config scalars once, then reuse the typed locals.
-        $timeoutSeconds = self::toInt($config['timeout'] ?? 5, 5);
-        $retryCount = max(0, self::toInt($config['retries'] ?? 2, 2));
-        $connectTimeout = self::toInt($config['connect_timeout'] ?? null, min(10, intdiv($timeoutSeconds, 2)));
+        $timeoutSeconds = self::toInt($config['timeout'], 5);
+        $retryCount = max(0, self::toInt($config['retries'], 2));
+        $connectTimeout = self::toInt($config['connect_timeout'], min(10, intdiv($timeoutSeconds, 2)));
 
         $budget = ($timeoutSeconds * (1 + $retryCount)) * 1.35;
 
@@ -1012,13 +1012,13 @@ final class CurlHttpClient implements HttpClient
         if ($config['if_not_modified_since'] !== null) {
             $curlOptions[CURLOPT_TIMEVALUE] = self::toInt($config['if_not_modified_since'], 0);
             $curlOptions[CURLOPT_TIMECONDITION] = CURL_TIMECOND_IFMODSINCE;
-        } elseif (($config['if_modified_since'] ?? null) !== null) {
+        } elseif ($config['if_modified_since'] !== null) {
             $curlOptions[CURLOPT_TIMEVALUE] = self::toInt($config['if_modified_since'], 0);
             $curlOptions[CURLOPT_TIMECONDITION] = CURL_TIMECOND_IFMODSINCE;
-        } elseif (($config['if_unmodified_since'] ?? null) !== null) {
+        } elseif ($config['if_unmodified_since'] !== null) {
             $curlOptions[CURLOPT_TIMEVALUE] = self::toInt($config['if_unmodified_since'], 0);
             $curlOptions[CURLOPT_TIMECONDITION] = CURL_TIMECOND_IFUNMODSINCE;
-        } elseif (($config['last_modified'] ?? null) !== null) {
+        } elseif ($config['last_modified'] !== null) {
             $curlOptions[CURLOPT_TIMEVALUE] = self::toInt($config['last_modified'], 0);
             $curlOptions[CURLOPT_TIMECONDITION] = CURL_TIMECOND_LASTMOD;
         }
@@ -1099,7 +1099,7 @@ final class CurlHttpClient implements HttpClient
                 }
                 break;
             }
-            $effectiveTimeout = self::toInt($curlOptions[CURLOPT_TIMEOUT] ?? $timeoutSeconds, $timeoutSeconds);
+            $effectiveTimeout = self::toInt($curlOptions[CURLOPT_TIMEOUT], $timeoutSeconds);
             $attemptTimeout = $effectiveTimeout > 0 ? min($effectiveTimeout, (int) ceil($remaining)) : (int) ceil($remaining);
             // Honour a caller-supplied CURLOPT_CONNECTTIMEOUT override if present.
             $effectiveConnectTimeout = self::toInt($curlOptions[CURLOPT_CONNECTTIMEOUT] ?? $connectTimeout, $connectTimeout);
@@ -1202,7 +1202,7 @@ final class CurlHttpClient implements HttpClient
                 ));
             }
 
-            $maxRedirects = max(0, self::toInt($config['max_redirections'] ?? 5, 5));
+            $maxRedirects = max(0, self::toInt($config['max_redirections'], 5));
             $redirectCount = self::toInt($config['_redirect_count'] ?? 0, 0);
             if ($redirectCount >= $maxRedirects) {
                 throw new \HttpException(sprintf(

@@ -35,7 +35,7 @@ define('DEFAULT_ENV_FILE', '/app/.env.default');
 define('CUSTOM_ENV_FILE', '/config/.env');
 define('FPM_TEMPLATE_FILE', '/app/config/php-fpm-pool.conf.template');
 define('FPM_OUTPUT_FILE', '/etc/php/php-fpm.d/php-fpm-pool.conf');
-define('PHP_INI_OUTPUT_FILE', '/etc/php/conf.d/99-user-overrides.ini');
+define('PHP_INI_OUTPUT_FILE', '/etc/php/conf.d/zz-user-overrides.ini');
 
 /**
  * Declarative rules for normalizing environment variables.
@@ -137,6 +137,8 @@ $normalizationRules = [
     'HTTP_MAX_FILESIZE' => ['type' => 'int', 'fallback' => '40', 'min' => 0, 'max' => 1000],
     'FEED_TIMEOUT' => ['type' => 'int', 'fallback' => '18', 'min' => 1, 'max' => 120],
     'HTTP_SSRF_CHECK' => ['type' => 'bool', 'fallback' => 'true'],
+    // TLS fingerprint target for curl-impersonate (moved from Dockerfile ENV).
+    'CURL_IMPERSONATE' => ['type' => 'string', 'fallback' => 'firefox155'],
     'HTTP_BLOCKED_IP_RANGES' => [
         'type' => 'string',
         'fallback' => '',
@@ -1516,6 +1518,10 @@ if ($finalCount > 0) {
 
 // 7. Generate service config files
 generatePhpFpmConfig($finalEnv);
+
+// The old name sorted BEFORE rss-bridge.ini and was silently overridden.
+safeUnlink('/etc/php/conf.d/99-user-overrides.ini');
+
 generatePhpIniOverrides($finalEnv);
 
 // 8. Export to shell (values are already normalized and safe)

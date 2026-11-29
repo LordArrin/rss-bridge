@@ -115,13 +115,39 @@ final class FeedParser
         $bom = pack('H*', 'EFBBBF');
         $xmlString = preg_replace("/^$bom/", '', $xmlString) ?? $xmlString;
 
-        $problematicStrings = [
-            '&nbsp;'  => ' ',
-            '&raquo;' => '»',
-            '&rsquo;' => '’',
-        ];
+        // XML predefines only amp/lt/gt/quot/apos. Feeds routinely carry other
+        // named HTML entities (&nbsp;, &mdash;, &copy;, ...) that are undeclared
+        // in XML and make XMLDocument::createFromString() throw. Rewrite every
+        // non-XML named entity to numeric character reference(s). Numeric
+        // entities (&#160;/&#xA0;) are already valid and left untouched.
+        static $entityMap = null;
+        if ($entityMap === null) {
+            $entityMap = [];
+            foreach (get_html_translation_table(HTML_ENTITIES, ENT_QUOTES | ENT_HTML5, 'UTF-8') as $char => $entity) {
+                $replacement = '';
+                foreach (mb_str_split($char, 1, 'UTF-8') as $ch) {
+                    $code = mb_ord($ch, 'UTF-8');
+                    if ($code !== false) {
+                        $replacement .= '&#' . $code . ';';
+                    }
+                }
+                $entityMap[$entity] = $replacement;
+            }
+        }
 
-        return str_replace(array_keys($problematicStrings), array_values($problematicStrings), $xmlString);
+        $xmlSafe = ['&amp;' => true, '&lt;' => true, '&gt;' => true, '&quot;' => true, '&apos;' => true];
+
+        return preg_replace_callback(
+            '/&([a-zA-Z][a-zA-Z0-9]*);/',
+            static function (array $m) use ($entityMap, $xmlSafe): string {
+                $entity = '&' . $m[1] . ';';
+                if (isset($xmlSafe[$entity]) === true) {
+                    return $entity;
+                }
+                return $entityMap[$entity] ?? $entity;
+            },
+            $xmlString
+        ) ?? $xmlString;
     }
 
     /**

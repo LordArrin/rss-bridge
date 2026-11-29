@@ -761,8 +761,6 @@ FROM alpine:${ALPINE_VERSION} AS runtime
 ARG IMAGE_VERSION
 ARG VERSION_PLACEHOLDER
 
-ENV CURL_IMPERSONATE=firefox155
-
 ENV CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 

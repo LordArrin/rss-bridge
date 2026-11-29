@@ -195,11 +195,11 @@ function getContents(
     $httpHeadersNormalized = [];
     foreach ($httpHeaders as $key => $value) {
         if (is_string($key) === true) {
-            $httpHeadersNormalized[$key] = $value;
+            $httpHeadersNormalized[strtolower($key)] = $value;
         } else {
             $parts = explode(':', $value, 2);
             if (count($parts) === 2) {
-                $httpHeadersNormalized[trim($parts[0])] = trim($parts[1]);
+                $httpHeadersNormalized[strtolower(trim($parts[0]))] = trim($parts[1]);
             }
         }
     }
