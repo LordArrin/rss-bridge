@@ -6,6 +6,8 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
+
 abstract class PhilomenaBase extends BridgeAbstract
 {
     public const NAME = 'Philomena';
@@ -61,7 +63,7 @@ abstract class PhilomenaBase extends BridgeAbstract
                 'name' => 'Hide tags and sources',
                 'type' => 'checkbox',
                 'required' => false,
-                'defaultValue' => 'checked'
+                'defaultValue' => true
             ]
         ]
     ];
@@ -95,10 +97,9 @@ abstract class PhilomenaBase extends BridgeAbstract
     }
 
     /**
-     * @param mixed $url
      * @return array<string, string>|null
      */
-    public function detectParameters(mixed $url): ?array
+    public function detectParameters(string $url): ?array
     {
         if (get_class($this) === self::class) {
             return null;
@@ -113,7 +114,7 @@ abstract class PhilomenaBase extends BridgeAbstract
         $params = [];
 
         $regex = '/^(https?:\/\/)?(www\.)?' . $escapedHost . '\/search(?:\?.*)?/';
-        if (preg_match($regex, $url) > 0) {
+        if (preg_match($regex, $url) === 1) {
             $parsedUrl = parse_url($url);
             if (isset($parsedUrl['query']) === true) {
                 parse_str($parsedUrl['query'], $queryParams);
@@ -131,7 +132,7 @@ abstract class PhilomenaBase extends BridgeAbstract
         }
 
         $regex = '/^(https?:\/\/)?(www\.)?' . $escapedHost . '\/tags\/([^\/&?\n]+)/';
-        if (preg_match($regex, $url, $matches) > 0) {
+        if (preg_match($regex, $url, $matches) === 1) {
             if (isset($matches[3]) === true) {
                 $params['q'] = str_replace('-colon-', ':', urldecode($matches[3]));
                 return $params;
@@ -143,8 +144,8 @@ abstract class PhilomenaBase extends BridgeAbstract
 
     private function getNormalizedQuery(): string
     {
-        $q = trim($this->getInput('q') ?? '');
-        $excludeTags = trim($this->getInput('exclude_tags') ?? '');
+        $q = trim((string) ($this->getInput('q') ?? ''));
+        $excludeTags = trim((string) ($this->getInput('exclude_tags') ?? ''));
 
         $tagsArray = [];
 
@@ -189,8 +190,8 @@ abstract class PhilomenaBase extends BridgeAbstract
             $url = static::URI . 'search?';
             $params = [
                 'q' => $q,
-                'sf' => $this->getInput('sf') ?? 'created_at',
-                'sd' => $this->getInput('sd') ?? 'desc'
+                'sf' => (string) ($this->getInput('sf') ?? 'created_at'),
+                'sd' => (string) ($this->getInput('sd') ?? 'desc')
             ];
             if ($this->getInput('f') !== null) {
                 $params['filter_id'] = $this->getInput('f');
@@ -213,12 +214,12 @@ abstract class PhilomenaBase extends BridgeAbstract
         }
 
         $f = $this->getInput('f') ?? static::getDefaultFilterId();
-        $sf = $this->getInput('sf') ?? 'created_at';
-        $sd = $this->getInput('sd') ?? 'desc';
-        $limit = $this->getInput('limit') ?? 10;
-        $hideTags = $this->getInput('hide_tags') ?? false;
+        $sf = (string) ($this->getInput('sf') ?? 'created_at');
+        $sd = (string) ($this->getInput('sd') ?? 'desc');
+        $limit = (int) ($this->getInput('limit') ?? 10);
+        $hideTags = (bool) $this->getInput('hide_tags');
 
-        $limit = min(50, max(1, (int) $limit));
+        $limit = min(50, max(1, $limit));
 
         $apiUrl = $this->buildApiUrl($q, (int) $f, $sf, $sd, $limit);
 
@@ -226,11 +227,11 @@ abstract class PhilomenaBase extends BridgeAbstract
             $jsonString = getContents($apiUrl);
             $json = json_decode($jsonString, false, 512, JSON_THROW_ON_ERROR);
         } catch (\JsonException $e) {
-            throwClientException('Failed to parse API response: ' . $e->getMessage());
+            throwServerException('Failed to parse API response: ' . $e->getMessage());
         }
 
-        if (is_object($json) === false || isset($json->images) === false) {
-            throwClientException('Invalid API response.');
+        if (is_object($json) === false || isset($json->images) === false || is_array($json->images) === false) {
+            throwServerException('Invalid API response.');
         }
 
         if ($json->images === []) {
@@ -238,13 +239,14 @@ abstract class PhilomenaBase extends BridgeAbstract
         }
 
         foreach ($json->images as $post) {
-            if (isset($post->id) === false) {
+            if (is_object($post) === false || isset($post->id) === false) {
                 continue;
             }
 
             $postId = (int) $post->id;
             $postUri = static::URI . 'images/' . $postId;
-            $artist = $this->extractArtist($post->tags ?? []);
+            $tags = isset($post->tags) === true && is_array($post->tags) === true ? $post->tags : [];
+            $artist = $this->extractArtist($tags);
 
             $title = $artist !== '' ? sprintf('Image %d by %s', $postId, $artist) : sprintf('Image %d', $postId);
 
@@ -263,7 +265,7 @@ abstract class PhilomenaBase extends BridgeAbstract
                 'title' => $title,
                 'timestamp' => $timestamp,
                 'author' => $author,
-                'content' => $this->buildPostHtml($post, $postUri, $postId, (bool) $hideTags),
+                'content' => $this->buildPostHtml($post, $postUri, $postId, $hideTags),
             ];
         }
     }
@@ -282,12 +284,12 @@ abstract class PhilomenaBase extends BridgeAbstract
     }
 
     /**
-     * @param list<string> $tags
+     * @param array<mixed> $tags
      */
     private function extractArtist(array $tags): string
     {
         foreach ($tags as $tag) {
-            if (strpos($tag, 'artist:') === 0) {
+            if (is_string($tag) === true && str_starts_with($tag, 'artist:') === true) {
                 return substr($tag, 7);
             }
         }
@@ -299,27 +301,35 @@ abstract class PhilomenaBase extends BridgeAbstract
         $html = '';
 
         $hasMimeType = isset($post->mime_type) === true;
-        $isVideoMimeType = $hasMimeType === true && strpos((string) $post->mime_type, 'video/') === 0;
+        $isVideoMimeType = $hasMimeType === true && str_starts_with((string) $post->mime_type, 'video/') === true;
 
         $hasFormat = isset($post->format) === true;
         $isVideoFormat = $hasFormat === true && in_array((string) $post->format, ['webm', 'mp4'], true) === true;
 
         $isVideo = $isVideoMimeType === true || $isVideoFormat === true;
 
-        $mediaUrl = isset($post->representations->full) === true ? (string) $post->representations->full : '';
-        $thumbUrl = isset($post->representations->medium) === true ? (string) $post->representations->medium : (isset($post->representations->small) === true ? (string) $post->representations->small : $mediaUrl);
+        $representations = isset($post->representations) === true && is_object($post->representations) === true ? $post->representations : null;
+        $mediaUrl = $representations !== null && isset($representations->full) === true ? (string) $representations->full : '';
+        $thumbUrl = $mediaUrl;
+        if ($representations !== null) {
+            if (isset($representations->medium) === true) {
+                $thumbUrl = (string) $representations->medium;
+            } elseif (isset($representations->small) === true) {
+                $thumbUrl = (string) $representations->small;
+            }
+        }
 
         if ($isVideo === true && $mediaUrl !== '') {
             $html .= sprintf(
                 '<p><a href="%s"><video controls loop muted preload="metadata" style="max-width:100%%;height:auto;" src="%s"></video></a></p>',
                 $postUri,
-                htmlspecialchars($mediaUrl)
+                e($mediaUrl)
             );
         } elseif ($thumbUrl !== '') {
             $html .= sprintf(
                 '<p><a href="%s"><img src="%s" alt="Image %d"></a></p>',
                 $postUri,
-                htmlspecialchars($thumbUrl),
+                e($thumbUrl),
                 $postId
             );
         }
@@ -330,7 +340,7 @@ abstract class PhilomenaBase extends BridgeAbstract
             if ($cleanDesc !== '') {
                 $html .= sprintf(
                     '<p><b>Description:</b><br>%s</p>',
-                    nl2br(htmlspecialchars($cleanDesc))
+                    nl2br(e($cleanDesc))
                 );
             }
         }
@@ -353,8 +363,8 @@ abstract class PhilomenaBase extends BridgeAbstract
                 foreach ($post->source_urls as $source) {
                     $sources .= sprintf(
                         '<a href="%s" rel="noopener noreferrer">%s</a><br>',
-                        htmlspecialchars((string) $source),
-                        htmlspecialchars((string) $source)
+                        e((string) $source),
+                        e((string) $source)
                     );
                 }
                 $html .= sprintf('<p><b>Sources:</b><br>%s</p>', $sources);
@@ -362,9 +372,10 @@ abstract class PhilomenaBase extends BridgeAbstract
 
             $hasTags = isset($post->tags) === true;
             if ($hasTags === true && is_array($post->tags) === true && $post->tags !== []) {
+                $tagList = implode(', ', array_map(static fn ($t): string => (string) $t, $post->tags));
                 $html .= sprintf(
                     '<p><b>Tags:</b> %s</p>',
-                    htmlspecialchars(implode(', ', $post->tags))
+                    e($tagList)
                 );
             }
         }

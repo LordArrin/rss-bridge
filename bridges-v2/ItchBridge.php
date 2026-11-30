@@ -6,11 +6,13 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
+
 final class ItchBridge extends BridgeAbstract
 {
     public const NAME = 'Itch.io Devlog';
     public const URI = 'https://itch.io/';
-    public const DESCRIPTION = 'Returns devlog posts from Itch.io developers or games. Supports fetching full article content and private devlogs via authentication token.';
+    public const DESCRIPTION = 'Returns devlog posts from Itch.io developers or games. Supports fetching full article content and private devlogs via a server-configured token.';
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 3600;
 
@@ -20,37 +22,22 @@ final class ItchBridge extends BridgeAbstract
         ],
     ];
 
-    private const CSS = [
-        'img' => 'display: block; float: none; clear: both; max-width: 1600px; width: auto; height: auto; margin: 16px 0 16px 0; padding: 0;',
-        'text' => 'text-align: left;',
+    private const array CSS = [
+        'img' => 'display: block; float: none; clear: both; max-width: 1400px; max-height: 800px; width: auto; height: auto; margin: 16px 0; padding: 0;',
     ];
 
-    private const CACHE_PREFIX_YT_THUMBNAIL = 'yt_thumb_';
-    private const MAX_RETRIES = 3;
-    private const RETRY_DELAY_US = 1000000;
-
-    private const TIMEOUT_DEFAULT = 20;
-    private const CONNECT_TIMEOUT_DEFAULT = 10;
-
-    private const TIMEOUT_FLARESOLVERR = 75;
-    private const CONNECT_TIMEOUT_FLARESOLVERR = 45;
+    private const string CACHE_PREFIX_YT_THUMBNAIL = 'yt_thumb_';
 
     private string $proxyProfile = 'none';
 
     public const PARAMETERS = [
-        [
+        '' => [
             'url' => [
                 'name' => 'Game URL',
                 'type' => 'text',
                 'required' => true,
                 'exampleValue' => 'https://sad-crab.itch.io/innocent-witches',
                 'title' => 'Full game URL - e.g. https://sad-crab.itch.io/innocent-witches',
-            ],
-            'token' => [
-                'name' => 'Itch.io Token',
-                'type' => 'text',
-                'required' => false,
-                'title' => 'Optional. The value of the "itchio" cookie from your browser. Required for private devlogs and bypassing 18+ gates. Leave empty to use server default',
             ],
             'fetch_full' => [
                 'name' => 'Fetch full content',
@@ -81,11 +68,6 @@ final class ItchBridge extends BridgeAbstract
 
     private function resolveToken(): string
     {
-        $input = $this->getInput('token');
-        if ($input !== null && $input !== '') {
-            return (string) $input;
-        }
-
         $option = $this->getOption('token');
         if ($option !== null && $option !== '') {
             return (string) $option;
@@ -112,93 +94,33 @@ final class ItchBridge extends BridgeAbstract
             ];
         }
 
-        if ($this->proxyProfile === 'flaresolverr') {
-            $options['timeout'] = self::TIMEOUT_FLARESOLVERR;
-            $options['connect_timeout'] = self::CONNECT_TIMEOUT_FLARESOLVERR;
-        }
-
         return $options;
     }
 
     /**
      * @param array<string, mixed> $options
      */
-    private function fetchWithRetry(string $url, array $options, string $context = ''): string
+    private function fetchHtml(string $url, array $options, string $context = ''): string
     {
-        $lastException = null;
-
-        $curlOptions = [];
-        if ($this->proxyProfile === 'flaresolverr') {
-            $curlOptions = [
-                CURLOPT_TIMEOUT => self::TIMEOUT_FLARESOLVERR,
-                CURLOPT_CONNECTTIMEOUT => self::CONNECT_TIMEOUT_FLARESOLVERR,
-            ];
-        } else {
-            $curlOptions = [
-                CURLOPT_TIMEOUT => self::TIMEOUT_DEFAULT,
-                CURLOPT_CONNECTTIMEOUT => self::CONNECT_TIMEOUT_DEFAULT,
-            ];
-        }
-
-        for ($attempt = 1; $attempt <= self::MAX_RETRIES; $attempt++) {
-            try {
-                $html = '';
-
-                if ($this->proxyProfile === 'none') {
-                    $headers = [];
-                    $token = $this->resolveToken();
-                    if ($token !== '') {
-                        $headers = [
-                            'Cookie: itchio=' . $token . '; itchio_age=1; itchio_key=' . $token,
-                        ];
-                    }
-                    $html = getContents($url, $headers, $curlOptions);
-                } else {
-                    $html = getProtectedContents($url, $this->proxyProfile, $options);
-                }
-
-                if ($html === '') {
-                    throw new \Exception('Received empty HTML response');
-                }
-
-                if ($attempt > 1 && $this->logger !== null) {
-                    $this->logger->info(sprintf(
-                        'ItchBridge: %s succeeded on attempt %d/%d for %s via %s',
-                        $context,
-                        $attempt,
-                        self::MAX_RETRIES,
-                        $url,
-                        $this->proxyProfile
-                    ));
-                }
-
-                return $html;
-            } catch (\Throwable $e) {
-                $lastException = $e;
-
-                if ($this->logger !== null) {
-                    $this->logger->warning(sprintf(
-                        'ItchBridge: %s attempt %d/%d failed for %s via %s: %s',
-                        $context,
-                        $attempt,
-                        self::MAX_RETRIES,
-                        $url,
-                        $this->proxyProfile,
-                        $e->getMessage()
-                    ));
-                }
-
-                if ($attempt < self::MAX_RETRIES) {
-                    $delay = self::RETRY_DELAY_US * (2 ** ($attempt - 1));
-                    usleep($delay);
-                }
+        if ($this->proxyProfile === 'none') {
+            $headers = [];
+            $token = $this->resolveToken();
+            if ($token !== '') {
+                $headers = [
+                    'Cookie: itchio=' . $token . '; itchio_age=1; itchio_key=' . $token,
+                ];
             }
+
+            $html = getContents($url, $headers);
+        } else {
+            $html = getProtectedContents($url, $this->proxyProfile, $options);
         }
 
-        if ($lastException !== null) {
-            throw $lastException;
+        if ($html === '') {
+            throwServerException('Empty response for ' . $context . ' from ' . $url);
         }
-        throw new \RuntimeException(sprintf('%s failed completely without a specific exception', $context));
+
+        return $html;
     }
 
     private function checkYouTubeThumbnail(string $videoId): string
@@ -222,15 +144,12 @@ final class ItchBridge extends BridgeAbstract
             ];
 
             $response = getContents($maxResUrl, [], $curlOptions, true);
-
-            if ($response instanceof \RSSBridge\Http\Response) {
-                $code = $response->getCode();
-                if ($code >= 200 && $code < 400) {
-                    $thumbnailUrl = $maxResUrl;
-                }
+            $code = $response->getCode();
+            if ($code >= 200 && $code < 400) {
+                $thumbnailUrl = $maxResUrl;
             }
-        } catch (\Exception) {
-            // Fallback to hqdefault on error
+        } catch (\HttpException) {
+            // Fallback to hqdefault when maxres is unavailable.
         }
 
         $this->saveCacheValue($cacheKey, $thumbnailUrl, 604800);
@@ -240,26 +159,28 @@ final class ItchBridge extends BridgeAbstract
 
     private function processYouTubeIframes(string $html): string
     {
-        return (string) preg_replace_callback(
+        $result = preg_replace_callback(
             '/<iframe[^>]*src=["\'](?:https?:)?\/\/(?:www\.)?youtube\.com\/embed\/([a-zA-Z0-9_-]+)[^"\']*["\'][^>]*>/i',
             function (array $matches): string {
                 $videoId = $matches[1];
                 $thumbnailUrl = $this->checkYouTubeThumbnail($videoId);
                 $videoUrl = "https://www.youtube.com/watch?v={$videoId}";
 
-                $escapedVideoUrl = htmlspecialchars($videoUrl, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                $escapedThumbnailUrl = htmlspecialchars($thumbnailUrl, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $escapedVideoUrl = e($videoUrl);
+                $escapedThumbnailUrl = e($thumbnailUrl);
 
                 $linkOpen = '<a href="' . $escapedVideoUrl . '" target="_blank" rel="noopener">';
                 $img = '<img src="' . $escapedThumbnailUrl . '" style="' . self::CSS['img'] . '" alt="YouTube Video" />';
                 $linkClose = '</a>';
-                $linkStyle = 'display: block; text-align: center; margin: 0 0 16px 0;';
+                $linkStyle = 'display: inline-block; text-align: left; margin: 0 0 16px 0; font-size: 0.5em;';
                 $textLink = '<a href="' . $escapedVideoUrl . '" target="_blank" rel="noopener" style="' . $linkStyle . '">Watch on YouTube</a>';
 
                 return '<p>' . $linkOpen . $img . $linkClose . $textLink . '</p>';
             },
             $html
         );
+
+        return $result ?? $html;
     }
 
     private function processImages(string $html): string
@@ -278,36 +199,22 @@ final class ItchBridge extends BridgeAbstract
         $this->limitImageSize($wrapper);
         $this->alignTextLeft($wrapper);
 
-        return $wrapper->innerHTML ?? $html;
+        return $wrapper->innerHTML;
     }
 
-    private function limitImageSize(\Dom\Node $node): void
+    private function limitImageSize(\Dom\Element $node): void
     {
-        if ($node instanceof \Dom\Element === false && $node instanceof \Dom\HTMLDocument === false) {
-            return;
-        }
-
         foreach ($node->querySelectorAll('img') as $img) {
-            if ($img instanceof \Dom\Element === true) {
-                $img->removeAttribute('width');
-                $img->removeAttribute('height');
-                $img->removeAttribute('align');
-                $img->setAttribute('style', self::CSS['img']);
-            }
+            $img->removeAttribute('width');
+            $img->removeAttribute('height');
+            $img->setAttribute('align', 'left');
+            $img->setAttribute('style', self::CSS['img']);
         }
     }
 
-    private function alignTextLeft(\Dom\Node $node): void
+    private function alignTextLeft(\Dom\Element $node): void
     {
-        if ($node instanceof \Dom\Element === false && $node instanceof \Dom\HTMLDocument === false) {
-            return;
-        }
-
         foreach ($node->querySelectorAll('p, div, h1, h2, h3, h4, h5, h6') as $element) {
-            if ($element instanceof \Dom\Element === false) {
-                continue;
-            }
-
             $style = $element->getAttribute('style') ?? '';
             if ($style !== '') {
                 $newStyle = preg_replace('/text-align\s*:\s*center\s*;?/i', '', $style);
@@ -331,12 +238,7 @@ final class ItchBridge extends BridgeAbstract
     private function fetchFullArticleContent(string $link, array $options): string
     {
         try {
-            $html = $this->fetchWithRetry($link, $options, 'article');
-
-            if ($html === '') {
-                return '';
-            }
-
+            $html = $this->fetchHtml($link, $options, 'article');
             $dom = parseHtmlDocument($html);
 
             $selectors = [
@@ -352,7 +254,7 @@ final class ItchBridge extends BridgeAbstract
             foreach ($selectors as $selector) {
                 $postBody = $dom->querySelector($selector);
                 if ($postBody !== null) {
-                    return $postBody->innerHTML ?? '';
+                    return $postBody->innerHTML;
                 }
             }
 
@@ -375,7 +277,7 @@ final class ItchBridge extends BridgeAbstract
         $this->proxyProfile = $proxyInput !== '' ? $proxyInput : 'none';
 
         if (preg_match('/^https?:\/\/([a-z0-9-]+)\.itch\.io(?:\/([a-z0-9-]+))?/', $url, $matches) !== 1) {
-            throw new \ClientException('Invalid Itch.io URL. Please provide a valid developer or game URL.');
+            throwClientException('Invalid Itch.io URL. Please provide a valid developer or game URL.');
         }
 
         $developer = $matches[1];
@@ -386,13 +288,9 @@ final class ItchBridge extends BridgeAbstract
         $options = $this->buildProxyOptions();
 
         try {
-            $xmlString = $this->fetchWithRetry($rssUrl, $options, 'RSS feed');
+            $xmlString = $this->fetchHtml($rssUrl, $options, 'RSS feed');
         } catch (\Throwable $e) {
             throwServerException('Failed to fetch RSS feed from Itch.io: ' . $e->getMessage());
-        }
-
-        if ($xmlString === '') {
-            throwServerException('Failed to fetch RSS feed from Itch.io. The feed might be empty or the developer/game does not exist.');
         }
 
         $parser = new \RSSBridge\FeedParser();

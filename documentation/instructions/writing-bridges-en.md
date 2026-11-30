@@ -1,19 +1,29 @@
 # Writing Bridges for LordArrin's RSS-Bridge Fork
 
-This guide covers bridge development for this fork. It assumes familiarity with the upstream [RSS-Bridge](https://github.com/RSS-Bridge/rss-bridge) project and focuses on what is different here: PHP 8.6 with strict types, the native `\Dom\HTMLDocument` API, PSR-4 namespacing, the `quirks/` utility library, and the FreshRSS-compatible HTTP cache model.
+This guide covers bridge development for this fork. It assumes familiarity with the upstream [RSS-Bridge](https://github.com/RSS-Bridge/rss-bridge) project and focuses on what differs here: PHP 8.6 with strict types, the native `\Dom\HTMLDocument` API, PSR-4 namespacing, the `quirks/` utility library, and the FreshRSS-compatible HTTP cache model.
+
+## Guiding principles
+
+1. **Working code comes first.** A correct, tested bridge that uses an older idiom is better than a "modern" rewrite that breaks dates, ordering, or content. Style rules exist to keep new code consistent, not to justify churning code that already works.
+2. **Make minimal, targeted changes.** When updating an existing bridge, change what the task asks for and leave the rest alone. Do not rewrite a working algorithm (date parsing, HTML normalization, retry logic) just to match a convention.
+3. **Three levels of "rules":**
+   - **CI-enforced** — `phpcs` and PHPStan level 8 (plus three custom rules). These fail the build; treat them as hard requirements.
+   - **House conventions** — strong preferences for new code (see below). Legacy bridges may differ; that is fine.
+   - **Judgment calls** — date parsing, HTML cleanup, catch breadth, etc. Choose what is correct for the target site and verify against real data.
+4. **Verify against live data.** Selectors, date formats, and pagination differ from what you expect. Run the bridge in Docker against a real page before committing. `bin/test-bridges` only checks that bridges load, not that they parse correctly.
 
 ## Key Differences from Upstream
 
 | Feature | Upstream RSS-Bridge | This Fork |
 |---|---|---|
 | PHP version | 7.4+ | 8.6 |
-| Strict types | Required | Required |
+| Strict types | Varies | Required in every file |
 | HTML parser | `simple_html_dom` (embedded) | `\Dom\HTMLDocument` (PHP 8.4+) |
 | HTML cleanup | Manual | `parseHtmlDocument()` helper; `tidy` only for severe cases |
 | HTML escaping | `htmlspecialchars(...)` | `e()` quirks helper |
 | Bridge location | `bridges/` (global namespace) | `bridges-v2/` with `RSSBridge\Bridges` namespace |
 | HTML utilities | Inline in each bridge | Centralized in `quirks/` |
-| Function imports | Implicit global calls | Explicit `use function` imports (house style) |
+| Function imports | Implicit global calls | Explicit `use function` imports (convention) |
 | Input access | Wrapper helpers | Direct `(int)`/`(string)`/`(bool)` casts of `getInput()` |
 | Markdown | Embedded Parsedown | `markdownToHtml()` quirks helper |
 | URL joining | Embedded | `urljoin()` (`busybee/urljoin`) |
@@ -21,46 +31,26 @@ This guide covers bridge development for this fork. It assumes familiarity with 
 | Bridge loading | Direct `include` | Sandboxed loading via `SafeBridgeLoader` |
 | Configuration | INI files only | Environment variables (system) + `.bridges` (tokens) |
 
-Legacy `bridges/` directory is not supported. All bridges live in `bridges-v2/`.
+The legacy `bridges/` directory is not supported. All bridges live in `bridges-v2/`.
 
-## Code Quality and Standards
+## Code Quality (CI-enforced)
 
-All bridges in this fork **must** strictly adhere to the project's code quality standards. This is enforced automatically in CI/CD pipelines and is mandatory for both human contributors and AI agents.
+Every contribution is checked by two tools. Run them from the project root before submitting:
 
-Before submitting or generating any bridge code, ensure it passes the following checks from the project root:
-
-1. **PHP_CodeSniffer (PHPCS)**: Enforces PSR-12 coding standards, strict typing, and modern PHP practices.
+1. **PHP_CodeSniffer** — PSR-12 plus the project's strict-typing and modernization rules.
    - Configuration: [`phpcs.xml`](https://github.com/LordArrin/rss-bridge/blob/master/phpcs.xml)
-   - Command: `vendor/bin/phpcs --standard=phpcs.xml bridges-v2/YourBridge.php`
+   - Check: `vendor/bin/phpcs --standard=phpcs.xml bridges-v2/YourBridge.php`
    - Auto-fix: `vendor/bin/phpcbf --standard=phpcs.xml bridges-v2/YourBridge.php`
 
-2. **PHPStan**: Performs static analysis to catch type errors, dead code, and potential bugs. **Level 8 is the minimum required standard.**
+2. **PHPStan** — static analysis at **level 8**, with `phpstan-strict-rules` and `phpstan-deprecation-rules`.
    - Configuration: [`phpstan.neon`](https://github.com/LordArrin/rss-bridge/blob/master/phpstan.neon)
-   - Command: `vendor/bin/phpstan analyse bridges-v2/YourBridge.php`
-   - Includes `phpstan-strict-rules` and `phpstan-deprecation-rules`
-   - Three custom rules are shipped:
-     - `ForbidOldDomApiRule` — forbids the legacy DOM API (`DOMDocument`, `DOMNode`, `DOMElement`, `DOMXPath`, ...) and enforces the new `\Dom\*` API.
-     - `Utf8EncodingRule` — rejects files that are not valid UTF-8 (raw CP1251/CP1252 bytes in literals or comments) and shows the likely single-byte decoding.
-     - `DomTagNameComparisonRule` (identifier `dom.tagNameLowercaseComparison`) — forbids case-sensitive comparisons against `\Dom\Element::$tagName` (which is UPPERCASE for HTML documents in PHP 8.4+) via `===`, `==`, `!==`, `!=`, `in_array`-needle, or `match` arms; use `$element->localName` instead. It exempts `FeedExpander` subclasses and files that contain `\Dom\XMLDocument`, and it does not track variable indirection — when in doubt, compare `localName`.
+   - Check: `vendor/bin/phpstan analyse bridges-v2/YourBridge.php`
+   - Three custom rules ship with the fork:
+     - `ForbidOldDomApiRule` — rejects the legacy DOM API (`DOMDocument`, `DOMNode`, `DOMElement`, `DOMXPath`, …) in favor of `\Dom\*`.
+     - `Utf8EncodingRule` — rejects files that are not valid UTF-8 (e.g. raw CP1251/CP1252 bytes) and shows the likely single-byte decoding.
+     - `DomTagNameComparisonRule` (`dom.tagNameLowercaseComparison`) — flags comparisons of `\Dom\Element::$tagName` against lowercase literals (in HTML, `tagName` is UPPERCASE). Use `localName`. It exempts `FeedExpander` subclasses and files referencing `\Dom\XMLDocument`, and does not track variable indirection — when in doubt, compare `localName`.
 
-Key PHPCS rules to keep in mind:
-- `declare(strict_types=1)` is required in every file
-- Only strict comparisons (`===`, `!==`); the house style is explicit boolean checks like `in_array($x, $y, true) === true`
-- Short array syntax `[]` only
-- Single-quoted strings unless interpolation or escapes are needed
-- One space around the `.` concatenation operator
-- Max line length: 240 characters (comments are **ignored**, so long URLs in docblocks do not fail the check)
-- Keep ternaries on one line; no short ternary `?:`
-- `?->` (null-safe operator) rules:
-  - **Properties**: `?->prop ?? $x` is redundant — `??` already suppresses null property access. Write `->prop ?? $x`.
-  - **Methods**: `?->` is **required** when calling methods on nullable values. `??` does NOT protect method calls from "Call to member function on null" fatal errors. Write `?->method() ?? $x`.
-- Forbidden functions (mirrors `phpcs.xml`):
-  - Aliases/casts: `sizeof`→`count`, `join`→`implode`, `print`→`echo`, `chop`→`rtrim`, `intval`→`(int)`, `floatval`/`doubleval`→`(float)`, `strval`→`(string)`, `is_null`→`=== null`, `is_double`→`is_float`, `is_long`/`is_integer`→`is_int`
-  - Deprecated: `strftime`/`gmstrftime`→`IntlDateFormatter::format`, `utf8_encode`/`utf8_decode`→`mb_convert_encoding`, `spl_object_hash`→`spl_object_id`, `spl_classes`, `strcoll`→`Collator::compare`, `metaphone`, the whole `mb_ereg*`/`mb_split`/`mb_regex_*` family→`preg_*`
-  - Legacy helpers: `returnClientError`→`throwClientException`, `returnServerError`→`throwServerException`
-  - Debug/process: `var_dump`, `print_r`, `var_export`, `debug_print_backtrace`, `phpinfo`, `eval`, `extract`, `shell_exec`, `exec`, `system`, `passthru`, `popen`, `proc_open`, `pcntl_exec`
-
-Composer scripts are available as shortcuts:
+Composer shortcuts:
 
 ```bash
 composer lint        # phpcs on the whole project
@@ -69,32 +59,63 @@ composer lint:compat # PHPCompatibility
 composer stan        # phpstan (level from phpstan.neon)
 ```
 
-> **Note:** For a load-time smoke test of every registered bridge (instantiation via `SafeBridgeLoader`, reporting broken stubs), run `bin/test-bridges`. It does not fetch live data; validate selectors against a real page separately.
+For a load-time smoke test of every registered bridge (instantiation via `SafeBridgeLoader`, reporting broken stubs), run `bin/test-bridges`. It does not fetch live data.
 
-**CI behavior** (`.github/workflows/lint-bridges.yml`, runs on pull requests touching `bridges-v2/**`, `phpcs.xml`, `phpstan.neon`, the workflow file itself, or `rules/**`):
-- `phpcbf` auto-fixes style issues and commits them back to the PR branch
-- `phpcs` errors fail the build (warning severity 8 — warnings are also reported in CI, though locally `composer lint` hides them)
-- PHPStan Level 8 runs on the changed bridge files
-- Bridge files must **not** have the executable bit set (`git update-index --chmod=-x bridges-v2/YourBridge.php`)
+### What phpcs actually enforces
 
-> **⚠️ Note for AI Agents:** When generating or modifying bridge code, you must proactively ensure the output complies with `phpcs.xml` rules and passes PHPStan Level 8 including all three custom rules. Fork-specific traps: `getContents()` returns `string` by default and `Response` only when `$returnFull = true` (a `(string)` cast is optional); `foreach` over `querySelectorAll()` already yields `\Dom\Element` (an `instanceof` guard there is redundant); use `saveHtml()` (not `saveHTML()`); avoid `?:`; use `?->` for methods on nullable querySelector results but not for properties; files must be valid UTF-8; `tagName` is UPPERCASE in HTML — compare via `localName`; the legacy `DOM*` API is forbidden. **Do not write legacy idioms** — see the House Style section below. Do not output code that will fail these checks.
+These are the rules that fail the build. Note that many "modern idiom" preferences (below) are **not** phpcs rules — they are conventions.
 
-## House Style: Modern PHP Idioms
+- `declare(strict_types=1)` in every file (`Generic.PHP.RequireStrictTypes`).
+- Explicit comparisons: no implicit truthiness, no `==`/`!=` (`Squiz.Operators.ComparisonOperatorUsage`). The house style writes boolean results explicitly, e.g. `in_array($x, $y, true) === true`.
+- Short array syntax `[]` (`Generic.Arrays.DisallowLongArraySyntax`).
+- Single-quoted strings unless interpolation or escapes are needed (`Squiz.Strings.DoubleQuoteUsage`, `ContainsVar` excluded).
+- One space around `.` concatenation (`Squiz.Strings.ConcatenationSpacing`).
+- Max line length 240; comments are ignored, so long URLs in docblocks are fine (`Generic.Files.LineLength`).
+- A forbidden-function list (`Generic.PHP.ForbiddenFunctions`), mirroring `phpcs.xml`:
+  - Aliases/casts: `sizeof`→`count`, `join`→`implode`, `print`→`echo`, `chop`→`rtrim`, `intval`→`(int)`, `floatval`/`doubleval`→`(float)`, `strval`→`(string)`, `is_null`→`=== null`, `is_double`→`is_float`, `is_long`/`is_integer`→`is_int`.
+  - Deprecated: `strftime`/`gmstrftime`→`IntlDateFormatter::format`, `utf8_encode`/`utf8_decode`→`mb_convert_encoding`, `spl_object_hash`→`spl_object_id`, `spl_classes`, `strcoll`→`Collator::compare`, `metaphone`, and the `mb_ereg*`/`mb_split`/`mb_regex_*` family→`preg_*`.
+  - Legacy helpers: `returnClientError`→`throwClientException`, `returnServerError`→`throwServerException`.
+  - Debug/process: `var_dump`, `print_r`, `var_export`, `debug_print_backtrace`, `phpinfo`, `eval`, `extract`, `shell_exec`, `exec`, `system`, `passthru`, `popen`, `proc_open`, `pcntl_exec`.
+- Assorted hygiene: no BOM, lowercase `true`/`false`/`null` and type keywords, uppercase constants, no duplicate class names, no unconditional `if`, no useless overriding methods, no unnecessary string concatenation, cast/operator/semicolon spacing.
 
-New and updated bridges must use the modern idioms below. Legacy bridges may still contain the old patterns; do not copy them into new code.
+Things like "no `?:`", "`match` over `switch`", "ternaries on one line", and the `?->` guidance are **conventions**, not phpcs rules. PHPStan level 8 catches type errors and dead code; it does not enforce these stylistic preferences either.
+
+### CI behavior
+
+`.github/workflows/lint-bridges.yml` runs on pull requests touching `bridges-v2/**`, `phpcs.xml`, `phpstan.neon`, `rules/**`, or the workflow itself:
+
+- `phpcbf` auto-fixes style issues and commits them back to the PR branch.
+- `phpcs` errors fail the build. CI reports warnings at severity 8; locally `composer lint` hides warnings (`--warning-severity=0`), so aim for zero warnings too.
+- PHPStan level 8 runs on the changed bridge files.
+- Bridge files should not have the executable bit set: `git update-index --chmod=-x bridges-v2/YourBridge.php`.
+
+### Notes for generated code
+
+When generating or modifying a bridge, run the checks above and keep these fork-specific facts in mind:
+
+- `getContents()` is typed `string` by default and `Response` when `$returnFull = true` (a literal). No cast or `is_string()` guard is needed in those cases.
+- `foreach` over `querySelectorAll()` yields `\Dom\Element`; an extra `instanceof` guard there is semantically redundant (PHPStan may not flag it, but you can omit it).
+- Use `saveHtml()`, not `saveHTML()`.
+- In HTML documents `tagName` is UPPERCASE — compare via `localName`.
+- The legacy `DOM*` API is rejected by a custom rule.
+- Files must be valid UTF-8.
+
+## House Conventions
+
+These are preferences for new and updated code. They keep the codebase consistent and avoid known pitfalls. Legacy bridges may still use older patterns; there is no need to rewrite working code solely to match this table.
 
 ### Legacy → modern replacements
 
-| Legacy pattern (do not write) | Modern replacement |
+| Older pattern | Preferred replacement |
 |---|---|
 | `htmlspecialchars($s, ENT_QUOTES, 'UTF-8')` | `e($s)` |
 | Manual invisible-char regex (`\x{200B}...`) | `strip_invisible_unicode($s)` |
-| `strip_tags()` / regex tag removal for sanitization | DOM removal + `break_annoying_html_tags()` / `sanitize_dom_element_attributes()` |
+| `strip_tags()` / regex tag removal **as a sanitizer** | DOM removal + `break_annoying_html_tags()` / `sanitize_dom_element_attributes()` |
 | `html_entity_decode($node->textContent)` | Nothing — `textContent` is already decoded |
 | Bare `json_decode($s)` / `json_decode($s, true)` | `Json::decode($s)` or `json_decode($s, true, 512, JSON_THROW_ON_ERROR)` |
 | `new \Parsedown()` | `markdownToHtml($md, $options)` |
 | Hand-rolled YouTube iframe regex / thumbnail probe | `video_embed_iframe()` / `video_embed_url()` |
-| Hand-rolled ASCII poll bar (`str_repeat('#', ...)`) | `render_ascii_poll($options, $total)` |
+| Hand-rolled ASCII poll bar | `render_ascii_poll($options, $total)` |
 | Manual SPA `<script>` regex extraction | `extract_spa_json_raw()` / `extract_spa_json_variable()` / `extract_spa_json_object()` |
 | Manual URL absolutization (`str_starts_with('http')`, `rtrim`/`ltrim` concat) | `urljoin($base, $href)` |
 | `switch` | `match` |
@@ -106,10 +127,10 @@ New and updated bridges must use the modern idioms below. Legacy bridges may sti
 | `preg_match('//u', $s)` UTF-8 check | `mb_check_encoding($s, 'UTF-8')` |
 | `@mb_convert_encoding(...)` / `@anything` | Explicit checks; charset is handled by `getSimpleHTMLDOM()` |
 | `throw new \Exception(...)` / `\RuntimeException` | `throwServerException()` / `throwClientException()` / ... |
-| Empty `catch (\Exception $e) {}` | Handle, log, or rethrow; catch narrowly |
+| Empty `catch (\Exception $e) {}` | Handle, log, or rethrow (see "Catch breadth" below) |
 | `sleep()` / `usleep()` retry loops | Rely on HTTP client retries + proxy backoff + cache |
 | `global $container` / `$container['http_client']` | Injected `$this->cache` / `$this->logger`; `getContents()` / `getProtected*()` |
-| `getenv('...')` in bridge code | `CONFIGURATION` + `getOption()`; framework reads system env |
+| `getenv('...')` in bridge code | `CONFIGURATION` + `getOption()`; the framework reads system env |
 | `uniqid()` / `rand()` as `uid` fallback | Stable natural ID (URL, platform ID) |
 | `hash('sha256', $url)` as `uid` | Pass the raw ID — `FeedItem` hashes it |
 | String timestamps / `timestamp + $index` hacks | Real Unix `int` timestamps; stable `usort` for ties |
@@ -118,8 +139,7 @@ New and updated bridges must use the modern idioms below. Legacy bridges may sti
 | `parentNode` + `removeChild`/`insertBefore`/`replaceChild`/`appendChild` | `parentElement` + `remove()`/`before()`/`after()`/`replaceWith()`/`append()` |
 | Manual text-node sibling skipping (`nodeType === XML_TEXT_NODE`) | `nextElementSibling` / `previousElementSibling` |
 | Hand-rolled document-position machinery | `compareDocumentPosition()` |
-| Redundant `instanceof` after `querySelector`/`querySelectorAll`/`getContents` | Drop it — types are already known |
-| Sentinel-based HTML rewriting (`[[BR]]`, `[[SEP]]`, regex over serialized HTML) | DOM traversal/mutation, serialize once at the end |
+| Sentinel-based HTML rewriting (`[[BR]]`, `[[SEP]]`) | DOM traversal/mutation, serialize once at the end |
 | Positional magic indexes (`$tables[4]`, `$tds[count-1]`) | Semantic CSS selectors |
 | Pairing regex-extracted hrefs with JSON items by index | Extract both from the same DOM node |
 | Network calls inside `getName()`/`getURI()`/`getIcon()` | Compute in `collectData()`, store in state |
@@ -131,34 +151,35 @@ New and updated bridges must use the modern idioms below. Legacy bridges may sti
 | `MAINTAINER = 'No maintainer'` | Real GitHub username |
 | `align="left"`, `bgcolor`, `hspace` legacy attributes | Inline `style="..."` (feed readers strip `<style>`/classes) |
 | `http://` links where HTTPS exists | `https://` |
-| Hand-rolled month-name maps for date parsing | `IntlDateFormatter` / `DateTimeImmutable` (ext-intl is required) |
 | Unconditional `tidy` | Only when `parseHtmlDocument()` still fails |
 | `C14N()` without guarding `false` | Guard the `false` return, or prefer `outerHTML`/`saveHtml()` |
 | `getElementsByTagName*()` (live collection) | `querySelectorAll()` (static snapshot) |
 | `nodeValue` | `textContent` |
 | `nodeType` comparisons | `instanceof \Dom\Element` / `\Dom\Text` |
 
-### Null-safe operator (`?->`) usage
+### Null-safe operator (`?->`)
 
-The null-safe operator behaves differently for properties versus methods:
+The operator behaves differently for properties and methods:
 
 ```php
-// Property access: ?-> is redundant because ?? already handles null
-$text = $node->textContent ?? '';           // ✅ Correct
-$text = $node?->textContent ?? '';          // ❌ Redundant ?->
+// Property access: ?? already suppresses null, so ?-> is redundant here.
+$text = $node->textContent ?? '';           // preferred
+$text = $node?->textContent ?? '';          // redundant ?->
 
-$attr = $link->getAttribute('href') ?? '';  // ✅ Correct (method, but not on nullable)
+// ?-> on a property WITHOUT ?? is fine — it avoids a warning when $node is null.
+$author = $post->querySelector('.author-name')?->textContent;
 
-// Method calls on nullable values: ?-> is REQUIRED
-$attr = $node?->getAttribute('href') ?? ''; // ✅ Correct (method on nullable)
-$attr = $node->getAttribute('href') ?? '';  // ❌ Fatal error if $node is null
+// Method calls on nullable values: use ?->. ?? does NOT protect a method call
+// from "Call to a member function on null".
+$attr = $node?->getAttribute('href') ?? ''; // preferred
+$attr = $node->getAttribute('href') ?? '';  // fatal if $node is null
 
-// Common pattern: querySelector returns ?\Dom\Element
-$title = $dom->querySelector('h1')?->textContent ?? 'Untitled';  // ✅ Correct
-$href = $link?->getAttribute('href') ?? '';                      // ✅ Correct
+// querySelector() returns ?\Dom\Element:
+$title = $dom->querySelector('h1')->textContent ?? 'Untitled';
+$href  = $link?->getAttribute('href') ?? '';
 ```
 
-**Rule of thumb**: If the value before `->` can be `null` (e.g., result of `querySelector()`), use `?->` for method calls. For property access, `??` alone is sufficient.
+Rule of thumb: for a method call on a value that may be `null`, use `?->`. For property access followed by `??`, plain `->` is enough.
 
 ### Escaping and text
 
@@ -170,17 +191,17 @@ $safe = e($userInput);
 $title = strip_invisible_unicode(trim($node->textContent ?? ''));
 ```
 
-`e()` is `htmlspecialchars` with `ENT_QUOTES | ENT_SUBSTITUTE` and UTF-8. Do not call `htmlspecialchars` directly in bridges. Do not `html_entity_decode` a `textContent` or an already-decoded JSON value — it is already decoded, and a second pass corrupts data (`&amp;lt;` → `<`).
+`e()` is `htmlspecialchars` with `ENT_QUOTES | ENT_SUBSTITUTE` and UTF-8. Prefer it over calling `htmlspecialchars` directly. Do not `html_entity_decode` a `textContent` or an already-decoded JSON value — a second pass corrupts data (`&amp;lt;` → `<`). Decoding a raw HTML fragment string (not `textContent`) is a different operation and is fine when needed.
 
 ### JSON
 
 ```php
 use RSSBridge\Utils\Json;
 
-$data = Json::decode((string) getContents($url));
+$data = Json::decode(getContents($url));
 ```
 
-`Json::decode()`/`Json::encode()` throw `\JsonException` on invalid input. If you use `json_decode` directly, always pass `JSON_THROW_ON_ERROR`. Bare `json_decode` that silently returns `null` is forbidden by house style.
+`Json::decode()`/`Json::encode()` throw `\JsonException` on invalid input. If you use `json_decode` directly, pass `JSON_THROW_ON_ERROR`; a bare `json_decode` that silently returns `null` hides errors.
 
 ### URL handling
 
@@ -190,7 +211,7 @@ use function urljoin;
 $absolute = urljoin($baseUrl, $href);
 ```
 
-`urljoin()` handles absolute, relative, and protocol-relative references. Only skip empty strings; do not hand-roll `str_starts_with($href, 'http')` guards or `rtrim`/`ltrim` concatenation.
+`urljoin()` handles absolute, relative, protocol-relative, fragment, and scheme-qualified (e.g. `mailto:`) references. Skip empty strings; there is no need for `str_starts_with($href, 'http')` guards or `rtrim`/`ltrim` concatenation.
 
 ### Input access
 
@@ -200,7 +221,7 @@ $limit = (int) ($this->getInput('limit') ?? 10);
 $includeReplies = (bool) $this->getInput('include_replies');
 ```
 
-`getInput()` returns `mixed|null`. Cast directly; do not write wrapper methods. Use `??` (not `?:`) so an explicit `0` is preserved. An absent checkbox returns `false` (not `null`), so `(bool)` is always safe.
+`getInput()` returns `mixed|null`. Cast directly rather than writing wrapper methods. Use `??` (not `?:`) so an explicit `0` is preserved. An absent checkbox returns `false` (not `null`), so `(bool)` is always safe. Keep the code fallback consistent with the parameter's `defaultValue`.
 
 ### Control flow and comparators
 
@@ -214,26 +235,41 @@ $label = match ($type) {
 usort($items, static fn(array $a, array $b): int => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
 ```
 
-Use `match` instead of `switch`, `<=>` instead of subtraction, short destructuring `[$a, $b]` instead of `list()`, and return arrays instead of by-reference out-parameters.
+Prefer `match` over `switch`, `<=>` over subtraction, short destructuring `[$a, $b]` over `list()`, and returned arrays over by-reference out-parameters. Keep ternaries on one line.
 
-### What not to do
+## Choosing the right tool (judgment calls)
 
-- No `sleep()`/`usleep()` throttling or manual retry loops. The HTTP client retries transient failures (`HTTP_RETRIES`, default 2) and proxies retry internally with exponential backoff, stale-while-revalidate, and single-flight locks.
-- No `global $container`, no `$container['http_client']`, no `getenv()` in bridge code. Use the injected `$this->cache`/`$this->logger`, `getContents()`/`getProtected*()`, and `CONFIGURATION`/`getOption()`.
-- No `@` error suppression and no empty `catch` blocks. Catch narrowly (`\JsonException`, `\HttpException`), handle or rethrow.
-- No generic `\Exception`/`\RuntimeException` in bridge code — use the `throw*Exception()` helpers so the framework maps the correct client status.
-- No network calls inside `getName()`/`getURI()`/`getIcon()`. Compute data in `collectData()` and store it in state.
+Some conventions have legitimate exceptions. Pick what is correct for the site and test it.
+
+### Date parsing
+
+Prefer `IntlDateFormatter` / `DateTimeImmutable` for standard, locale-aware formats (ext-intl is required). **However**, ICU's locale data does not always match a site's exact format. For example, modern CLDR renders a full Russian date-time as `5 марта 2024 г. в 14:30`, while a site may emit `5 марта 2024 г., 14:30`; `IntlDateFormatter::parse()` then fails on every value. When a site uses a fixed, non-CLDR format, a small explicit parser (a regex plus a month-name map) is acceptable and often more reliable. Verify against real data, and keep a fallback (e.g. an ISO `datePublished` attribute).
+
+### HTML normalization
+
+Prefer DOM traversal and mutation, serializing once at the end. Regex over serialized HTML is fragile (it breaks on `>` inside attribute values, can split inline tags across block boundaries, etc.). That said, a narrow, well-tested text-normalization pass over a fragment can be the pragmatic choice when a DOM rewrite would change rendering behavior. If you keep such a pass, keep it narrow and test it against real pages. Avoid sentinel-based rewriting (`[[BR]]`, `[[SEP]]`) and positional magic indexes.
+
+### Catch breadth
+
+Avoid empty `catch` blocks — handle, log, or rethrow. In the main flow, catch narrowly (`\JsonException`, `\HttpException`). A broad catch (`\Throwable`) is acceptable at a **best-effort boundary** — e.g. an optional full-text fetch that should degrade to a link on any failure — provided you log and fall back gracefully rather than swallowing silently.
+
+### Retries and throttling
+
+The HTTP client retries transient failures (`HTTP_RETRIES`, default 2) and proxies retry internally with exponential backoff, stale-while-revalidate, and single-flight locks. Do not add `sleep()`/`usleep()` retry loops that duplicate this. If a site genuinely needs pacing beyond what the framework provides, handle it deliberately and document why.
+
+### Other pitfalls
+
 - No side-channel state for filtering (e.g. filling a property while rendering HTML, then filtering on it). Compute item data first, then filter.
-- No sentinel-based HTML rewriting or regex over serialized HTML. Mutate the DOM, serialize once.
-- No positional magic indexes or index-based pairing of regex matches with JSON items. Use semantic selectors and extract related data from the same node.
-- No hand-rolled sanitizers, YouTube embeds, poll bars, invisible-char regexes, month maps, or document-position machinery — use the quirks helpers and the native DOM API.
-- No `?->` for property access followed by `??` — it is redundant (use `->prop ?? $x`).
+- No network calls inside `getName()`/`getURI()`/`getIcon()`; compute in `collectData()` and store in state.
+- No `global $container`, no `$container['http_client']`, no `getenv()` in bridge code; use the injected `$this->cache`/`$this->logger`, `getContents()`/`getProtected*()`, and `CONFIGURATION`/`getOption()`.
+- No `@` error suppression.
+- Prefer the `throw*Exception()` helpers over generic `\Exception`/`\RuntimeException` so the framework maps the correct client status.
 
 ## Available PHP Extensions
 
-Required extensions (composer `require`): `apcu`, `curl`, `dom`, `filter`, `iconv`, `intl`, `mbstring`, `memcached`, `sqlite3`, `tidy`, `xml`. Because `intl` is required, prefer `IntlDateFormatter`/`DateTimeImmutable` for date parsing over hand-rolled month-name maps.
+Required (composer `require`): `apcu`, `curl`, `dom`, `filter`, `iconv`, `intl`, `mbstring`, `memcached`, `sqlite3`, `tidy`, `xml`.
 
-Optional extensions (preinstalled in the Docker image, listed in composer `suggest`):
+Optional (preinstalled in the Docker image, listed in composer `suggest`):
 
 | Extension | Purpose | Use Case |
 |---|---|---|
@@ -243,7 +279,7 @@ Optional extensions (preinstalled in the Docker image, listed in composer `sugge
 | `brotli` | Compression | Alternative compression codec |
 | `gd` | Image processing | Thumbnails, image manipulation |
 
-> FFI is intentionally not built (no native-call attack surface). `igbinary` was removed — use `msgpack` for compact binary serialization.
+FFI is intentionally not built (no native-call attack surface). `igbinary` was removed — use `msgpack` for compact binary serialization.
 
 ## Minimal Bridge
 
@@ -267,7 +303,7 @@ final class ExampleBridge extends BridgeAbstract
     public function collectData(): void
     {
         $dom = getSimpleHTMLDOM(self::URI);
-        $title = $dom->querySelector('h1')?->textContent ?? 'Untitled';
+        $title = $dom->querySelector('h1')->textContent ?? 'Untitled';
 
         $this->items[] = [
             'title' => $title,
@@ -284,7 +320,7 @@ Save this as `bridges-v2/ExampleBridge.php` and restart the container. The bridg
 
 ## Required Constants
 
-Every bridge should define these five constants. All must have explicit `public` visibility:
+Every bridge should define these five constants with explicit `public` visibility:
 
 ```php
 public const NAME = 'Display Name';
@@ -294,15 +330,15 @@ public const MAINTAINER = 'yourname';
 public const CACHE_TIMEOUT = 3600;
 ```
 
-- `NAME` — human-readable name shown on the main page
-- `URI` — canonical URL of the source site
-- `DESCRIPTION` — one-line description shown on the main page
-- `MAINTAINER` — **real GitHub username or name**, used in error reports. Do not leave `'No maintainer'`.
-- `CACHE_TIMEOUT` — default cache TTL in seconds (used as the feed `max-age` and the bridge-cache TTL)
+- `NAME` — human-readable name shown on the main page.
+- `URI` — canonical URL of the source site.
+- `DESCRIPTION` — one-line description shown on the main page.
+- `MAINTAINER` — a real GitHub username or name, used in error reports. Avoid leaving `'No maintainer'`.
+- `CACHE_TIMEOUT` — default cache TTL in seconds (used as the feed `max-age` and the bridge-cache TTL).
 
 `BridgeAbstract` provides fallbacks (`NAME`/`URI` default to `null`, `DESCRIPTION` to `'No description provided'`, `MAINTAINER` to `'No maintainer'`, `CACHE_TIMEOUT` to `3600`), but defining all five explicitly is the convention.
 
-Private constants should be typed (house style):
+Private constants should be typed:
 
 ```php
 private const array CSS = ['img' => 'max-width:100%'];
@@ -312,7 +348,7 @@ private const string API_BASE = 'https://api.example.com';
 
 ### Icons and cache timeout
 
-- The default icon is `rtrim(URI, '/') . '/favicon.ico'`. The `ICON` constant is **not** read automatically — override `getIcon()` for a custom icon.
+- The default icon is `rtrim(URI, '/') . '/favicon.ico'`. The `ICON` constant is not read automatically — override `getIcon()` for a custom icon.
 - `getCacheTimeout(): int` returns `static::CACHE_TIMEOUT`. Override it only when the TTL genuinely depends on the queried context (e.g. a daily digest vs. a live feed).
 
 ## Parameters
@@ -371,19 +407,19 @@ Supported parameter keys:
 | `pattern` | `text` | Regex **without delimiters**; validated as `/^pattern$/`, invalid input becomes `null` |
 | `values` | `list` | `'Label' => 'value'` map; nested arrays create option groups |
 
-`BridgeAbstract` also ships a ready-made limit parameter definition you can reuse:
+`BridgeAbstract` ships a ready-made limit parameter definition you can reuse:
 
 ```php
 'limit' => self::LIMIT,
 ```
 
-Access parameter values inside `collectData()` with direct casts (see House Style). Keep the code fallback consistent with `defaultValue` — if the parameter declares `defaultValue => 10`, the `??` fallback must also be `10`.
+Access parameter values inside `collectData()` with direct casts (see House Conventions). Keep the code fallback consistent with `defaultValue` — if the parameter declares `defaultValue => 10`, the `??` fallback should also be `10`.
 
 For `list` parameters, `$this->getKey('category')` returns the display label (array key) of the selected value, or `null` when nothing is selected.
 
 ### Checkboxes
 
-An absent checkbox is stored as `false` (not `null`); `defaultValue` only controls the initial form state. Use `'defaultValue' => true` (the legacy string `'checked'` still renders but is deprecated) and read with `(bool) $this->getInput(...)`. Do not write `=== 'on'` or `=== true || === 'on'` checks.
+An absent checkbox is stored as `false` (not `null`); `defaultValue` only controls the initial form state. Use `'defaultValue' => true` (the legacy string `'checked'` still renders but is deprecated) and read with `(bool) $this->getInput(...)`. Avoid `=== 'on'` or `=== true || === 'on'` checks.
 
 ### Multiple Contexts
 
@@ -407,7 +443,7 @@ Parameters under the `'global'` context are appended to every other context. Use
 
 ### detectParameters
 
-The upstream `?action=detect` endpoint does **not** exist in this fork's action router, and `detectParameters()` is not called by the framework. Do not add it to new bridges. If you maintain an existing implementation for forward-compatibility, use the canonical signature `public function detectParameters(string $url): ?array` and keep it side-effect-free (no network, no state mutation).
+The upstream `?action=detect` endpoint does not exist in this fork's action router, and `detectParameters()` is not called by the framework. Do not add it to new bridges. If you maintain an existing implementation for forward-compatibility, use the canonical signature `public function detectParameters(string $url): ?array` and keep it side-effect-free (no network, no state mutation).
 
 ## Configuration (Secrets)
 
@@ -428,7 +464,7 @@ api_token = "your-token-here"
 session_cookie = "abc123"
 ```
 
-> **Note:** The container automatically copies `/config/.bridges` to `/app/.bridges` at startup with correct permissions for PHP-FPM. Default values are provided in `.bridges.default` (baked into the image).
+The container copies `/config/.bridges` to `/app/.bridges` at startup with correct permissions for PHP-FPM. Default values are provided in `.bridges.default` (baked into the image).
 
 Access values in the bridge:
 
@@ -437,9 +473,9 @@ $token = $this->getOption('api_token');
 $cookie = $this->getOption('session_cookie');
 ```
 
-`Configuration` lowercases section and key names, coerces the strings `true`/`false`/`null`/`yes`/`no`/`on`/`off` to their PHP counterparts, but **numbers remain strings** — always cast with `(int)` / `(float)` when needed.
+`Configuration` lowercases section and key names and coerces the strings `true`/`false`/`null`/`yes`/`no`/`on`/`off` to their PHP counterparts, but **numbers remain strings** — cast with `(int)` / `(float)` when needed.
 
-If a required option is missing, `loadConfiguration()` throws an exception before `collectData()` runs. Options may also declare a `defaultValue`.
+If a required option is missing, `loadConfiguration()` throws before `collectData()` runs. Options may also declare a `defaultValue`.
 
 ## Fetching and Parsing HTML
 
@@ -450,28 +486,28 @@ $dom = getSimpleHTMLDOM('https://example.com/posts');
 $dom = getSimpleHTMLDOM($url, $headers, $curlOptions);
 ```
 
-Do not hand-roll charset conversion (`@mb_convert_encoding(..., 'windows-1251')`); `getSimpleHTMLDOM()` already handles it. If you parse a raw string yourself, pass an encoding hint: `parseHtmlDocument($html, $encoding)`.
+There is no need to hand-roll charset conversion (`@mb_convert_encoding(..., 'windows-1251')`); `getSimpleHTMLDOM()` handles it. If you parse a raw string yourself, pass an encoding hint: `parseHtmlDocument($html, $encoding)`.
 
 When you need the raw HTTP response (for JSON APIs, binary data, or custom parsing), use `getContents()`:
 
 ```php
-$html = (string) getContents($url);
-$json = (string) getContents($url, ['Accept: application/json']);
+$html = getContents($url);
+$json = getContents($url, ['Accept: application/json']);
 $response = getContents($url, [], [], true);
 ```
 
 Headers accept both a list of strings (`['Accept: application/json']`) and an associative map (`['Accept' => 'application/json']`).
 
-> **ℹ️ PHPStan note:** `getContents()` has a conditional return type: `string` by default, `RSSBridge\Http\Response` when the fourth argument `$returnFull` is `true`. A plain `getContents($url)` is already typed `string` — no cast or `is_string()` guard is required. With `$returnFull = true` the result is a `Response` (no `__toString()`, no `instanceof` check needed); read the body via `getBody()`:
+> **PHPStan note:** `getContents()` has a conditional return type: `string` by default, `RSSBridge\Http\Response` when the fourth argument `$returnFull` is `true`. With a literal argument PHPStan resolves the type, so no cast or `is_string()` guard is needed. If `$returnFull` is a variable, narrow explicitly. With `$returnFull = true` the result is a `Response` (no `__toString()`); read the body via `getBody()`:
 >
 > ```php
-> $html = (string) getContents($url);
+> $html = getContents($url);
 >
 > $response = getContents($url, [], [], true);
 > $html = $response->getBody();
 > ```
 
-`RSSBridge\Http\Response` API (final class, **no `__toString()`**): `getBody(): string`, `getCode(): int`, `getStatusLine(): string`, `getHeader(string $name, bool $all = false): string|array|null`, `getHeaders(): array`, `withBody(string $body): self`, `withHeader(string $name, string $value): self`, `withoutHeader(string $name): self`.
+`RSSBridge\Http\Response` API (final class, no `__toString()`): `getBody(): string`, `getCode(): int`, `getStatusLine(): string`, `getHeader(string $name, bool $all = false): string|array|null`, `getHeaders(): array`, `withBody(string $body): self`, `withHeader(string $name, string $value): self`, `withoutHeader(string $name): self`.
 
 ### How getContents() Caching Works
 
@@ -485,8 +521,8 @@ Responses are cached for up to **24 hours** (86400 seconds) of *storage horizon*
   4. Heuristic: 10% of `(Date − Last-Modified)`, clamped to **[60, 86400]** seconds.
   5. A floor of **60 seconds** when no validator is present.
 - Successful responses are served with `public, max-age=<full TTL>, stale-while-revalidate=max(120, TTL/4)` and an RFC-9111 `Age` header (current-age model, verified against FreshRSS 1.30.4).
-- `no-store` and `private` both forbid storage; `private` additionally **deletes any already-stored entry** for that key. `no-cache` is stored but revalidated on every use.
-- **`must-revalidate` while fresh is RFC-compliant.** The fork's deliberate divergence is **stale-first serving**: on a transient upstream failure a stale body is served even though `must-revalidate` forbids stale reuse (RFC 9111 §4.2.4).
+- `no-store` and `private` both forbid storage; `private` additionally deletes any already-stored entry for that key. `no-cache` is stored but revalidated on every use.
+- `must-revalidate` while fresh is RFC-compliant. The fork's deliberate divergence is **stale-first serving**: on a transient upstream failure a stale body is served even though `must-revalidate` forbids stale reuse (RFC 9111 §4.2.4).
 - Cached responses are revalidated with `ETag` (`If-None-Match`) and `Last-Modified` (`If-Modified-Since`).
 - The cache key is a hash of **(url, POST body, headers, identity-curl-options)** — specifically `UA`, `Cookie`, `Cookiefile`, `Referer`, `CUSTOMREQUEST`, `POST`, `HTTPHEADER`, and `PROXY`.
 - Non-2xx responses (except redirects and 304) throw `HttpException::fromResponse()`; Cloudflare challenge pages are detected and thrown as `CloudFlareException`.
@@ -536,14 +572,14 @@ foreach ($body->querySelectorAll('img[src]') as $img) { ... }
 $clean = $body->innerHTML;
 ```
 
-`parseHtmlFragment(string $html, string $wrapperId = 'rss-bridge-temp-wrapper'): ?\Dom\HTMLDocument` returns `null` for empty input or parse failure. Access the fragment root via `$fragment->querySelector('body')` with a null check; **do not reference the internal wrapper id**. Note: `Dom\HTMLDocument::$body` is nullable (`?DomHTMLElement`), so direct access without null check may fail PHPStan level 8.
+`parseHtmlFragment(string $html, string $wrapperId = 'rss-bridge-temp-wrapper'): ?\Dom\HTMLDocument` returns `null` for empty input or parse failure. Access the fragment root via `$fragment->querySelector('body')` with a null check; do not reference the internal wrapper id. Note: `Dom\HTMLDocument::$body` is nullable (`?DomHTMLElement`), so direct access without a null check may fail PHPStan level 8.
 
 ### Parsing XML and Atom Feeds
 
 Use `\Dom\XMLDocument` for XML. Restore the previous libxml state in `finally` and catch parse failures (the new DOM API throws on fatal errors):
 
 ```php
-$feedXml = (string) getContents(self::URI . 'atom.xml');
+$feedXml = getContents(self::URI . 'atom.xml');
 if ($feedXml === '') {
     throwServerException('Failed to fetch Atom feed');
 }
@@ -580,7 +616,7 @@ foreach ($dom->querySelectorAll('article.post') as $post) {
 }
 ```
 
-> **ℹ️ PHPStan note:** `foreach` over `querySelectorAll()` yields items already typed `\Dom\Element` — call Element methods directly. An extra `instanceof \Dom\Element` guard inside such a loop is **redundant**. Narrow only when using `->item($i)` (returns `?\Dom\Node`) or when nodes pass through `mixed` containers:
+> **PHPStan note:** `foreach` over `querySelectorAll()` yields items already typed `\Dom\Element` — call Element methods directly. An extra `instanceof \Dom\Element` guard inside such a loop is semantically redundant (with `treatPhpDocTypesAsCertain: false` PHPStan may not flag it, but you can omit it). Narrow when using `->item($i)` (returns `?\Dom\Node`) or when nodes pass through `mixed` containers:
 >
 > ```php
 > foreach ($node->querySelectorAll('p, div') as $element) {
@@ -593,9 +629,9 @@ foreach ($dom->querySelectorAll('article.post') as $post) {
 > }
 > ```
 >
-> `querySelector()` (singular) already returns `?\Dom\Element` and needs only a null check (or `?->`).
+> `querySelector()` (singular) returns `?\Dom\Element` and needs only a null check (or `?->`).
 
-`querySelectorAll()` returns a **static** `\Dom\NodeList` snapshot — it is safe to remove/replace nodes during `foreach`, and `iterator_to_array()` is unnecessary. `\Dom\NodeList` also supports `->length` and `->item(0)`. By contrast, `childNodes` and `children` are **live**; if you must mutate while iterating them, snapshot with `iterator_to_array()` or loop via `firstChild`/`firstElementChild`.
+`querySelectorAll()` returns a **static** `\Dom\NodeList` snapshot — it is safe to remove/replace nodes during `foreach`, and `iterator_to_array()` is unnecessary there. `\Dom\NodeList` also supports `->length` and `->item(0)`. By contrast, `childNodes` and `children` are **live**; if you must mutate while iterating them, snapshot with `iterator_to_array()` or loop via `firstChild`/`firstElementChild`. (So `iterator_to_array()` is fine on live collections — the convention only discourages it on the already-static `querySelectorAll()`.)
 
 ### Accessing Data
 
@@ -613,7 +649,7 @@ foreach ($dom->querySelectorAll('article.post') as $post) {
 
 To serialize a single element use `$node->outerHTML` or `$node->C14N()` (guard `false`). For the whole document use `$dom->saveHtml()`; for a single node use `$dom->saveHtml($node)`.
 
-Use the null-safe operator `?->` for optional elements when calling methods:
+For optional elements, use `?->` when calling methods, and `->prop ?? $x` for properties:
 
 ```php
 $author = $post->querySelector('.author-name')?->textContent;
@@ -622,7 +658,7 @@ $date = $post->querySelector('time')?->getAttribute('datetime');
 
 ### Mutating the Tree
 
-Use the modern DOM mutation API, not the legacy `parentNode` + `removeChild`/`insertBefore`/`replaceChild`/`appendChild` style:
+Use the modern DOM mutation API rather than the legacy `parentNode` + `removeChild`/`insertBefore`/`replaceChild`/`appendChild` style:
 
 ```php
 foreach ($node->querySelectorAll('script, style, .ads') as $junk) {
@@ -649,7 +685,7 @@ Element-only navigation: `parentElement`, `children`, `firstElementChild`, `last
 
 ### Traversing the Tree
 
-> **⚠️ PHPStan trap:** In PHP 8.4+ `\Dom\HTMLDocument`, `tagName` is **UPPERCASE** for HTML documents. Comparing it to a lowercase string always fails. Always use `localName`. The `DomTagNameComparisonRule` enforces this.
+In PHP 8.4+ `\Dom\HTMLDocument`, `tagName` is **UPPERCASE** for HTML documents, so comparing it to a lowercase string always fails. Use `localName` (the `DomTagNameComparisonRule` enforces this):
 
 ```php
 $current = $node;
@@ -675,7 +711,7 @@ if (($pos & \Dom\Node::DOCUMENT_POSITION_FOLLOWING) !== 0) {
 The native parser is forgiving, and `parseHtmlDocument()` additionally strips control characters and repairs invalid UTF-8. Reach for `tidy` only when a site is so malformed that the native parser still fails:
 
 ```php
-$html = (string) getContents($url);
+$html = getContents($url);
 $tidy = new \tidy();
 $tidy->parseString($html, [
     'clean' => true,
@@ -688,11 +724,11 @@ $tidy->cleanRepair();
 $dom = parseHtmlDocument((string) $tidy);
 ```
 
-There is no `tidy_html()` helper in this fork — use the `\tidy` class directly. Do not run `tidy` unconditionally; it adds ~5-10ms per request.
+There is no `tidy_html()` helper in this fork — use the `\tidy` class directly. Avoid running `tidy` unconditionally; it adds ~5-10ms per request.
 
 ## Utility Functions (`quirks/`)
 
-The `quirks/` directory contains battle-tested helpers, loaded globally via Composer `files` autoload. **House style imports each function explicitly** with `use function` (they still resolve to the global namespace):
+The `quirks/` directory contains battle-tested helpers, loaded globally via Composer `files` autoload. House style imports each function explicitly with `use function` (they still resolve to the global namespace):
 
 ```php
 use function e;
@@ -759,7 +795,7 @@ $obj = extract_spa_json_object($html, 'ytInitialData');
   - `extract_spa_json_variable(...): ?array` — decoded associative array.
   - `extract_spa_json_object(...): ?object` — decoded `stdClass` for `->` navigation.
 
-> **⚠️ Note for AI Agents:** For SPA sites (YouTube, Twitter, Boosty, etc.), **always** use the `extract_spa_json_*` helpers instead of parsing `<script>` tags with regex manually. For CSS-heavy layouts, use `extract_css_background_image()` instead of brittle `url(...)` regex.
+For SPA sites (YouTube, Twitter, Boosty, etc.), prefer the `extract_spa_json_*` helpers over parsing `<script>` tags with regex. For CSS-heavy layouts, prefer `extract_css_background_image()` over a brittle `url(...)` regex.
 
 ### Srcset Parsing (`quirks/srcset.php`)
 
@@ -794,7 +830,7 @@ $embed = handleYoutube('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
 $richText = render_draftjs_to_html($draftJsonString);
 ```
 
-- `markdownToHtml(string $string, array $config = [])` — supported options: `breaksEnabled`, `markupEscaped`, `urlsLinked`; an unknown option throws `\InvalidArgumentException`. It does **not** enable Parsedown safe mode — sanitize the output with `break_annoying_html_tags()` if the markdown is untrusted. Do not instantiate `\Parsedown` directly.
+- `markdownToHtml(string $string, array $config = [])` — supported options: `breaksEnabled`, `markupEscaped`, `urlsLinked`; an unknown option throws `\InvalidArgumentException`. It does **not** enable Parsedown safe mode — sanitize the output with `break_annoying_html_tags()` if the markdown is untrusted. Prefer it over instantiating `\Parsedown` directly.
 - `handleYoutube()` — legacy wrapper around `video_embed_youtube()`; iframe vs. thumbnail is controlled by `[youtube] iframe/nocookie` in `.bridges`. Returns `''` if no valid video ID.
 - `render_draftjs_to_html()` — renders Draft.js/React editor payloads (Boosty, Medium) with UTF-16LE offset ranges and surrogate-pair handling; returns escaped plain text on parse failure.
 
@@ -826,7 +862,7 @@ if ($player !== '') {
 
 **Options:** `width` (640, clamped 1–3840), `height` (360, clamped 1–2160), `title` ('Video player'), `lazy` (true), `nocookie` (false, YouTube), `parent` (DOMAIN env, Twitch — required).
 
-> **⚠️ Always check the return value.** `video_embed_iframe()` returns `''` and `video_embed_url()` returns `null` for unsupported URLs. Do not hand-roll YouTube iframe regexes or thumbnail-availability probes (`CURLOPT_RANGE`); use these helpers, or `media_embed_url_to_data_uri()` for images.
+Always check the return value: `video_embed_iframe()` returns `''` and `video_embed_url()` returns `null` for unsupported URLs. Prefer these helpers over hand-rolled YouTube iframe regexes or thumbnail-availability probes (`CURLOPT_RANGE`); for images, `media_embed_url_to_data_uri()` is available.
 
 **Interaction with the HTML preview:** `break_annoying_html_tags($html, true)` keeps `<iframe>` only when `is_allowed_video_embed()` accepts it (exact/subdomain host match, http(s)/protocol-relative scheme, `srcdoc` rejected). Atom/MRSS/JSON never call the sanitizer.
 
@@ -846,7 +882,7 @@ Syntax: commas = OR, `+` = AND, `*` = wildcard glob, leading `-` = exclusion (ch
 
 Lower-level helpers: `matches_keyword_rule()`, `matches_keyword_pattern()`, `split_keyword_rules()`, `keyword_normalize_text()`.
 
-> **⚠️ Note for AI Agents:** Always delegate keyword filtering to `matches_keyword_rules()`. A literal plus must be escaped as `\+`.
+Delegate keyword filtering to `matches_keyword_rules()`. A literal plus must be escaped as `\+`.
 
 ### Binary Embedding (`quirks/media_embed.php`)
 
@@ -881,7 +917,7 @@ use RSSBridge\Utils\Json;
 public function collectData(): void
 {
     $url = 'https://api.example.com/posts';
-    $data = Json::decode((string) getContents($url, ['Accept: application/json']));
+    $data = Json::decode(getContents($url, ['Accept: application/json']));
 
     if (is_array($data) === false || isset($data['items']) === false || is_array($data['items']) === false) {
         throwServerException('Invalid JSON response');
@@ -916,7 +952,7 @@ public function collectData(): void
 ```
 
 - `Json::decode(string $json, bool $assoc = true): mixed` and `Json::encode(mixed $value, bool $pretty = true, bool $asciiSafe = false): string` throw `\JsonException`.
-- An equally valid pattern: `json_decode((string) getContents($url, $headers), true, 512, JSON_THROW_ON_ERROR)`.
+- An equally valid pattern: `json_decode(getContents($url, $headers), true, 512, JSON_THROW_ON_ERROR)`.
 - For deeply nested payloads, combine with `read_json_path()`.
 
 ## APCu In-Memory Cache
@@ -947,7 +983,7 @@ if (is_string($cached) === true && $cached !== '') {
     }
 }
 if ($html === '') {
-    $html = (string) getContents($url);
+    $html = getContents($url);
     $compressed = zstd_compress($html, 3);
     if ($compressed !== false) {
         $this->saveCacheValue($cacheKey, base64_encode($compressed), 86400);
@@ -980,10 +1016,10 @@ throwServiceUnavailableException('Upstream temporarily unavailable');
 throw new \HttpException('Not Found', 404);
 ```
 
-Rules:
-- **No generic `\Exception`/`\RuntimeException` in bridge code** — use the helpers so the framework maps the correct client status.
-- **No empty `catch` blocks.** Catch narrowly (`\JsonException`, `\HttpException`), handle/log/rethrow.
-- **No `sleep()`/`usleep()` retry loops.** The HTTP client retries transient failures and proxies retry internally with backoff and stale-while-revalidate.
+Guidelines:
+- Prefer the `throw*Exception()` helpers over generic `\Exception`/`\RuntimeException` so the framework maps the correct client status.
+- Avoid empty `catch` blocks; catch narrowly in the main flow, handle/log/rethrow (see "Catch breadth" above).
+- Do not add `sleep()`/`usleep()` retry loops; the HTTP client and proxies already retry with backoff and stale-while-revalidate.
 
 `getContents()` throws `HttpException::fromResponse()` automatically on non-2xx; Cloudflare pages raise `CloudFlareException`. `Retry-After` is parsed into `HttpException::$retryAfter` and used only to size the server-side backoff window (floored 120 s, capped 3600 s) — never forwarded to the client.
 
@@ -1102,9 +1138,9 @@ All three accept an optional third parameter `array $options = []`.
 | `headers` | `[]` | all | Extra request headers |
 | `session_id` | — | Trawl/FlareSolverr | Reuse a proxy session |
 | `max_tier` | 4 | Trawl | Escalation tier cap |
-| `timeout` | proxy default | Trawl | Max scrape timeout (ms) |
+| `timeout` | proxy default | Trawl | Max scrape timeout (ms); ignored by other profiles |
 
-> **⚠️ What they actually do on failure:** an unconfigured profile makes `getProtectedContents()`/`getProtectedSimpleHTMLDOM()` throw `ServerException` (→ 500). A network/fetch failure throws `ServiceUnavailableException` (→ 502). **`getProtectedBinary()` returns `null` on failure** (it logs a warning) — it does not throw. Proxies already retry internally with exponential backoff, stale-while-revalidate, and single-flight locks; do not add manual retry/sleep loops in bridges. Trawl binary fetch requires the forward proxy (`PROXY_PROFILE_TRAWL_USE_FORWARD_PROXY=true`).
+**Failure behavior:** an unconfigured profile makes `getProtectedContents()`/`getProtectedSimpleHTMLDOM()` throw `ServerException` (mapped to **502**, see the error table). A network/fetch failure throws `ServiceUnavailableException` (→ 502). **`getProtectedBinary()` returns `null` on failure** (it logs a warning) — it does not throw. Proxies already retry internally with exponential backoff, stale-while-revalidate, and single-flight locks; do not add manual retry/sleep loops in bridges. Trawl binary fetch requires the forward proxy (`PROXY_PROFILE_TRAWL_USE_FORWARD_PROXY=true`).
 
 ### Configuring Proxy Profiles
 
@@ -1228,7 +1264,7 @@ use RSSBridge\VKClient;
 
 `RSSBridge\FeedItem` and `RSSBridge\FeedParser` are framework internals — bridges work with plain arrays and `FeedExpander`.
 
-> **⚠️ Custom-base-class trap.** The Docker image runs Composer with `--classmap-authoritative`. Built-in abstract bases (`GelbooruBase`, `HoyoBase`, etc.) are in the classmap; a base class dropped into `/config/bridges-v2/` at runtime is not, and its subclasses register as `BrokenBridgeStub`. For shared logic, use a separate non-bridge file (no `*Bridge.php` suffix) under `bridges-v2/` loaded via `BridgeFactory`'s direct `require`, or inherit only from `BridgeAbstract`/`FeedExpander`/built-in bases.
+> **Custom-base-class note.** The Docker image runs Composer with `--classmap-authoritative`. Built-in abstract bases (`GelbooruBase`, `HoyoBase`, etc.) are in the classmap; a base class dropped into `/config/bridges-v2/` at runtime is not, and its subclasses register as `BrokenBridgeStub`. For shared logic, use a separate non-bridge file (no `*Bridge.php` suffix) under `bridges-v2/` loaded via `BridgeFactory`'s direct `require`, or inherit only from `BridgeAbstract`/`FeedExpander`/built-in bases.
 
 ## Running Quality Checks
 
@@ -1287,21 +1323,21 @@ git update-index --chmod=-x bridges-v2/YourBridge.php
 - [ ] All five required constants with `public const`; real `MAINTAINER`
 - [ ] Private constants typed (`private const array ...`)
 - [ ] Explicit `use function` imports for quirks and `urljoin`
-- [ ] No legacy `DOM*`/`simple_html_dom`; no `tagName` comparisons (use `localName`)
-- [ ] Modern DOM mutation (`remove()`/`replaceWith()`/`append()`/`parentElement`), no `iterator_to_array(querySelectorAll(...))`, no redundant `instanceof`
-- [ ] `e()` instead of `htmlspecialchars`; no `html_entity_decode` on `textContent`/JSON; no `strip_tags` sanitization
+- [ ] No legacy `DOM*`/`simple_html_dom`; compare tags via `localName`, not `tagName`
+- [ ] Modern DOM mutation (`remove()`/`replaceWith()`/`append()`/`parentElement`); no `iterator_to_array(querySelectorAll(...))`
+- [ ] `e()` instead of `htmlspecialchars`; no `html_entity_decode` on `textContent`/JSON; no `strip_tags` as a sanitizer
 - [ ] `Json::decode`/`JSON_THROW_ON_ERROR`; no bare `json_decode`
 - [ ] `urljoin()` for relative URLs; `markdownToHtml()` instead of `new \Parsedown`
 - [ ] `video_embed_*` for players; `render_ascii_poll()` for polls; `strip_invisible_unicode()` for invisible chars
 - [ ] `extract_spa_json_*` for SPA payloads; `match` instead of `switch`; `<=>` comparators
 - [ ] Direct `getInput()` casts; checkbox `(bool)`; `defaultValue` consistent with code fallback
-- [ ] `throw*Exception()` helpers; no generic `\Exception`, no empty catch, no `sleep()`/retry loops
+- [ ] `throw*Exception()` helpers; no empty catch; no `sleep()`/retry loops
 - [ ] No `global $container`, no `getenv()`, no `@`, no network in `getName()`/`getURI()`/`getIcon()`
 - [ ] Stable `uid` (no `uniqid`/pre-hash); int `timestamp` (no index hacks)
 - [ ] `getContents()` typed correctly; `getProtectedBinary()` null-checked
 - [ ] `loadCacheValue()` mixed narrowed; binary base64-wrapped; `Response` top-level only
-- [ ] No `?:`; no `?->prop ?? $x` for properties; use `?->method() ?? $x` for methods on nullable; no `|>`; single-line ternaries
-- [ ] `phpcs` and PHPStan Level 8 (all three custom rules) pass
+- [ ] No `?:`; `->prop ?? $x` for properties; `?->method() ?? $x` for methods on nullable; no `|>`; single-line ternaries
+- [ ] `phpcs` and PHPStan level 8 (all three custom rules) pass
 - [ ] Tested with real data in Docker; enabled via `ENABLED_BRIDGES`
 
 ## Full Reference Example
@@ -1358,7 +1394,7 @@ final class BlogBridge extends BridgeAbstract
 
         $url = $category !== '' ? self::URI . 'category/' . rawurlencode($category) . '/' : self::URI;
 
-        $html = (string) getContents($url);
+        $html = getContents($url);
         if ($html === '') {
             throwServerException('Empty response from ' . $url);
         }
@@ -1388,7 +1424,7 @@ final class BlogBridge extends BridgeAbstract
             $articleHtml = $this->loadCacheValue($cacheKey);
             if (is_string($articleHtml) === false || $articleHtml === '') {
                 $articleDom = getSimpleHTMLDOM($articleUrl);
-                $articleHtml = $articleDom->querySelector('.entry-content')?->innerHTML ?? '';
+                $articleHtml = $articleDom->querySelector('.entry-content')->innerHTML ?? '';
                 $articleHtml = break_annoying_html_tags($articleHtml);
                 $this->saveCacheValue($cacheKey, $articleHtml, self::ARTICLE_CACHE_TTL);
             }

@@ -6,6 +6,10 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function e;
+use function matches_keyword_rules;
+use function strip_invisible_unicode;
 use function urljoin;
 
 final class FicbookBridge extends BridgeAbstract
@@ -16,13 +20,16 @@ final class FicbookBridge extends BridgeAbstract
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 3600;
 
-    private const CHAPTER_CACHE_TTL = 86400;
-    private const PROXY_TIMEOUT_MS = 120000;
-    private const FIC_ID_PATTERN = '(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+)';
-    private const TIMEZONE = 'Europe/Moscow';
-    private const BLOCK_TAGS = 'p|div|blockquote|h[1-6]|ul|ol|li|center|pre|hr';
+    private const int CHAPTER_CACHE_TTL = 86400;
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string FIC_ID_PATTERN = '(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+)';
+    private const string TIMEZONE = 'Europe/Moscow';
+    private const string BLOCK_TAGS = 'p|div|blockquote|h[1-6]|ul|ol|li|center|pre|hr';
 
-    private const MONTHS = [
+    private const string PROMO_SELECTOR = '.direction-slash, .direction-gen, .fanfic-promo-item, .js-promo-fanfic, .fanfic-text-promo, .js-text-insert';
+    private const string MEDIA_SELECTOR = 'script, style, ins, img, picture, video, audio, iframe, embed, object, svg, canvas, source, track';
+
+    private const array MONTHS = [
         'января' => 1,
         'февраля' => 2,
         'марта' => 3,
@@ -121,6 +128,10 @@ final class FicbookBridge extends BridgeAbstract
         $filter = trim((string) $this->getInput('filter'));
 
         $dom = $this->fetchPage($this->ficUri, $profile, self::CACHE_TIMEOUT);
+
+        foreach ($dom->querySelectorAll(self::PROMO_SELECTOR) as $promo) {
+            $promo->remove();
+        }
 
         $this->ficTitle = $this->extractFicTitle($dom);
         $this->ficAuthor = strip_invisible_unicode(trim($dom->querySelector('a[itemprop="author"]')->textContent ?? ''));
@@ -369,7 +380,7 @@ final class FicbookBridge extends BridgeAbstract
             return '';
         }
 
-        foreach ($node->querySelectorAll('script, style, ins, img') as $junk) {
+        foreach ($node->querySelectorAll(self::MEDIA_SELECTOR . ', ' . self::PROMO_SELECTOR) as $junk) {
             $junk->remove();
         }
 

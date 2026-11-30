@@ -6,6 +6,8 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
+
 final class RuStoreBridge extends BridgeAbstract
 {
     public const NAME = 'RuStore';
@@ -15,7 +17,7 @@ final class RuStoreBridge extends BridgeAbstract
     public const CACHE_TIMEOUT = 3600;
 
     public const PARAMETERS = [
-        [
+        '' => [
             'package' => [
                 'name' => 'Package name',
                 'type' => 'text',
@@ -26,13 +28,13 @@ final class RuStoreBridge extends BridgeAbstract
         ],
     ];
 
-    private const BASE_URL = self::URI . '/catalog/app/';
-    private const VERSIONS_PATH = '/versions';
-    private const PACKAGE_PATTERN = '/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/';
-    private const HTTP_HEADERS = [
+    private const string BASE_URL = self::URI . '/catalog/app/';
+    private const string VERSIONS_PATH = '/versions';
+    private const string PACKAGE_PATTERN = '/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/';
+    private const array HTTP_HEADERS = [
         'Referer: https://www.rustore.ru/',
     ];
-    private const CSS_STYLES = [
+    private const array CSS_STYLES = [
         'item' => 'background:rgba(0,119,255,0.08);color:inherit;padding:12px;border-left:3px solid #0077ff;margin:0 0 15px 0;font-size:0.95em;line-height:1.5;border-radius:4px',
         'empty' => 'font-style:italic;color:inherit;opacity:0.6;padding:8px 0',
     ];
@@ -46,14 +48,14 @@ final class RuStoreBridge extends BridgeAbstract
         $package = (string) $this->getInput('package');
 
         if (preg_match(self::PACKAGE_PATTERN, $package) === 0) {
-            throw new \InvalidArgumentException('Invalid package name format.');
+            throwClientException('Invalid package name format.');
         }
 
         $this->package = $package;
         $html = getContents(self::BASE_URL . urlencode($package) . self::VERSIONS_PATH, self::HTTP_HEADERS);
 
-        if (is_string($html) === false || $html === '') {
-            throw new \RuntimeException('Failed to load page (empty response).');
+        if ($html === '') {
+            throwServerException('Failed to load page (empty response).');
         }
 
         $this->appName = $this->extractAppName($html);
@@ -65,7 +67,7 @@ final class RuStoreBridge extends BridgeAbstract
         }
 
         if ($versions === []) {
-            throw new \RuntimeException('No version data found.');
+            throwServerException('No version data found.');
         }
 
         $this->items = array_map(
@@ -80,8 +82,8 @@ final class RuStoreBridge extends BridgeAbstract
             return parent::getName();
         }
 
-        $clean = preg_replace('/[\x{1F300}-\x{1F9FF}\x{2600}-\x{27BF}\x{FE00}-\x{FE0F}]/u', '', $this->appName);
-        $clean = trim((string) $clean);
+        $clean = preg_replace('/[\x{1F300}-\x{1F9FF}\x{2600}-\x{27BF}\x{FE00}-\x{FE0F}]/u', '', $this->appName) ?? $this->appName;
+        $clean = trim($clean);
 
         if ($clean === '') {
             return parent::getName();
@@ -131,10 +133,17 @@ final class RuStoreBridge extends BridgeAbstract
                 continue;
             }
 
-            if (($data['@type'] ?? null) === 'BreadcrumbList' && isset($data['itemListElement']) === true) {
-                $last = end($data['itemListElement']);
-                if (isset($last['name']) === true) {
-                    return (string) $last['name'];
+            if (is_array($data) === false) {
+                continue;
+            }
+
+            if (($data['@type'] ?? null) === 'BreadcrumbList' && isset($data['itemListElement']) === true && is_array($data['itemListElement']) === true) {
+                $items = $data['itemListElement'];
+                if ($items !== []) {
+                    $last = $items[array_key_last($items)];
+                    if (is_array($last) === true && isset($last['name']) === true) {
+                        return (string) $last['name'];
+                    }
                 }
             }
         }
@@ -191,10 +200,14 @@ final class RuStoreBridge extends BridgeAbstract
                 continue;
             }
 
+            if (is_array($data) === false) {
+                continue;
+            }
+
             if (($data['@type'] ?? null) !== 'ItemList') {
                 continue;
             }
-            if (isset($data['itemListElement']) === false) {
+            if (isset($data['itemListElement']) === false || is_array($data['itemListElement']) === false) {
                 continue;
             }
 
@@ -342,7 +355,7 @@ final class RuStoreBridge extends BridgeAbstract
                 $num = mb_ord($m[1], 'UTF-8') - 0x245F;
                 $clean = $this->capitalize(trim($m[2]));
                 if ($clean !== '') {
-                    $formatted[] = $num . '. ' . htmlspecialchars($clean, ENT_QUOTES | ENT_HTML5);
+                    $formatted[] = $num . '. ' . e($clean);
                 }
                 continue;
             }
@@ -350,7 +363,7 @@ final class RuStoreBridge extends BridgeAbstract
             if (preg_match('/^[\x{00AD}\x{FEFF}]?[\x{25CF}\x{2014}\x{2013}\-\x{2022}*]\s*(.*)$/u', $line, $m) === 1) {
                 $clean = $this->capitalize(trim($m[1]));
                 if ($clean !== '') {
-                    $formatted[] = $bullet . ' ' . htmlspecialchars($clean, ENT_QUOTES | ENT_HTML5);
+                    $formatted[] = $bullet . ' ' . e($clean);
                 }
                 continue;
             }
@@ -359,10 +372,10 @@ final class RuStoreBridge extends BridgeAbstract
                 if ($isImplicitList === true) {
                     $clean = $this->capitalize(rtrim($line, '; '));
                     if ($clean !== '') {
-                        $formatted[] = $bullet . ' ' . htmlspecialchars($clean, ENT_QUOTES | ENT_HTML5);
+                        $formatted[] = $bullet . ' ' . e($clean);
                     }
                 } else {
-                    $formatted[] = htmlspecialchars($line, ENT_QUOTES | ENT_HTML5);
+                    $formatted[] = e($line);
                 }
             }
         }
