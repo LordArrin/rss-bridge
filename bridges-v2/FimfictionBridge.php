@@ -6,21 +6,35 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function e;
+use function media_embed_url_to_data_uri;
 use function urljoin;
 
 final class FimfictionBridge extends BridgeAbstract
 {
-    public const MAINTAINER = 'LordArrin';
     public const NAME = 'Fimfiction Updates';
     public const URI = 'https://www.fimfiction.net/';
     public const DESCRIPTION = 'Returns chapter updates for stories on Fimfiction';
+    public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 3600;
 
-    private const MAX_RETRIES = 5;
-    private const RETRY_DELAY_US = 1500000;
-    private const IMAGE_CACHE_TTL = 604800;
-    private const IMAGE_MAX_SIZE = 2097152;
-    private const CAMO_HOST = 'camo.fimfiction.net';
+    private const int FETCH_LIMIT = 3;
+    private const int STORY_CACHE_TTL = 900;
+    private const int CHAPTER_CACHE_TTL = 604800;
+    private const int IMAGE_CACHE_TTL = 604800;
+    private const int IMAGE_MAX_SIZE = 8388608;
+    private const string CAMO_HOST = 'camo.fimfiction.net';
+    private const string DEFAULT_PROXY = 'flaresolverr';
+    private const string COOKIE_DOMAIN = 'www.fimfiction.net';
+
+    private const array JUNK_TAGS = ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select'];
+
+    private const array CSS = [
+        'wrapper' => 'font-size:14px; line-height:1.6; word-wrap:break-word;',
+        'scene-break' => 'text-align:center; color:#888; margin:1.5em 0; font-size:1.2em; letter-spacing:0.5em;',
+        'chapter-link' => 'margin:0.5em 0;',
+    ];
 
     public const CONFIGURATION = [
         'session_token' => ['required' => false],
@@ -33,10 +47,11 @@ final class FimfictionBridge extends BridgeAbstract
                 'name' => 'Story ID',
                 'type' => 'text',
                 'required' => true,
+                'pattern' => '\d+',
                 'exampleValue' => '582300',
             ],
             'full_content' => [
-                'name' => 'Fetch full chapter content',
+                'name' => 'Fetch full chapters',
                 'type' => 'checkbox',
                 'defaultValue' => false,
             ],
@@ -50,175 +65,112 @@ final class FimfictionBridge extends BridgeAbstract
                     'Trawl' => 'trawl',
                 ],
                 'required' => true,
-                'defaultValue' => 'flaresolverr',
+                'defaultValue' => self::DEFAULT_PROXY,
             ],
         ],
     ];
 
-    public const FETCH_LIMIT = 3;
-
-    private const CSS = [
-        'wrapper'      => 'font-size:14px; line-height:1.6; word-wrap:break-word;',
-        'scene-break'  => 'text-align:center; color:#888; margin:1.5em 0; font-size:1.2em; letter-spacing:0.5em;',
-        'chapter-link' => 'margin:0.5em 0;',
-        'error'        => 'color:#b00; font-style:italic;',
-    ];
-
-    private ?string $storyTitle = null;
-    private ?string $storyImage = null;
-    private string $proxyProfile = 'flaresolverr';
+    private string $storyTitle = '';
+    private string $storyImage = '';
+    private string $proxyProfile = self::DEFAULT_PROXY;
 
     public function getName(): string
     {
-        return $this->storyTitle ?? parent::getName();
+        return $this->storyTitle !== '' ? $this->storyTitle : parent::getName();
     }
 
     public function getURI(): string
     {
-        $id = (string) $this->getInput('story_id');
-        return self::URI . 'story/' . $id . '/';
+        $storyId = trim((string) $this->getInput('story_id'));
+
+        return $storyId !== '' ? $this->storyUrl($storyId) : parent::getURI();
     }
 
     public function getIcon(): string
     {
-        return $this->storyImage ?? parent::getIcon();
+        return $this->storyImage !== '' ? $this->storyImage : parent::getIcon();
     }
 
     public function collectData(): void
     {
-        $storyId = (string) $this->getInput('story_id');
-
-        $proxyInput = (string) $this->getInput('proxy_profile');
-        $this->proxyProfile = $proxyInput !== '' ? $proxyInput : 'flaresolverr';
-
-        $storyUrl = self::URI . 'story/' . $storyId . '/';
-        $options = $this->buildProxyOptions();
-
-        $dom = $this->fetchWithRetry($storyUrl, $options, 'story page');
-
-        if ($this->validateStoryPage($dom) === false) {
-            throwClientException('Received invalid story page structure. The story may be private, deleted, or the proxy returned unexpected content.');
+        $storyId = trim((string) $this->getInput('story_id'));
+        if (preg_match('/^\d+$/', $storyId) !== 1) {
+            throwClientException('Invalid story ID: expected digits only, e.g. 582300.');
         }
 
-        $storyError = $this->detectStoryError($dom);
-        if ($storyError !== null) {
-            throwClientException($storyError);
+        $profile = (string) $this->getInput('proxy_profile');
+        $this->proxyProfile = $profile !== '' ? $profile : self::DEFAULT_PROXY;
+
+        $dom = $this->fetchPage($this->storyUrl($storyId), self::STORY_CACHE_TTL);
+        $chapterList = $dom->querySelector('ul.chapters');
+        if ($chapterList === null) {
+            throwClientException($this->detectStoryError($dom) ?? 'Could not find the chapter list. The story may be private, deleted or unavailable.');
         }
 
         $this->storyTitle = $this->extractStoryTitle($dom);
         $this->storyImage = $this->extractStoryImage($dom);
         $author = $this->extractAuthor($dom);
-        $chaptersData = $this->extractChaptersList($dom, self::FETCH_LIMIT);
+        $fullContent = (bool) $this->getInput('full_content');
 
-        foreach ($chaptersData as $data) {
-            if ($this->getInput('full_content') === true) {
-                $content = $this->buildFullContent($data['uri'], $options);
-            } else {
-                $content = $this->buildLinkContent($data['uri']);
+        foreach ($this->extractChapters($chapterList) as $chapter) {
+            $item = [
+                'title' => $chapter['title'],
+                'uri' => $chapter['uri'],
+                'author' => $author,
+                'content' => $fullContent === true ? $this->buildFullContent($chapter['uri']) : $this->buildLinkContent($chapter['uri']),
+                'uid' => $chapter['uri'],
+            ];
+
+            if ($chapter['timestamp'] !== null) {
+                $item['timestamp'] = $chapter['timestamp'];
             }
 
-            $this->items[] = [
-                'title'     => $data['title'],
-                'uri'       => $data['uri'],
-                'author'    => $author,
-                'content'   => $content,
-                'timestamp' => $data['timestamp'],
-                'uid'       => $data['uri'],
-            ];
+            $this->items[] = $item;
+        }
+
+        if ($this->items === []) {
+            throwServerException('No chapters found for this story.');
         }
     }
 
-    /**
-     * @param array{cookies: list<array{name: string, value: string, domain: string}>, cache_ttl: int} $options
-     */
-    private function fetchWithRetry(string $url, array $options, string $context = ''): \Dom\HTMLDocument
+    private function storyUrl(string $storyId): string
     {
-        $lastException = null;
+        return self::URI . 'story/' . $storyId . '/';
+    }
 
-        for ($attempt = 1; $attempt <= self::MAX_RETRIES; $attempt++) {
-            try {
-                $html = getProtectedContents($url, $this->proxyProfile, $options);
-
-                if ($html === '') {
-                    throw new \Exception('Received empty HTML response');
-                }
-
-                $dom = parseHtmlDocument($html);
-
-                if ($attempt > 1 && $this->logger !== null) {
-                    $this->logger->info(sprintf(
-                        'FimfictionBridge: %s succeeded on attempt %d/%d for %s via %s',
-                        $context,
-                        $attempt,
-                        self::MAX_RETRIES,
-                        $url,
-                        $this->proxyProfile
-                    ));
-                }
-
-                return $dom;
-            } catch (\Throwable $e) {
-                $lastException = $e;
-
-                if ($this->logger !== null) {
-                    $this->logger->warning(sprintf(
-                        'FimfictionBridge: %s attempt %d/%d failed for %s via %s: %s',
-                        $context,
-                        $attempt,
-                        self::MAX_RETRIES,
-                        $url,
-                        $this->proxyProfile,
-                        $e->getMessage()
-                    ));
-                }
-
-                if ($attempt < self::MAX_RETRIES) {
-                    $delay = self::RETRY_DELAY_US * (2 ** ($attempt - 1));
-                    usleep($delay);
-                }
-            }
+    private function fetchPage(string $url, int $cacheTtl): \Dom\HTMLDocument
+    {
+        $html = getProtectedContents($url, $this->proxyProfile, $this->proxyOptions($cacheTtl));
+        if ($html === '') {
+            throwServerException('Empty response from ' . $url);
         }
 
-        if ($lastException !== null) {
-            throw $lastException;
-        }
-        throw new \RuntimeException(sprintf('%s failed completely without a specific exception', $context));
+        return parseHtmlDocument($html);
     }
 
     /**
      * @return array{cookies: list<array{name: string, value: string, domain: string}>, cache_ttl: int}
      */
-    private function buildProxyOptions(): array
+    private function proxyOptions(int $cacheTtl): array
     {
-        $options = [
-            'cookies' => [
-                ['name' => 'view_mature', 'value' => 'true', 'domain' => 'www.fimfiction.net'],
-            ],
-            'cache_ttl' => 900,
+        $cookies = [
+            ['name' => 'view_mature', 'value' => 'true', 'domain' => self::COOKIE_DOMAIN],
         ];
 
         $sessionToken = (string) $this->getOption('session_token');
         $signingKey = (string) $this->getOption('signing_key');
-
         if ($sessionToken !== '' && $signingKey !== '') {
-            $options['cookies'][] = ['name' => 'session_token', 'value' => $sessionToken, 'domain' => 'www.fimfiction.net'];
-            $options['cookies'][] = ['name' => 'signing_key', 'value' => $signingKey, 'domain' => 'www.fimfiction.net'];
+            $cookies[] = ['name' => 'session_token', 'value' => $sessionToken, 'domain' => self::COOKIE_DOMAIN];
+            $cookies[] = ['name' => 'signing_key', 'value' => $signingKey, 'domain' => self::COOKIE_DOMAIN];
         }
 
-        return $options;
-    }
-
-    private function validateStoryPage(\Dom\HTMLDocument $dom): bool
-    {
-        $storyName = $dom->querySelector('a.story_name');
-        $chapters = $dom->querySelector('ul.chapters');
-
-        return $storyName !== null || $chapters !== null;
+        return ['cookies' => $cookies, 'cache_ttl' => $cacheTtl];
     }
 
     private function detectStoryError(\Dom\HTMLDocument $dom): ?string
     {
-        $text = $dom->documentElement->textContent ?? '';
+        $body = $dom->querySelector('body');
+        $text = $body !== null ? ($body->textContent ?? '') : '';
 
         return match (true) {
             stripos($text, 'Story not found') !== false => 'This story has been deleted or does not exist.',
@@ -231,174 +183,158 @@ final class FimfictionBridge extends BridgeAbstract
 
     private function extractStoryTitle(\Dom\HTMLDocument $dom): string
     {
-        $titleNode = $dom->querySelector('a.story_name');
-        if ($titleNode !== null) {
-            $title = trim((string) $titleNode->textContent);
-            if ($title !== '') {
-                return $title;
-            }
+        $node = $dom->querySelector('a.story_name');
+        $title = $node !== null ? trim($node->textContent ?? '') : '';
+        if ($title !== '') {
+            return $title;
         }
 
-        $pageTitleNode = $dom->querySelector('title');
-        $pageTitle = $pageTitleNode !== null ? trim((string) $pageTitleNode->textContent) : 'Unknown Story';
-        return str_replace(' - Fimfiction', '', $pageTitle);
+        $pageNode = $dom->querySelector('title');
+        $pageTitle = $pageNode !== null ? trim($pageNode->textContent ?? '') : '';
+
+        return trim(str_replace('- Fimfiction', '', $pageTitle));
     }
 
     private function extractAuthor(\Dom\HTMLDocument $dom): string
     {
-        $authorNode = $dom->querySelector('div.info-container a[href*="/user/"]') ?? $dom->querySelector('a[href*="/user/"]');
+        $node = $dom->querySelector('div.info-container a[href*="/user/"]') ?? $dom->querySelector('a[href*="/user/"]');
+        $author = $node !== null ? trim($node->textContent ?? '') : '';
 
-        if ($authorNode !== null) {
-            $author = trim((string) $authorNode->textContent);
-            if ($author !== '') {
-                return $author;
-            }
-        }
-
-        return 'Unknown';
+        return $author !== '' ? $author : 'Unknown';
     }
 
-    private function extractStoryImage(\Dom\HTMLDocument $dom): ?string
+    private function extractStoryImage(\Dom\HTMLDocument $dom): string
     {
-        $container = $dom->querySelector('[class*="story_container__story_image"]');
-        if ($container === null) {
-            return null;
-        }
-
-        $img = $container->querySelector('img');
-        $src = $img !== null ? $img->getAttribute('src') : null;
-        if ($src === null || $src === '') {
-            return null;
+        $img = $dom->querySelector('[class*="story_container__story_image"] img');
+        $src = $img !== null ? trim($img->getAttribute('src') ?? '') : '';
+        if ($src === '') {
+            return '';
         }
 
         $absolute = urljoin(self::URI, $src);
+
         return $this->decodeCamoUrl($absolute) ?? $absolute;
     }
 
     /**
-     * @return list<array{title: string, uri: string, timestamp: int}>
+     * Chapters are ordered by publication date, with the position in the chapter list
+     * breaking ties (Fimfiction exposes day-granular dates only).
+     *
+     * @return list<array{title: string, uri: string, timestamp: int|null}>
      */
-    private function extractChaptersList(\Dom\HTMLDocument $dom, int $limit): array
+    private function extractChapters(\Dom\Element $chapterList): array
     {
-        $chapterList = $dom->querySelector('ul.chapters');
-        if ($chapterList === null) {
-            throwClientException('Could not find chapter list (ul.chapters)');
-        }
-
         $chapters = [];
-        $index = 1;
+        $order = 0;
 
         foreach ($chapterList->querySelectorAll('li') as $chapter) {
-            $titleBox = $chapter->querySelector('.title-box');
-            $link = $titleBox?->querySelector('a.chapter-title');
-
+            $link = $chapter->querySelector('.title-box a.chapter-title');
             if ($link === null) {
-                $index++;
                 continue;
             }
 
-            $uri = $link->getAttribute('href') ?? '';
-            if ($uri !== '' && str_starts_with($uri, 'http') === false) {
-                $uri = self::URI . ltrim($uri, '/');
+            $href = trim($link->getAttribute('href') ?? '');
+            $title = trim($link->textContent ?? '');
+            if ($href === '' || $title === '') {
+                continue;
             }
 
+            $order++;
             $chapters[] = [
-                'title'     => trim((string) $link->textContent),
-                'uri'       => $uri,
-                'timestamp' => $this->extractTimestamp($chapter) + $index,
+                'title' => $title,
+                'uri' => urljoin(self::URI, $href),
+                'timestamp' => $this->chapterTimestamp($chapter),
+                'order' => $order,
             ];
-            $index++;
         }
 
-        usort($chapters, fn($a, $b) => $b['timestamp'] <=> $a['timestamp']);
+        usort($chapters, static fn(array $a, array $b): int => [$b['timestamp'] ?? 0, $b['order']] <=> [$a['timestamp'] ?? 0, $a['order']]);
 
-        return array_slice($chapters, 0, $limit);
+        $latest = [];
+        foreach (array_slice($chapters, 0, self::FETCH_LIMIT) as $chapter) {
+            $latest[] = ['title' => $chapter['title'], 'uri' => $chapter['uri'], 'timestamp' => $chapter['timestamp']];
+        }
+
+        return $latest;
     }
 
-    private function extractTimestamp(?\Dom\Element $chapterElem): int
+    private function chapterTimestamp(\Dom\Element $chapter): ?int
     {
-        if ($chapterElem === null) {
-            return time();
+        $node = $chapter->querySelector('.title-box .date');
+        $text = $node !== null ? trim($node->textContent ?? '') : '';
+        if ($text === '') {
+            return null;
         }
 
-        $dateElem = $chapterElem->querySelector('.title-box .date');
-
-        if ($dateElem === null) {
-            return time();
-        }
-
-        $fullText = (string) $dateElem->textContent;
-
-        if (preg_match('/(\d{1,2})(?:st|nd|rd|th)\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{4})/', $fullText, $matches) === 1) {
-            $timestamp = strtotime("{$matches[1]} {$matches[2]} {$matches[3]}");
-            if ($timestamp !== false) {
-                return $timestamp;
+        if (preg_match('/(\d{1,2})(?:st|nd|rd|th)\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{4})/', $text, $matches) === 1) {
+            $date = \DateTimeImmutable::createFromFormat('!j M Y', $matches[1] . ' ' . $matches[2] . ' ' . $matches[3], new \DateTimeZone('UTC'));
+            if ($date !== false) {
+                return $date->getTimestamp();
             }
         }
 
-        return time();
+        $timestamp = strtotime($text);
+
+        return $timestamp !== false && $timestamp > 0 ? $timestamp : null;
     }
 
-    /**
-     * @param array{cookies: list<array{name: string, value: string, domain: string}>, cache_ttl: int} $options
-     */
-    private function buildFullContent(string $uri, array $options): string
+    private function buildFullContent(string $uri): string
     {
-        $options['cache_ttl'] = 604800;
-
         try {
-            $dom = $this->fetchWithRetry($uri, $options, 'chapter');
-        } catch (\Throwable $e) {
-            return '<p style="' . self::CSS['error'] . '">Error loading chapter: ' . htmlspecialchars($e->getMessage()) . '</p>';
+            $dom = $this->fetchPage($uri, self::CHAPTER_CACHE_TTL);
+        } catch (\HttpException $e) {
+            $this->logger?->warning('fimfiction: failed to load chapter ' . $uri . ': ' . $e->getMessage());
+
+            return $this->buildLinkContent($uri);
         }
 
-        $content = '<div style="' . self::CSS['wrapper'] . '">';
         $body = $dom->querySelector('#chapter-body .bbcode');
+        if ($body === null) {
+            $this->logger?->warning('fimfiction: chapter body not found at ' . $uri);
 
-        if ($body !== null) {
-            $bodyHtml = $body->innerHTML;
-            $bodyHtml = $this->sanitizeContent($bodyHtml);
-            $bodyHtml = $this->styleSceneBreaks($bodyHtml);
-            $bodyHtml = $this->embedImages($bodyHtml, $uri);
-            $content .= $bodyHtml;
-        } else {
-            $content .= '<p style="' . self::CSS['error'] . '">Chapter content could not be loaded.</p>';
+            return $this->buildLinkContent($uri);
         }
 
-        $content .= '</div>';
+        $this->prepareChapterBody($body, $uri);
 
-        return $content;
+        return $this->wrap(break_annoying_html_tags($body->innerHTML));
     }
 
-    private function buildLinkContent(string $uri): string
+    private function prepareChapterBody(\Dom\Element $body, string $baseUrl): void
     {
-        $safeUri = htmlspecialchars($uri, ENT_QUOTES, 'UTF-8');
-        return '<div style="' . self::CSS['wrapper'] . '"><p style="' . self::CSS['chapter-link'] . '">New chapter published - <a href="' . $safeUri . '">read full</a></p></div>';
+        foreach ($body->querySelectorAll(implode(', ', self::JUNK_TAGS)) as $junk) {
+            $junk->remove();
+        }
+
+        $this->styleSceneBreaks($body);
+        $this->embedImages($body, $baseUrl);
     }
 
-    private function embedImages(string $html, string $baseUrl): string
+    private function styleSceneBreaks(\Dom\Element $body): void
     {
-        $fragment = parseHtmlFragment($html);
-        if ($fragment === null) {
-            return $html;
-        }
-
-        $wrapper = $fragment->querySelector('#rss-bridge-temp-wrapper');
-        if ($wrapper === null) {
-            return $html;
-        }
-
-        $changed = false;
-
-        foreach ($wrapper->querySelectorAll('img[src]') as $img) {
-            $src = $img->getAttribute('src');
-            if ($src === null || $src === '' || str_starts_with($src, 'data:') === true) {
+        foreach ($body->querySelectorAll('hr') as $hr) {
+            $document = $hr->ownerDocument;
+            if ($document === null) {
+                $hr->remove();
                 continue;
             }
 
-            $absolute = urljoin($baseUrl, $src);
-            $resolved = $this->resolveImageUrl($absolute);
+            $break = $document->createElement('p');
+            $break->setAttribute('style', self::CSS['scene-break']);
+            $break->textContent = '• • •';
+            $hr->replaceWith($break);
+        }
+    }
 
+    private function embedImages(\Dom\Element $body, string $baseUrl): void
+    {
+        foreach ($body->querySelectorAll('img[src]') as $img) {
+            $src = trim($img->getAttribute('src') ?? '');
+            if ($src === '' || str_starts_with($src, 'data:') === true) {
+                continue;
+            }
+
+            $resolved = $this->resolveImageUrl(urljoin($baseUrl, $src));
             $embedded = media_embed_url_to_data_uri(
                 $resolved['url'],
                 $this->cache,
@@ -406,19 +342,11 @@ final class FimfictionBridge extends BridgeAbstract
                 self::IMAGE_MAX_SIZE,
                 $resolved['proxy'],
                 $this->logger,
-                2
+                1
             );
 
-            if ($embedded !== '' && $embedded !== $resolved['url']) {
-                $img->setAttribute('src', $embedded);
-                $changed = true;
-            } elseif ($resolved['url'] !== $absolute) {
-                $img->setAttribute('src', $resolved['url']);
-                $changed = true;
-            }
+            $img->setAttribute('src', $embedded !== '' ? $embedded : $resolved['url']);
         }
-
-        return $changed === true ? $wrapper->innerHTML : $html;
     }
 
     /**
@@ -467,45 +395,18 @@ final class FimfictionBridge extends BridgeAbstract
         return $original;
     }
 
-    private function sanitizeContent(string $content): string
+    private function buildLinkContent(string $uri): string
     {
-        $content = $this->removeDangerousTags($content);
-        $content = $this->removeEventHandlers($content);
-        $content = $this->removeJavascriptUrls($content);
-        return $content;
+        return $this->wrap('<p style="' . self::CSS['chapter-link'] . '">New chapter published - ' . $this->anchor($uri, 'read full') . '</p>');
     }
 
-    private function removeDangerousTags(string $content): string
+    private function anchor(string $uri, string $label): string
     {
-        $dangerousTags = ['script', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select'];
-
-        foreach ($dangerousTags as $tag) {
-            $content = (string) preg_replace('/<' . $tag . '[^>]*>.*?<\/' . $tag . '>/is', '', $content);
-            $content = (string) preg_replace('/<' . $tag . '[^>]*\/?>/is', '', $content);
-        }
-
-        return $content;
+        return '<a href="' . e($uri) . '">' . e($label) . '</a>';
     }
 
-    private function removeEventHandlers(string $content): string
+    private function wrap(string $html): string
     {
-        $result = preg_replace('/\s+on\w+\s*=\s*["\'][^"\']*["\']/i', '', $content);
-        return $result !== null ? $result : $content;
-    }
-
-    private function removeJavascriptUrls(string $content): string
-    {
-        $result = preg_replace('/(href|src)\s*=\s*["\']javascript:[^"\']*["\']/i', '$1="#"', $content);
-        return $result !== null ? $result : $content;
-    }
-
-    private function styleSceneBreaks(string $content): string
-    {
-        $result = preg_replace(
-            '/<hr[^>]*>/i',
-            '<p style="' . self::CSS['scene-break'] . '">• • •</p>',
-            $content
-        );
-        return $result !== null ? $result : $content;
+        return '<div style="' . self::CSS['wrapper'] . '">' . $html . '</div>';
     }
 }

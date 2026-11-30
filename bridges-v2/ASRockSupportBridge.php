@@ -6,6 +6,10 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function e;
+use function is_safe_uri;
+use function strip_invisible_unicode;
 use function urljoin;
 
 final class ASRockSupportBridge extends BridgeAbstract
@@ -16,7 +20,28 @@ final class ASRockSupportBridge extends BridgeAbstract
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 14400;
 
-    public const VALID_TYPES = ['bios', 'driver'];
+    private const array VALID_TYPES = ['bios', 'driver'];
+    private const array BLOCK_TAGS = ['p', 'div', 'li', 'tr', 'ul', 'ol', 'table'];
+
+    private const array CSS = [
+        'item' => 'font-family:sans-serif;line-height:1.6;color:inherit',
+        'p' => 'margin:8px 0',
+        'text' => 'margin:8px 0',
+        'warning' => 'margin:8px 0;padding:4px 0 4px 12px;border-left:4px solid #cf222e',
+        'label' => 'font-weight:bold;color:inherit',
+        'link' => 'color:#0071bc;text-decoration:none;font-weight:500',
+        'download' => 'display:inline-block;margin-top:10px;padding:8px 16px;background:#0071bc;color:#fff;text-decoration:none;border-radius:4px;font-weight:500',
+    ];
+
+    private const array HEADER_ALIASES = [
+        'version' => 'version',
+        'date' => 'date',
+        'size' => 'size',
+        'update method' => 'method',
+        'description' => 'description',
+        'os' => 'os',
+        'download' => 'download',
+    ];
 
     public const PARAMETERS = [
         '' => [
@@ -58,28 +83,6 @@ final class ASRockSupportBridge extends BridgeAbstract
         ],
     ];
 
-    private const CSS = [
-        'item' => 'font-family:sans-serif;line-height:1.6;color:inherit',
-        'p' => 'margin:8px 0',
-        'text' => 'margin:8px 0',
-        'warning' => 'margin:8px 0;padding:4px 0 4px 12px;border-left:4px solid #cf222e',
-        'label' => 'font-weight:bold;color:inherit',
-        'link' => 'color:#0071bc;text-decoration:none;font-weight:500',
-        'download' => 'display:inline-block;margin-top:10px;padding:8px 16px;background:#0071bc;color:#fff;text-decoration:none;border-radius:4px;font-weight:500',
-    ];
-
-    private const HEADER_ALIASES = [
-        'version' => 'version',
-        'date' => 'date',
-        'size' => 'size',
-        'update method' => 'method',
-        'description' => 'description',
-        'os' => 'os',
-        'download' => 'download',
-    ];
-
-    private const BLOCK_TAGS = ['p', 'div', 'li', 'tr', 'ul', 'ol', 'table'];
-
     /** @var array{model: string, base: string}|null */
     private ?array $productInfo = null;
 
@@ -105,7 +108,7 @@ final class ASRockSupportBridge extends BridgeAbstract
             return parent::getURI();
         }
 
-        return $info['base'] . 'index.asp#' . ($this->getSource() === 'bios' ? 'BIOS' : 'Download');
+        return $this->itemUri($info, $this->getSource());
     }
 
     public function collectData(): void
@@ -129,10 +132,8 @@ final class ASRockSupportBridge extends BridgeAbstract
             throwServerException('Empty response from ' . $pageUrl);
         }
 
-        $dom = parseHtmlDocument($html);
         $items = [];
-
-        foreach ($this->parseTables($dom, $pageUrl, $source) as $row) {
+        foreach ($this->parseTables(parseHtmlDocument($html), $pageUrl, $source) as $row) {
             $items[] = $this->buildFeedItem($row, $info, $hideDownload);
         }
 
@@ -140,7 +141,7 @@ final class ASRockSupportBridge extends BridgeAbstract
             throwServerException('No items found. The site layout may have changed.');
         }
 
-        usort($items, fn(array $a, array $b): int => (int) ($b['timestamp'] ?? 0) <=> (int) ($a['timestamp'] ?? 0));
+        usort($items, static fn(array $a, array $b): int => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
 
         $this->items = $items;
     }
@@ -161,12 +162,7 @@ final class ASRockSupportBridge extends BridgeAbstract
             return $this->productInfo;
         }
 
-        $url = $this->getInput('url');
-        if (is_string($url) === false) {
-            return null;
-        }
-
-        $url = trim($url);
+        $url = trim((string) $this->getInput('url'));
         if ($url === '') {
             return null;
         }
@@ -176,23 +172,18 @@ final class ASRockSupportBridge extends BridgeAbstract
         }
 
         $parts = parse_url($url);
-        if ($parts === false) {
+        if ($parts === false || isset($parts['host'], $parts['path']) === false) {
             return null;
         }
 
-        $host = strtolower($parts['host'] ?? '');
+        $host = strtolower($parts['host']);
         if ($host !== 'asrock.com' && str_ends_with($host, '.asrock.com') === false) {
             return null;
         }
 
-        $path = $this->encodeSpaces($parts['path'] ?? '');
-        $segments = array_values(array_filter(explode('/', $path), fn(string $s): bool => $s !== ''));
-        if ($segments === []) {
-            return null;
-        }
-
-        $last = $segments[count($segments) - 1] ?? '';
-        if (preg_match('/\.(asp|aspx|html?)$/i', $last) === 1) {
+        $path = $this->encodeSpaces($parts['path']);
+        $segments = array_values(array_filter(explode('/', $path), static fn(string $s): bool => $s !== ''));
+        if ($segments !== [] && preg_match('/\.(asp|aspx|html?)$/i', $segments[count($segments) - 1]) === 1) {
             array_pop($segments);
         }
 
@@ -200,7 +191,7 @@ final class ASRockSupportBridge extends BridgeAbstract
             return null;
         }
 
-        $model = rawurldecode($segments[count($segments) - 1] ?? '');
+        $model = rawurldecode($segments[count($segments) - 1]);
         if ($model === '') {
             return null;
         }
@@ -211,6 +202,14 @@ final class ASRockSupportBridge extends BridgeAbstract
         ];
 
         return $this->productInfo;
+    }
+
+    /**
+     * @param array{model: string, base: string} $info
+     */
+    private function itemUri(array $info, string $type): string
+    {
+        return $info['base'] . 'index.asp#' . ($type === 'bios' ? 'BIOS' : 'Download');
     }
 
     private function encodeSpaces(string $url): string
@@ -226,56 +225,8 @@ final class ASRockSupportBridge extends BridgeAbstract
         $rows = [];
 
         foreach ($dom->querySelectorAll('table') as $table) {
-            $map = $this->mapHeaders($table);
-            if ($map === []) {
-                continue;
-            }
-
-            $tableType = isset($map['version']) === true ? 'bios' : 'driver';
-            if ($tableType !== $type) {
-                continue;
-            }
-
-            foreach ($table->querySelectorAll('tr') as $tr) {
-                if ($tr->querySelector('th') !== null) {
-                    continue;
-                }
-
-                $cells = $this->cells($tr);
-                if ($cells === []) {
-                    continue;
-                }
-
-                $descriptionCell = $this->cell($cells, $map, 'description');
-                if ($descriptionCell === null) {
-                    continue;
-                }
-
-                if ($this->headerLabel($descriptionCell->textContent ?? '') === 'description') {
-                    continue;
-                }
-
-                $lines = $this->descriptionLines($descriptionCell, $pageUrl);
-                if ($lines === []) {
-                    continue;
-                }
-
-                $title = $tableType === 'bios' ? $this->cellText($cells, $map, 'version') : $this->plainText(strip_tags($lines[0]['text']));
-                if ($title === '') {
-                    continue;
-                }
-
-                $rows[] = [
-                    'type' => $tableType,
-                    'title' => $title,
-                    'description' => $this->descriptionHtml($lines),
-                    'os' => $this->cellText($cells, $map, 'os', ', '),
-                    'size' => $this->cellText($cells, $map, 'size'),
-                    'method' => $this->cellText($cells, $map, 'method'),
-                    'date' => $this->cellText($cells, $map, 'date'),
-                    'sha256' => $this->extractChecksum($this->plainText(strip_tags($descriptionCell->innerHTML))),
-                    'download' => $this->downloadUrl($tr, $pageUrl),
-                ];
+            foreach ($this->parseTable($table, $pageUrl, $type) as $row) {
+                $rows[] = $row;
             }
         }
 
@@ -283,42 +234,104 @@ final class ASRockSupportBridge extends BridgeAbstract
     }
 
     /**
-     * @return array<string, int>
+     * @return list<array{type: string, title: string, description: string, os: string, size: string, method: string, date: string, sha256: string, download: string}>
      */
-    private function mapHeaders(\Dom\Element $table): array
+    private function parseTable(\Dom\Element $table, string $pageUrl, string $type): array
     {
-        foreach ($table->querySelectorAll('tr') as $tr) {
-            $cells = [];
-            foreach ($tr->querySelectorAll('th') as $cell) {
-                $cells[] = $cell;
-            }
+        $rows = [];
+        foreach ($table->querySelectorAll('tr') as $row) {
+            $rows[] = $row;
+        }
 
-            if ($cells === []) {
-                $cells = $this->cells($tr);
-            }
-
-            if ($cells === []) {
-                continue;
-            }
-
-            $map = [];
-            $index = 0;
-            foreach ($cells as $cell) {
-                $label = $this->headerLabel($cell->textContent ?? '');
-                if (isset(self::HEADER_ALIASES[$label]) === true) {
-                    $map[self::HEADER_ALIASES[$label]] = $index;
-                }
-
-                $span = (int) ($cell->getAttribute('colspan') ?? '1');
-                $index += $span > 0 ? $span : 1;
-            }
-
-            if (isset($map['description']) === true && (isset($map['date']) === true || isset($map['version']) === true)) {
-                return $map;
+        $map = [];
+        $offset = 0;
+        foreach ($rows as $index => $row) {
+            $map = $this->mapHeaders($row);
+            if ($map !== []) {
+                $offset = $index + 1;
+                break;
             }
         }
 
-        return [];
+        if ($map === [] || isset($map['description']) === false) {
+            return [];
+        }
+
+        $tableType = isset($map['version']) === true ? 'bios' : 'driver';
+        if ($tableType !== $type) {
+            return [];
+        }
+
+        $items = [];
+        foreach (array_slice($rows, $offset) as $row) {
+            if ($row->querySelector('th') !== null) {
+                continue;
+            }
+
+            $cells = $this->cells($row);
+            $descriptionCell = $this->cell($cells, $map, 'description');
+            if ($descriptionCell === null) {
+                continue;
+            }
+
+            $description = $this->parseDescription($descriptionCell, $pageUrl);
+            if ($description['lines'] === []) {
+                continue;
+            }
+
+            $title = $tableType === 'bios' ? $this->cellText($cells, $map, 'version') : $description['lines'][0]['text'];
+            if ($title === '') {
+                continue;
+            }
+
+            $items[] = [
+                'type' => $tableType,
+                'title' => $title,
+                'description' => $this->descriptionHtml($description['lines']),
+                'os' => $this->joinList($this->cellText($cells, $map, 'os', ', ')),
+                'size' => $this->cellText($cells, $map, 'size'),
+                'method' => $this->cellText($cells, $map, 'method'),
+                'date' => $this->cellText($cells, $map, 'date'),
+                'sha256' => $description['sha256'],
+                'download' => $this->downloadUrl($row, $pageUrl),
+            ];
+        }
+
+        return $items;
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function mapHeaders(\Dom\Element $row): array
+    {
+        $cells = [];
+        foreach ($row->querySelectorAll('th') as $cell) {
+            $cells[] = $cell;
+        }
+
+        if ($cells === []) {
+            $cells = $this->cells($row);
+        }
+
+        $map = [];
+        $index = 0;
+        foreach ($cells as $cell) {
+            $label = $this->headerLabel($this->textOf($cell, ' '));
+            if (isset(self::HEADER_ALIASES[$label]) === true) {
+                $map[self::HEADER_ALIASES[$label]] = $index;
+            }
+
+            $span = (int) ($cell->getAttribute('colspan') ?? '1');
+            $index += $span > 0 ? $span : 1;
+        }
+
+        return isset($map['description']) === true && (isset($map['date']) === true || isset($map['version']) === true) ? $map : [];
+    }
+
+    private function headerLabel(string $text): string
+    {
+        return trim(preg_replace('/[^a-z0-9]+/', ' ', strtolower($text)) ?? '');
     }
 
     /**
@@ -341,11 +354,8 @@ final class ASRockSupportBridge extends BridgeAbstract
     private function cell(array $cells, array $map, string $key): ?\Dom\Element
     {
         $index = $map[$key] ?? null;
-        if ($index === null) {
-            return null;
-        }
 
-        return $cells[$index] ?? null;
+        return $index !== null ? ($cells[$index] ?? null) : null;
     }
 
     /**
@@ -355,75 +365,203 @@ final class ASRockSupportBridge extends BridgeAbstract
     private function cellText(array $cells, array $map, string $key, string $separator = ' '): string
     {
         $cell = $this->cell($cells, $map, $key);
-        if ($cell === null) {
+
+        return $cell !== null ? $this->collapse($this->textOf($cell, $separator)) : '';
+    }
+
+    private function textOf(\Dom\Node $node, string $separator): string
+    {
+        if ($node instanceof \Dom\Text) {
+            return $node->textContent ?? '';
+        }
+
+        if ($node instanceof \Dom\Element === false) {
             return '';
         }
 
-        $html = preg_replace('/<br\s*\/?>/i', $separator, $cell->innerHTML) ?? $cell->innerHTML;
-
-        return $this->plainText(strip_tags($html));
-    }
-
-    private function headerLabel(string $text): string
-    {
-        $text = strtolower(html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-
-        return trim(preg_replace('/[^a-z0-9]+/', ' ', $text) ?? $text);
-    }
-
-    private function plainText(string $text): string
-    {
-        $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-
-        return trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
-    }
-
-    private function extractChecksum(string $html): string
-    {
-        if (preg_match('/SHA256:\s*([0-9a-fA-F]{64})/', $html, $matches) === 1) {
-            return strtolower($matches[1]);
+        if ($node->localName === 'br') {
+            return $separator;
         }
 
-        return '';
+        $text = '';
+        foreach ($node->childNodes as $child) {
+            $text .= $this->textOf($child, $separator);
+        }
+
+        if (in_array($node->localName, self::BLOCK_TAGS, true) === true) {
+            $text .= $separator;
+        }
+
+        return $text;
+    }
+
+    private function collapse(string $text): string
+    {
+        return strip_invisible_unicode(trim(preg_replace('/\s+/u', ' ', $text) ?? $text));
+    }
+
+    private function joinList(string $text): string
+    {
+        return trim(preg_replace('/(?:\s*,\s*)+/', ', ', $text) ?? $text, ', ');
     }
 
     /**
-     * @return list<array{text: string, warning: bool}>
+     * Split a description cell into styled lines without serialising it to a string first.
+     *
+     * @return array{lines: list<array{html: string, text: string, warning: bool}>, sha256: string}
      */
-    private function descriptionLines(\Dom\Element $cell, string $pageUrl): array
+    private function parseDescription(\Dom\Element $cell, string $pageUrl): array
     {
-        $rendered = $this->renderNode($cell, $pageUrl);
-        $rendered = preg_replace('/SHA256:(?:\s|\[\[BR\]\])*[0-9a-fA-F]{64}/', '', $rendered) ?? $rendered;
+        $this->prepareCell($cell, $pageUrl);
 
-        $parts = preg_split('/\[\[BR\]\]/', $rendered);
-        if ($parts === false) {
-            $parts = [$rendered];
+        $tokens = [];
+        foreach ($cell->childNodes as $child) {
+            foreach ($this->flatten($child) as $token) {
+                $tokens[] = $token;
+            }
         }
 
+        $lines = $this->groupLines($tokens);
+
+        $plain = '';
+        foreach ($lines as $line) {
+            $plain .= $line['text'] . ' ';
+        }
+
+        $sha256 = preg_match('/SHA256:\s*([0-9a-fA-F]{64})/i', $plain, $matches) === 1 ? strtolower($matches[1]) : '';
+
+        $kept = [];
+        foreach ($lines as $line) {
+            if (preg_match('/^SHA256\s*:/i', $line['text']) === 1 || preg_match('/^[0-9a-fA-F]{64}$/', $line['text']) === 1) {
+                continue;
+            }
+
+            $kept[] = $line;
+        }
+
+        return ['lines' => $kept, 'sha256' => $sha256];
+    }
+
+    private function prepareCell(\Dom\Element $cell, string $pageUrl): void
+    {
+        foreach ($cell->querySelectorAll('*') as $element) {
+            $isLink = $element->localName === 'a';
+            $names = [];
+            foreach ($element->attributes as $attribute) {
+                if ($isLink === true && strtolower($attribute->name) === 'href') {
+                    continue;
+                }
+
+                $names[] = $attribute->name;
+            }
+
+            foreach ($names as $name) {
+                $element->removeAttribute($name);
+            }
+        }
+
+        foreach ($cell->querySelectorAll('a[href]') as $link) {
+            $href = $this->encodeSpaces(trim($link->getAttribute('href') ?? ''));
+            if ($href === '' || str_starts_with($href, '#') === true || is_safe_uri($href) === false) {
+                $link->removeAttribute('href');
+                continue;
+            }
+
+            $link->setAttribute('href', urljoin($pageUrl, $href));
+            $link->setAttribute('style', self::CSS['link']);
+            $link->setAttribute('target', '_blank');
+            $link->setAttribute('rel', 'noopener noreferrer');
+        }
+    }
+
+    /**
+     * @return list<array{break: bool, plain: bool, html: string, text: string}>
+     */
+    private function flatten(\Dom\Node $node): array
+    {
+        if ($node instanceof \Dom\Text) {
+            $text = $node->textContent ?? '';
+
+            return [['break' => false, 'plain' => true, 'html' => e($text), 'text' => $text]];
+        }
+
+        if ($node instanceof \Dom\Element === false) {
+            return [];
+        }
+
+        if ($node->localName === 'br') {
+            return [['break' => true, 'plain' => false, 'html' => '', 'text' => '']];
+        }
+
+        if (in_array($node->localName, self::BLOCK_TAGS, true) === false) {
+            return [['break' => false, 'plain' => false, 'html' => $node->outerHTML, 'text' => $node->textContent ?? '']];
+        }
+
+        $tokens = [];
+        foreach ($node->childNodes as $child) {
+            foreach ($this->flatten($child) as $token) {
+                $tokens[] = $token;
+            }
+        }
+
+        $tokens[] = ['break' => true, 'plain' => false, 'html' => '', 'text' => ''];
+
+        return $tokens;
+    }
+
+    /**
+     * @param list<array{break: bool, plain: bool, html: string, text: string}> $tokens
+     * @return list<array{html: string, text: string, warning: bool}>
+     */
+    private function groupLines(array $tokens): array
+    {
         $lines = [];
-        foreach ($parts as $part) {
-            $line = trim(preg_replace('/\s+/u', ' ', $part) ?? $part);
-            if ($line === '') {
+        $html = '';
+        $text = '';
+        $warning = false;
+        $atStart = true;
+
+        foreach ($tokens as $token) {
+            if ($token['break'] === true) {
+                if (trim($text) !== '') {
+                    $lines[] = ['html' => trim($html), 'text' => $this->collapse($text), 'warning' => $warning];
+                }
+
+                $html = '';
+                $text = '';
+                $warning = false;
+                $atStart = true;
                 continue;
             }
 
-            $warning = preg_match('/^\*+/', trim(strip_tags($line))) === 1;
-            if ($warning === true) {
-                $line = trim(preg_replace('/^((?:\s|<[^>]+>)*)\*+/', '$1', $line) ?? $line);
+            $piece = $token['text'];
+            $markup = $token['html'];
+
+            if ($atStart === true && trim($piece) !== '') {
+                $atStart = false;
+                $trimmed = ltrim($piece);
+                if (str_starts_with($trimmed, '*') === true) {
+                    $warning = true;
+                    $piece = ltrim(ltrim($trimmed, '*'));
+                    if ($token['plain'] === true) {
+                        $markup = e($piece);
+                    }
+                }
             }
 
-            if ($line === '') {
-                continue;
-            }
+            $html .= $markup;
+            $text .= $piece;
+        }
 
-            $lines[] = ['text' => $line, 'warning' => $warning];
+        if (trim($text) !== '') {
+            $lines[] = ['html' => trim($html), 'text' => $this->collapse($text), 'warning' => $warning];
         }
 
         return $lines;
     }
 
     /**
-     * @param list<array{text: string, warning: bool}> $lines
+     * @param list<array{html: string, text: string, warning: bool}> $lines
      */
     private function descriptionHtml(array $lines): string
     {
@@ -437,7 +575,7 @@ final class ASRockSupportBridge extends BridgeAbstract
                 $buffer = [];
             }
 
-            $buffer[] = $line['text'];
+            $buffer[] = $line['html'];
             $bufferWarning = $line['warning'];
         }
 
@@ -445,7 +583,7 @@ final class ASRockSupportBridge extends BridgeAbstract
             $html .= $this->descriptionBlock($buffer, $bufferWarning);
         }
 
-        return $html;
+        return break_annoying_html_tags($html);
     }
 
     /**
@@ -458,50 +596,13 @@ final class ASRockSupportBridge extends BridgeAbstract
         return sprintf('<div style="%s">%s</div>', $style, implode('<br>', $lines));
     }
 
-    private function renderNode(\Dom\Node $node, string $pageUrl): string
-    {
-        if ($node instanceof \Dom\Text) {
-            return htmlspecialchars($node->textContent ?? '', ENT_QUOTES, 'UTF-8');
-        }
-
-        if ($node instanceof \Dom\Element === false) {
-            return '';
-        }
-
-        if ($node->localName === 'br') {
-            return '[[BR]]';
-        }
-
-        $inner = '';
-        foreach ($node->childNodes as $child) {
-            $inner .= $this->renderNode($child, $pageUrl);
-        }
-
-        if ($node->localName === 'a') {
-            $href = $this->encodeSpaces(trim($node->getAttribute('href') ?? ''));
-            if ($href === '' || str_starts_with($href, '#') === true || str_starts_with(strtolower($href), 'javascript:') === true) {
-                return $inner;
-            }
-
-            $absolute = urljoin($pageUrl, $href);
-
-            return '<a href="' . htmlspecialchars($absolute, ENT_QUOTES, 'UTF-8') . '" style="' . self::CSS['link'] . '" target="_blank" rel="noopener noreferrer">' . $inner . '</a>';
-        }
-
-        if (in_array($node->localName, self::BLOCK_TAGS, true) === true) {
-            return $inner . '[[BR]]';
-        }
-
-        return $inner;
-    }
-
     private function downloadUrl(\Dom\Element $row, string $pageUrl): string
     {
         $fallback = '';
 
         foreach ($row->querySelectorAll('a[href]') as $link) {
             $href = $this->encodeSpaces(trim($link->getAttribute('href') ?? ''));
-            if ($href === '') {
+            if ($href === '' || is_safe_uri($href) === false) {
                 continue;
             }
 
@@ -514,10 +615,8 @@ final class ASRockSupportBridge extends BridgeAbstract
                 return $href;
             }
 
-            if ($fallback === '' && (str_starts_with($lower, 'http') === true || str_starts_with($href, '/') === true)) {
-                if (preg_match('/\.(zip|rar|7z|exe|pdf)(\?|$)/i', $href) === 1) {
-                    $fallback = urljoin($pageUrl, $href);
-                }
+            if ($fallback === '' && preg_match('/\.(zip|rar|7z|exe|pdf)(\?|$)/i', $href) === 1) {
+                $fallback = urljoin($pageUrl, $href);
             }
         }
 
@@ -530,11 +629,9 @@ final class ASRockSupportBridge extends BridgeAbstract
             return null;
         }
 
-        if (preg_match('#^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$#', $date, $matches) === 1) {
-            $timestamp = strtotime(sprintf('%04d-%02d-%02d', (int) $matches[1], (int) $matches[2], (int) $matches[3]));
-        } else {
-            $timestamp = strtotime($date);
-        }
+        $normalized = str_replace('/', '-', $date);
+        $parsed = \DateTimeImmutable::createFromFormat('!Y-n-j', $normalized, new \DateTimeZone('UTC'));
+        $timestamp = $parsed !== false ? $parsed->getTimestamp() : strtotime($date);
 
         if ($timestamp === false || $timestamp <= 0 || $timestamp > time() + 86400 * 365) {
             return null;
@@ -549,13 +646,7 @@ final class ASRockSupportBridge extends BridgeAbstract
             return '';
         }
 
-        return sprintf(
-            '<p style="%s"><span style="%s">%s:</span> %s</p>',
-            self::CSS['p'],
-            self::CSS['label'],
-            $label,
-            htmlspecialchars($value, ENT_QUOTES, 'UTF-8')
-        );
+        return sprintf('<p style="%s"><span style="%s">%s:</span> %s</p>', self::CSS['p'], self::CSS['label'], e($label), e($value));
     }
 
     private function renderDescription(string $html): string
@@ -570,13 +661,10 @@ final class ASRockSupportBridge extends BridgeAbstract
     /**
      * @param array{type: string, title: string, description: string, os: string, size: string, method: string, date: string, sha256: string, download: string} $data
      * @param array{model: string, base: string} $info
-     * @return array{title: string, uri: string, content: string, uid: string, timestamp?: int}
+     * @return array<string, mixed>
      */
     private function buildFeedItem(array $data, array $info, bool $hideDownload): array
     {
-        $title = $data['type'] === 'bios' ? '[BIOS] ' . $data['title'] : '[Drivers] ' . $data['title'];
-        $uri = $info['base'] . 'index.asp#' . ($data['type'] === 'bios' ? 'BIOS' : 'Download');
-
         $content = '<div style="' . self::CSS['item'] . '">';
         $content .= $this->renderDescription($data['description']);
         $content .= $this->render('Update method', $data['method']);
@@ -588,18 +676,19 @@ final class ASRockSupportBridge extends BridgeAbstract
             $content .= sprintf(
                 '<p style="%s"><a href="%s" style="%s" target="_blank" rel="noopener noreferrer">Download</a></p>',
                 self::CSS['p'],
-                htmlspecialchars($data['download'], ENT_QUOTES, 'UTF-8'),
+                e($data['download']),
                 self::CSS['download']
             );
         }
 
         $content .= '</div>';
 
+        $discriminator = $data['download'] !== '' ? $data['download'] : $data['title'];
         $item = [
-            'title' => $title,
-            'uri' => $uri,
+            'title' => ($data['type'] === 'bios' ? '[BIOS] ' : '[Drivers] ') . $data['title'],
+            'uri' => $this->itemUri($info, $data['type']),
             'content' => $content,
-            'uid' => md5($info['model'] . '|' . $data['type'] . '|' . $data['title'] . '|' . $data['os']),
+            'uid' => md5($info['model'] . '|' . $data['type'] . '|' . $data['title'] . '|' . $data['os'] . '|' . $discriminator),
         ];
 
         $timestamp = $this->parseDate($data['date']);

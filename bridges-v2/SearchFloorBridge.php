@@ -6,6 +6,12 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function e;
+use function matches_keyword_rules;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
+use function strip_invisible_unicode;
 use function urljoin;
 
 final class SearchFloorBridge extends BridgeAbstract
@@ -16,11 +22,12 @@ final class SearchFloorBridge extends BridgeAbstract
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 3600;
 
-    private const BOOSTY_CACHE_TTL = 86400;
-    private const COVER_CACHE_TTL = 604800;
-    private const MAX_BOOSTY_PAGES = 10;
-    private const MAX_BOOSTY_LIMIT = 50;
-    private const MIN_FRAGMENT_LENGTH = 10;
+    private const int DEFAULT_LIMIT = 5;
+    private const int BOOSTY_CACHE_TTL = 86400;
+    private const int COVER_CACHE_TTL = 604800;
+    private const int MAX_BOOSTY_PAGES = 10;
+    private const int MAX_BOOSTY_LIMIT = 50;
+    private const string SITE_TIMEZONE = 'Europe/Moscow';
 
     public const PARAMETERS = [
         'Author' => [
@@ -32,9 +39,7 @@ final class SearchFloorBridge extends BridgeAbstract
             'limit' => [
                 'name' => 'Number of books in feed',
                 'type' => 'number',
-                'required' => false,
-                'exampleValue' => 5,
-                'defaultValue' => 5,
+                'defaultValue' => self::DEFAULT_LIMIT,
             ],
         ],
         'Work' => [
@@ -55,8 +60,7 @@ final class SearchFloorBridge extends BridgeAbstract
             'limit' => [
                 'name' => 'Number of posts in feed',
                 'type' => 'number',
-                'required' => false,
-                'exampleValue' => 5,
+                'defaultValue' => self::DEFAULT_LIMIT,
             ],
             'full_content' => [
                 'name' => 'Try to fetch full chapter content',
@@ -67,12 +71,14 @@ final class SearchFloorBridge extends BridgeAbstract
             'filter' => [
                 'name' => 'Title filter',
                 'type' => 'text',
-                'required' => false,
                 'exampleValue' => 'Нальфейн*, -*Восход*',
                 'title' => 'Comma-separated rules: * is a wildcard, a leading - excludes, + joins parts with AND, \\ escapes special characters. Without * a part matches as a substring, case-insensitive',
             ],
         ],
     ];
+
+    /** @var array{id: int, title: string, author: string, uri: string, date: int|null}|null */
+    private ?array $workBook = null;
 
     public function getIcon(): string
     {
@@ -82,15 +88,18 @@ final class SearchFloorBridge extends BridgeAbstract
     public function getName(): string
     {
         if ($this->queriedContext === 'Author') {
-            return $this->getInputString('author') ?? self::NAME;
+            $author = trim((string) $this->getInput('author'));
+            return $author !== '' ? $author : self::NAME;
         }
 
         if ($this->queriedContext === 'Work') {
-            $book = $this->loadWorkBookData();
-            if ($book !== null) {
-                $suffix = $book['author'] !== '' ? ' - ' . $book['author'] : '';
-                return $book['title'] . $suffix;
+            if ($this->workBook !== null) {
+                $suffix = $this->workBook['author'] !== '' ? ' - ' . $this->workBook['author'] : '';
+                return $this->workBook['title'] . $suffix;
             }
+
+            $bookId = (int) $this->getInput('book_id');
+            return $bookId > 0 ? self::NAME . ' #' . $bookId : self::NAME;
         }
 
         if ($this->queriedContext === 'Boosty Shared') {
@@ -111,12 +120,12 @@ final class SearchFloorBridge extends BridgeAbstract
     public function getURI(): string
     {
         if ($this->queriedContext === 'Author') {
-            $slug = $this->getInputString('author');
-            return $slug !== null ? self::URI . '/a/' . rawurlencode($slug) : self::URI;
+            $author = trim((string) $this->getInput('author'));
+            return $author !== '' ? self::URI . '/a/' . rawurlencode($author) : self::URI;
         }
 
         if ($this->queriedContext === 'Work') {
-            return self::URI . '/b/' . $this->getInputInt('book_id');
+            return self::URI . '/b/' . (int) $this->getInput('book_id');
         }
 
         if ($this->queriedContext === 'Boosty Shared') {
@@ -133,38 +142,40 @@ final class SearchFloorBridge extends BridgeAbstract
             'Author' => $this->collectAuthor(),
             'Work' => $this->collectWork(),
             'Boosty Shared' => $this->collectBoostyShared(),
-            default => throw new \Exception('Unknown context.'),
+            default => throwClientException('Unknown context.'),
         };
     }
 
     private function collectAuthor(): void
     {
-        $author = (string) $this->getInputString('author');
-        $limit = $this->getInputInt('limit', 10);
+        $author = trim((string) $this->getInput('author'));
+        $limit = max(1, (int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT));
 
-        $html = $this->loadHtml($this->getURI(), 'Failed to load author page.');
-        $books = $this->extractBooks($html);
-
+        $books = $this->extractBooks(getSimpleHTMLDOM($this->getURI()));
         if ($books === []) {
-            throw new \Exception('No books found on the author page.');
+            throwServerException('No books found on the author page.');
         }
 
-        $books = $this->sortByDateDesc($books);
-        $books = array_slice($books, 0, $limit);
+        usort($books, static fn(array $a, array $b): int => ($b['date'] ?? 0) <=> ($a['date'] ?? 0));
 
-        foreach ($books as $book) {
+        foreach (array_slice($books, 0, $limit) as $book) {
             $this->items[] = $this->buildItem($book, $author);
         }
     }
 
     private function collectWork(): void
     {
-        $book = $this->loadWorkBookData();
-
-        if ($book === null) {
-            throw new \Exception('Failed to load book page or extract book data.');
+        $bookId = (int) $this->getInput('book_id');
+        if ($bookId <= 0) {
+            throwClientException('Invalid book ID.');
         }
 
+        $book = $this->extractBookFromPage(getSimpleHTMLDOM(self::URI . '/b/' . $bookId), $bookId);
+        if ($book === null) {
+            throwServerException('Failed to extract book data from the book page.');
+        }
+
+        $this->workBook = $book;
         $this->items[] = $this->buildItem($book, $book['author']);
     }
 
@@ -175,25 +186,22 @@ final class SearchFloorBridge extends BridgeAbstract
             throwClientException('Invalid Boosty author: use a nickname or a https://searchfloor.org/boosty/... link.');
         }
 
-        $limit = min(self::MAX_BOOSTY_LIMIT, max(1, $this->getInputInt('limit', 10)));
+        $limit = min(self::MAX_BOOSTY_LIMIT, max(1, (int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT)));
         $fullContent = (bool) $this->getInput('full_content');
         $filter = trim((string) $this->getInput('filter'));
 
         $baseUri = self::URI . '/boosty/' . rawurlencode($slug);
-        $dom = $this->loadHtml($baseUri, 'Failed to load Boosty author page.');
-
+        $dom = getSimpleHTMLDOM($baseUri);
         $authorName = $this->extractBoostyAuthorName($dom, $slug);
 
         $posts = $this->paginateBoostyPosts($dom, $baseUri, $limit, $filter);
-
         if ($posts === []) {
             throwServerException('No Boosty posts found for this author. Check the nickname and the title filter.');
         }
 
-        usort($posts, static fn (array $a, array $b): int => ($b['date'] ?? 0) <=> ($a['date'] ?? 0));
-        $posts = array_slice($posts, 0, $limit);
+        usort($posts, static fn(array $a, array $b): int => ($b['date'] ?? 0) <=> ($a['date'] ?? 0));
 
-        foreach ($posts as $post) {
+        foreach (array_slice($posts, 0, $limit) as $post) {
             $content = '<p><a href="' . e($post['uri']) . '">Read on SearchFloor</a></p>';
             if ($fullContent === true) {
                 $full = $this->fetchBoostyPostContent($post['uri']);
@@ -202,24 +210,30 @@ final class SearchFloorBridge extends BridgeAbstract
                 }
             }
 
-            $this->items[] = [
+            $item = [
                 'uri' => $post['uri'],
                 'title' => $post['title'],
-                'timestamp' => $post['date'] ?? time(),
                 'author' => $authorName,
                 'uid' => 'boosty-' . $post['id'],
                 'categories' => $post['tags'],
                 'content' => $content,
             ];
+            if ($post['date'] !== null) {
+                $item['timestamp'] = $post['date'];
+            }
+
+            $this->items[] = $item;
         }
     }
 
     private function extractBoostyAuthorName(\Dom\HTMLDocument $dom, string $slug): string
     {
-        $authorName = trim($dom->querySelector('h1')->textContent ?? '');
+        $heading = $dom->querySelector('h1');
+        $authorName = $heading !== null ? trim($heading->textContent ?? '') : '';
         if ($authorName !== '') {
             $this->saveCacheValue('boosty_name_' . $slug, $authorName, self::BOOSTY_CACHE_TTL);
         }
+
         return $authorName !== '' ? $authorName : $slug;
     }
 
@@ -241,11 +255,11 @@ final class SearchFloorBridge extends BridgeAbstract
 
             $added = 0;
             foreach ($batch as $post) {
-                if (in_array($post['id'], $seen, true) === true) {
+                if (isset($seen[$post['id']]) === true) {
                     continue;
                 }
 
-                $seen[] = $post['id'];
+                $seen[$post['id']] = true;
                 $added++;
                 if ($filter === '' || matches_keyword_rules($post['title'], $filter) === true) {
                     $posts[] = $post;
@@ -275,7 +289,8 @@ final class SearchFloorBridge extends BridgeAbstract
 
     private function getNextBoostyPage(\Dom\HTMLDocument $dom, int $currentPage): ?int
     {
-        $nextAttr = $dom->querySelector('#btn-next-page')?->getAttribute('data-page');
+        $button = $dom->querySelector('#btn-next-page');
+        $nextAttr = $button !== null ? $button->getAttribute('data-page') : null;
         if ($nextAttr === null || preg_match('/^\d+$/', $nextAttr) !== 1) {
             return null;
         }
@@ -287,16 +302,12 @@ final class SearchFloorBridge extends BridgeAbstract
     private function fetchBoostyPageFragment(string $baseUri, int $page): ?\Dom\HTMLDocument
     {
         try {
-            $fragment = (string) getContents($baseUri . '?page=' . $page);
-        } catch (\Throwable) {
+            $html = (string) getContents($baseUri . '?page=' . $page);
+        } catch (\HttpException) {
             return null;
         }
 
-        if (strlen(trim($fragment)) <= self::MIN_FRAGMENT_LENGTH) {
-            return null;
-        }
-
-        return parseHtmlDocument($fragment);
+        return trim($html) !== '' ? parseHtmlDocument($html) : null;
     }
 
     private function getBoostySlug(): string
@@ -307,11 +318,7 @@ final class SearchFloorBridge extends BridgeAbstract
         }
 
         if (str_contains($input, '/') === true) {
-            if (preg_match('#(?:^|/)boosty/([A-Za-z0-9_.-]+)#', $input, $match) === 1) {
-                return $match[1];
-            }
-
-            return '';
+            return preg_match('#(?:^|/)boosty/([A-Za-z0-9_.-]+)#', $input, $match) === 1 ? $match[1] : '';
         }
 
         return preg_match('/^[A-Za-z0-9_.-]+$/', $input) === 1 ? $input : '';
@@ -330,15 +337,21 @@ final class SearchFloorBridge extends BridgeAbstract
                 continue;
             }
 
-            $title = strip_invisible_unicode(trim($card->querySelector('h5.card-title')->textContent ?? ''));
+            $titleNode = $card->querySelector('h5.card-title');
+            if ($titleNode === null) {
+                continue;
+            }
+
+            $title = strip_invisible_unicode(trim($titleNode->textContent ?? ''));
             if ($title === '') {
                 continue;
             }
 
-            $date = $this->parseBoostyDate($card);
+            $dateNode = $card->querySelector('p.date[data-date]');
+            $date = $dateNode !== null ? $this->parseSiteDate($dateNode->getAttribute('data-date') ?? '') : null;
 
             $tags = [];
-            foreach ($card->querySelectorAll('#post_tags a') as $tagNode) {
+            foreach ($card->querySelectorAll('a[href^="/boosty/tag/"]') as $tagNode) {
                 $tag = trim($tagNode->textContent ?? '');
                 if ($tag !== '' && in_array($tag, $tags, true) === false) {
                     $tags[] = $tag;
@@ -357,14 +370,13 @@ final class SearchFloorBridge extends BridgeAbstract
         return $posts;
     }
 
-    private function parseBoostyDate(\Dom\Element $card): ?int
+    private function parseSiteDate(string $value): ?int
     {
-        $dateAttr = $card->querySelector('p.date[data-date]')?->getAttribute('data-date');
-        if ($dateAttr === null || $dateAttr === '') {
+        if ($value === '') {
             return null;
         }
 
-        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d H:i', $dateAttr, new \DateTimeZone('Europe/Moscow'));
+        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d H:i', $value, new \DateTimeZone(self::SITE_TIMEZONE));
         return $parsed !== false ? $parsed->getTimestamp() : null;
     }
 
@@ -377,23 +389,21 @@ final class SearchFloorBridge extends BridgeAbstract
         }
 
         try {
-            $html = getContents($postUri);
-            if ($html === '') {
-                return '';
-            }
-
-            $dom = parseHtmlDocument($html);
-        } catch (\Throwable) {
+            $html = (string) getContents($postUri);
+        } catch (\HttpException) {
             return '';
         }
 
-        $node = $dom->querySelector('#postContent');
+        if ($html === '') {
+            return '';
+        }
+
+        $node = parseHtmlDocument($html)->querySelector('#postContent');
         if ($node === null) {
             return '';
         }
 
         $this->makeUrlsAbsolute($node, $postUri);
-
         $content = break_annoying_html_tags($node->innerHTML);
         if ($content !== '') {
             $this->saveCacheValue($cacheKey, $content, self::BOOSTY_CACHE_TTL);
@@ -406,45 +416,21 @@ final class SearchFloorBridge extends BridgeAbstract
     {
         foreach ($node->querySelectorAll('img[src]') as $img) {
             $src = $img->getAttribute('src') ?? '';
-            if ($src !== '' && str_starts_with($src, 'http') === false && str_starts_with($src, 'data:') === false) {
+            if ($src !== '' && str_starts_with($src, 'data:') === false) {
                 $img->setAttribute('src', urljoin($baseUrl, $src));
             }
         }
 
         foreach ($node->querySelectorAll('a[href]') as $anchor) {
             $href = $anchor->getAttribute('href') ?? '';
-            if ($href !== '' && str_starts_with($href, 'http') === false && str_starts_with($href, '#') === false && str_starts_with($href, 'mailto:') === false) {
+            if ($href !== '') {
                 $anchor->setAttribute('href', urljoin($baseUrl, $href));
             }
         }
     }
 
-    private function loadHtml(string $url, string $errorMessage): \Dom\HTMLDocument
-    {
-        $html = getContents($url);
-        if ($html === '') {
-            throw new \Exception($errorMessage);
-        }
-
-        $dom = parseHtmlDocument($html);
-
-        return $dom;
-    }
-
     /**
-     * @return array{id: int, title: string, author: string, uri: string, date: int|null}|null
-     */
-    private function loadWorkBookData(): ?array
-    {
-        $bookId = $this->getInputInt('book_id');
-        $url = self::URI . '/b/' . $bookId;
-        $html = $this->loadHtml($url, 'Failed to load book page.');
-
-        return $this->extractBookFromPage($html, $bookId);
-    }
-
-    /**
-     * @return list<array{id: int, title: string, uri: string, date: int|null}>
+     * @return list<array{id: int, title: string, author: string, uri: string, date: int|null}>
      */
     private function extractBooks(\Dom\HTMLDocument $html): array
     {
@@ -456,19 +442,25 @@ final class SearchFloorBridge extends BridgeAbstract
                 continue;
             }
 
-            $href = (string) $linkNode->getAttribute('href');
-            if (preg_match('/\/b\/(\d+)/', $href, $match) === 1) {
-                $dateNode = $node->querySelector('span.date[data-date]');
-                $dateAttr = $dateNode !== null ? $dateNode->getAttribute('data-date') : null;
-                $timestamp = $dateAttr !== null ? strtotime($dateAttr) : null;
-
-                $books[] = [
-                    'id' => (int) $match[1],
-                    'title' => $this->decodeEntities(trim((string) $linkNode->textContent)),
-                    'uri' => urljoin(self::URI, $href),
-                    'date' => $timestamp !== false ? $timestamp : null,
-                ];
+            $href = $linkNode->getAttribute('href') ?? '';
+            if (preg_match('#/b/(\d+)#', $href, $match) !== 1) {
+                continue;
             }
+
+            $title = strip_invisible_unicode(trim($linkNode->textContent ?? ''));
+            if ($title === '') {
+                continue;
+            }
+
+            $dateNode = $node->querySelector('span.date[data-date]');
+
+            $books[] = [
+                'id' => (int) $match[1],
+                'title' => $title,
+                'author' => '',
+                'uri' => urljoin(self::URI, $href),
+                'date' => $dateNode !== null ? $this->parseSiteDate($dateNode->getAttribute('data-date') ?? '') : null,
+            ];
         }
 
         return $books;
@@ -484,41 +476,32 @@ final class SearchFloorBridge extends BridgeAbstract
             return null;
         }
 
-        $rawTitle = $this->decodeEntities(trim((string) $titleNode->textContent));
-        $parts = explode('/', $rawTitle, 2);
-        $title = trim($parts[0]);
-        $author = trim($parts[1] ?? '');
+        $rawTitle = trim($titleNode->textContent ?? '');
+        if ($rawTitle === '') {
+            return null;
+        }
 
+        $separator = mb_strrpos($rawTitle, ' / ');
+        $title = $separator !== false ? trim(mb_substr($rawTitle, 0, $separator)) : $rawTitle;
+        $author = $separator !== false ? trim(mb_substr($rawTitle, $separator + 3)) : '';
         if ($title === '') {
             return null;
         }
 
         $dateNode = $html->querySelector('span.badge.date[data-date]');
-        $dateAttr = $dateNode !== null ? $dateNode->getAttribute('data-date') : null;
-        $timestamp = $dateAttr !== null ? strtotime($dateAttr) : null;
 
         return [
             'id' => $bookId,
             'title' => $title,
             'author' => $author,
             'uri' => self::URI . '/b/' . $bookId,
-            'date' => $timestamp !== false ? $timestamp : null,
+            'date' => $dateNode !== null ? $this->parseSiteDate($dateNode->getAttribute('data-date') ?? '') : null,
         ];
     }
 
     /**
-     * @param list<array{id: int, title: string, uri: string, date: int|null}> $books
-     * @return list<array{id: int, title: string, uri: string, date: int|null}>
-     */
-    private function sortByDateDesc(array $books): array
-    {
-        usort($books, static fn (array $a, array $b): int => ($b['date'] ?? 0) <=> ($a['date'] ?? 0));
-        return $books;
-    }
-
-    /**
-     * @param array{id: int, title: string, uri: string, date: int|null} $book
-     * @return array{uri: string, title: string, timestamp: int, author: string, content: string}
+     * @param array{id: int, title: string, author: string, uri: string, date: int|null} $book
+     * @return array<string, mixed>
      */
     private function buildItem(array $book, string $author): array
     {
@@ -532,15 +515,18 @@ final class SearchFloorBridge extends BridgeAbstract
             $this->logger,
             1
         );
-        $readerLink = self::URI . '/book-reader/' . $book['id'];
 
-        return [
+        $item = [
             'uri' => $book['uri'],
             'title' => $this->buildItemTitle($book['title'], $meta['chapter']),
-            'timestamp' => $book['date'] ?? time(),
             'author' => $author,
-            'content' => $this->buildItemContent($book['title'], $meta['description'], $readerLink, $coverUri),
+            'content' => $this->buildItemContent($book['title'], $meta['description'], self::URI . '/book-reader/' . $book['id'], $coverUri),
         ];
+        if ($book['date'] !== null) {
+            $item['timestamp'] = $book['date'];
+        }
+
+        return $item;
     }
 
     /**
@@ -548,32 +534,29 @@ final class SearchFloorBridge extends BridgeAbstract
      */
     private function fetchBookMeta(int $bookId): array
     {
-        $cacheKey = 'searchfloor_book_meta_' . $bookId;
-
+        $cacheKey = 'book_meta_' . $bookId;
         $cached = $this->loadCacheValue($cacheKey);
-        if ($cached !== null) {
-            return $cached;
+        if (is_array($cached) === true && isset($cached['description'], $cached['chapter']) === true && is_string($cached['description']) === true && is_string($cached['chapter']) === true) {
+            return ['description' => $cached['description'], 'chapter' => $cached['chapter']];
         }
 
-        $url = self::URI . '/b/' . $bookId;
+        $empty = ['description' => '', 'chapter' => ''];
 
         try {
-            $htmlContent = getContents($url);
-            if ($htmlContent === '') {
-                return ['description' => '', 'chapter' => ''];
-            }
-
-            $html = parseHtmlDocument($htmlContent);
-        } catch (\Throwable) {
-            return ['description' => '', 'chapter' => ''];
+            $html = (string) getContents(self::URI . '/b/' . $bookId);
+        } catch (\HttpException) {
+            return $empty;
         }
 
-        $metaNode = $html->querySelector('meta[name="description"]');
-        $description = $metaNode !== null ? trim((string) $metaNode->getAttribute('content')) : '';
+        if ($html === '') {
+            return $empty;
+        }
 
+        $dom = parseHtmlDocument($html);
+        $metaNode = $dom->querySelector('meta[name="description"]');
         $meta = [
-            'description' => $description,
-            'chapter' => $this->findChapter($html),
+            'description' => $metaNode !== null ? trim($metaNode->getAttribute('content') ?? '') : '',
+            'chapter' => $this->findChapter($dom),
         ];
 
         $this->saveCacheValue($cacheKey, $meta, self::CACHE_TIMEOUT);
@@ -583,9 +566,9 @@ final class SearchFloorBridge extends BridgeAbstract
 
     private function findChapter(\Dom\HTMLDocument $html): string
     {
-        $chapterNode = $html->querySelector('.alert.alert-warning.alert-dismissible.fade.show') ?? $html->querySelector('[data-bs-title="Последняя глава"]');
+        $node = $html->querySelector('[data-bs-title="Последняя глава"]') ?? $html->querySelector('.alert-warning');
 
-        return $chapterNode !== null ? trim((string) $chapterNode->textContent) : '';
+        return $node !== null ? trim($node->textContent ?? '') : '';
     }
 
     private function buildItemTitle(string $bookTitle, string $chapter): string
@@ -599,36 +582,13 @@ final class SearchFloorBridge extends BridgeAbstract
         $parts = [];
 
         if ($coverUri !== '') {
-            $parts[] = sprintf('<img src="%s" alt="%s" />', e($coverUri), $this->escape($bookTitle));
+            $parts[] = sprintf('<img src="%s" alt="%s" />', e($coverUri), e($bookTitle));
         }
         if ($description !== '') {
-            $parts[] = '<p>' . $this->escape($description) . '</p>';
+            $parts[] = '<p>' . e($description) . '</p>';
         }
-        $parts[] = '<p><a href="' . $this->escape($readerLink) . '">Read online</a></p>';
+        $parts[] = '<p><a href="' . e($readerLink) . '">Read online</a></p>';
 
         return implode(' ', $parts);
-    }
-
-    private function decodeEntities(string $text): string
-    {
-        return html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-    }
-
-    private function escape(string $text): string
-    {
-        $decoded = $this->decodeEntities($text);
-        return htmlspecialchars($decoded, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    }
-
-    private function getInputString(string $key): ?string
-    {
-        $value = $this->getInput($key);
-        return $value !== null ? (string) $value : null;
-    }
-
-    private function getInputInt(string $key, int $default = 0): int
-    {
-        $value = $this->getInput($key);
-        return $value !== null ? (int) $value : $default;
     }
 }

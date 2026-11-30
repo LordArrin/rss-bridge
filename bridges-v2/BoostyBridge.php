@@ -4,8 +4,15 @@ declare(strict_types=1);
 
 namespace RSSBridge\Bridges;
 
-use RSSBridge\Utils\Json;
 use RSSBridge\BridgeAbstract;
+use RSSBridge\Utils\Json;
+
+use function e;
+use function render_ascii_poll;
+use function render_draftjs_to_html;
+use function strip_invisible_unicode;
+use function truncate;
+use function video_embed_iframe;
 
 final class BoostyBridge extends BridgeAbstract
 {
@@ -14,6 +21,26 @@ final class BoostyBridge extends BridgeAbstract
     public const DESCRIPTION = 'Returns posts from Boosty (free posts and paid announcements). No auth required';
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 3600;
+
+    private const int DEFAULT_LIMIT = 10;
+    private const int MAX_LIMIT = 100;
+    private const int TITLE_MAX_LENGTH = 120;
+    private const string API_BASE = 'https://api.boosty.to/v1/blog/';
+
+    private const array MEDIA_TYPES = ['image' => true, 'audio_file' => true, 'file' => true, 'ok_video' => true];
+
+    private const array CSS = [
+        'paywall' => 'padding:15px;margin:10px 0;border-left:4px solid #e8a33d',
+        'pt' => 'margin:0 0 10px 0;font-weight:bold',
+        'pp' => 'margin:5px 0',
+        'poll' => 'padding:15px;margin:10px 0;border-left:4px solid #4a90d9',
+        'poll_t' => 'margin:0 0 10px 0;font-weight:bold',
+        'poll_f' => 'margin:10px 0 0 0;color:#888;font-size:0.85em',
+        'img' => 'max-width:100%',
+        'ul' => 'margin:10px 0;padding-left:24px;list-style-type:disc',
+        'ol' => 'margin:10px 0;padding-left:24px;list-style-type:decimal',
+        'li' => 'margin:4px 0',
+    ];
 
     public const PARAMETERS = [
         [
@@ -27,12 +54,13 @@ final class BoostyBridge extends BridgeAbstract
             'limit' => [
                 'name' => 'Posts limit',
                 'type' => 'number',
-                'defaultValue' => 10,
+                'defaultValue' => self::DEFAULT_LIMIT,
             ],
             'hideTags' => [
                 'name' => 'Hide tags',
                 'type' => 'checkbox',
-                'title' => 'Check this box to completely hide the tags list from the post content',
+                'defaultValue' => false,
+                'title' => 'Hide the tags list (feed categories) for this blog',
             ],
         ],
     ];
@@ -41,33 +69,49 @@ final class BoostyBridge extends BridgeAbstract
     private string $blogDisplayName = '';
     private string $blogAvatar = '';
 
-    private const MEDIA_TYPES = ['image' => true, 'audio_file' => true, 'file' => true, 'ok_video' => true];
-
-    private const CSS = [
-        'paywall'  => 'padding:15px;margin:10px 0;border-left:4px solid #e8a33d',
-        'pt'       => 'margin:0 0 10px 0;font-weight:bold',
-        'pp'       => 'margin:5px 0',
-        'poll'     => 'padding:15px;margin:10px 0;border-left:4px solid #4a90d9',
-        'poll_t'   => 'margin:0 0 10px 0;font-weight:bold',
-        'poll_o'   => 'margin:8px 0',
-        'poll_m'   => 'color:#666;font-size:0.9em',
-        'poll_f'   => 'margin:10px 0 0 0;color:#888;font-size:0.85em',
-        'img'      => 'max-width:100%',
-        'ul'       => 'margin:10px 0;padding-left:24px;list-style-type:disc',
-        'ol'       => 'margin:10px 0;padding-left:24px;list-style-type:decimal',
-        'li'       => 'margin:4px 0',
-    ];
-
     public function collectData(): void
     {
-        $blog = $this->getInput('blog');
-        $this->blogName = $blog !== null ? (string) $blog : '';
-        foreach ($this->fetchPosts() as $p) {
-            $item = $this->buildItem($p);
+        $this->blogName = trim((string) $this->getInput('blog'));
+        if ($this->blogName === '') {
+            throwClientException('Blog name is required.');
+        }
+
+        foreach ($this->fetchPosts() as $post) {
+            $item = $this->buildItem($post);
             if ($item !== null) {
                 $this->items[] = $item;
             }
         }
+
+        if ($this->items === []) {
+            throwServerException('No published posts found for this blog.');
+        }
+    }
+
+    public function getName(): string
+    {
+        if ($this->blogDisplayName !== '') {
+            return self::NAME . ': ' . $this->blogDisplayName;
+        }
+
+        $blog = $this->blogInput();
+        return $blog !== '' ? self::NAME . ': ' . $blog : self::NAME;
+    }
+
+    public function getURI(): string
+    {
+        $blog = $this->blogInput();
+        return $blog !== '' ? self::URI . '/' . rawurlencode($blog) : self::URI;
+    }
+
+    public function getIcon(): string
+    {
+        return $this->blogAvatar !== '' ? $this->blogAvatar : parent::getIcon();
+    }
+
+    private function blogInput(): string
+    {
+        return $this->blogName !== '' ? $this->blogName : trim((string) $this->getInput('blog'));
     }
 
     /**
@@ -75,178 +119,99 @@ final class BoostyBridge extends BridgeAbstract
      */
     private function fetchPosts(): array
     {
-        $limitInput = (int) $this->getInput('limit');
-        $limit = min($limitInput !== 0 ? $limitInput : 20, 100);
-        $url = 'https://api.boosty.to/v1/blog/' . urlencode($this->blogName) . '/post/?limit=' . $limit;
-        $data = Json::decode((string) getContents($url));
+        $limit = min(self::MAX_LIMIT, max(1, (int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT)));
+        $url = self::API_BASE . rawurlencode($this->blogName) . '/post/?limit=' . $limit;
+        $data = Json::decode((string) getContents($url, ['Accept: application/json']));
 
-        if (isset($data['data']) === false || is_array($data['data']) === false) {
-            throw new \Exception('Failed to fetch data from Boosty API');
+        if (is_array($data) === false || is_array($data['data'] ?? null) === false) {
+            throwServerException('Failed to fetch data from Boosty API');
         }
-        if (isset($data['data'][0]['user']['name']) === true && $data['data'][0]['user']['name'] !== '') {
-            $this->blogDisplayName = (string) $data['data'][0]['user']['name'];
+
+        $posts = $this->filterArrays($data['data']);
+        $first = $posts[0] ?? [];
+        $user = $first['user'] ?? null;
+        if (is_array($user) === true) {
+            $this->blogDisplayName = $this->stringField($user, 'name');
+            $this->blogAvatar = $this->stringField($user, 'avatarUrl');
         }
-        if (isset($data['data'][0]['user']['avatarUrl']) === true && $data['data'][0]['user']['avatarUrl'] !== '') {
-            $this->blogAvatar = (string) $data['data'][0]['user']['avatarUrl'];
-        }
-        return $this->filterArrays($data['data']);
+
+        return $posts;
     }
 
     /**
-     * @param array<string, mixed> $p
+     * @param array<string, mixed> $post
      * @return array<string, mixed>|null
      */
-    private function buildItem(array $p): ?array
+    private function buildItem(array $post): ?array
     {
-        if (($p['isPublished'] ?? false) === false) {
+        if (($post['isPublished'] ?? false) === false) {
             return null;
         }
-        $paid = $this->isPaid($p);
-        $title = $p['title'] ?? '';
+
+        $paid = $this->isPaid($post);
+        $title = strip_invisible_unicode($this->stringField($post, 'title'));
+        $blocks = $this->filterArrays($paid === true ? ($post['teaser'] ?? []) : ($post['data'] ?? []));
 
         if ($title === '') {
-            $blocks = $paid === true ? ($p['teaser'] ?? []) : ($p['data'] ?? []);
-            $extractedTitle = $this->extractFirstSentence($blocks);
-            if ($extractedTitle !== null) {
-                $title = $extractedTitle;
-                if ($paid === true) {
-                    $p['teaser'] = $this->removeFirstSentenceFromBlocks($p['teaser'] ?? []);
-                } else {
-                    $p['data'] = $this->removeFirstSentenceFromBlocks($p['data'] ?? []);
+            [$title, $blocks] = $this->extractTitle($blocks);
+        }
+
+        $postId = $this->stringField($post, 'id');
+        $item = [
+            'uri' => $this->getPostUrl($postId),
+            'title' => ($paid === true ? '[Paid] ' : '') . $title,
+            'content' => $paid === true ? $this->renderPaywall($post, $blocks) : $this->renderFree($post, $blocks),
+            'author' => $this->postAuthor($post),
+        ];
+
+        if ($postId !== '') {
+            $item['uid'] = $postId;
+        }
+
+        $published = (int) ($post['publishTime'] ?? 0);
+        if ($published > 0) {
+            $item['timestamp'] = $published;
+        }
+
+        if ((bool) $this->getInput('hideTags') === false) {
+            $tags = [];
+            foreach ($this->filterArrays($post['tags'] ?? []) as $tag) {
+                $name = $this->stringField($tag, 'title');
+                if ($name !== '') {
+                    $tags[] = $name;
                 }
-            } else {
-                $title = 'Untitled';
+            }
+            if ($tags !== []) {
+                $item['categories'] = $tags;
             }
         }
 
-        $title = ($paid === true ? '[Paid] ' : '') . $title;
-        $content = $paid === true ? $this->renderPaywall($p) : $this->renderFree($p);
-
-        return $this->meta($p, $title, $content);
+        return $item;
     }
 
     /**
-     * @param list<array<string, mixed>> $blocks
+     * @param array<string, mixed> $post
      */
-    private function extractFirstSentence(array $blocks): ?string
+    private function postAuthor(array $post): string
     {
-        foreach ($blocks as $block) {
-            if (($block['type'] ?? '') === 'text') {
-                $html = render_draftjs_to_html($block['content'] ?? '');
-                $text = strip_invisible_unicode(trim(strip_tags($html)));
-                if ($text !== '') {
-                    $sentenceEnd = $this->findSentenceEnd($text);
-                    if ($sentenceEnd !== false) {
-                        return trim(mb_substr($text, 0, $sentenceEnd, 'UTF-8'));
-                    }
-                    return $text;
-                }
-            }
-        }
-        return null;
-    }
-
-    private function findSentenceEnd(string $text): int|false
-    {
-        $punctuation = ['.', '!', '?', '…'];
-        $firstEnd = false;
-
-        foreach ($punctuation as $punct) {
-            $pos = mb_strpos($text, $punct, 0, 'UTF-8');
-            if ($pos !== false) {
-                $endPos = $pos + mb_strlen($punct, 'UTF-8');
-                if ($firstEnd === false || $endPos < $firstEnd) {
-                    $firstEnd = $endPos;
-                }
+        $author = $this->blogDisplayName !== '' ? $this->blogDisplayName : $this->blogName;
+        $user = $post['user'] ?? null;
+        if (is_array($user) === true) {
+            $name = $this->stringField($user, 'name');
+            if ($name !== '') {
+                $author = $name;
             }
         }
 
-        return $firstEnd;
+        return $author;
     }
 
     /**
-     * @param list<array<string, mixed>> $blocks
-     * @return list<array<string, mixed>>
+     * @param array<string, mixed> $post
      */
-    private function removeFirstSentenceFromBlocks(array $blocks): array
+    private function isPaid(array $post): bool
     {
-        foreach ($blocks as $index => $block) {
-            if (($block['type'] ?? '') !== 'text') {
-                continue;
-            }
-
-            $content = $block['content'] ?? '';
-            if ($content === '') {
-                continue;
-            }
-
-            $d = json_decode($content, true);
-            if (is_array($d) === false || isset($d[0]) === false) {
-                continue;
-            }
-
-            $text = $d[0];
-            if (is_string($text) === false) {
-                $text = is_array($text) === true ? implode('', $text) : (string) $text;
-            }
-            if ($text === '') {
-                continue;
-            }
-
-            $sentenceEnd = $this->findSentenceEnd($text);
-
-            if ($sentenceEnd === false) {
-                unset($blocks[$index]);
-                return array_values($blocks);
-            }
-
-            $newText = ltrim(mb_substr($text, $sentenceEnd, null, 'UTF-8'));
-
-            if ($newText === '') {
-                unset($blocks[$index]);
-                return array_values($blocks);
-            }
-
-            $d[0] = $newText;
-
-            if (isset($d[2]) === true && is_array($d[2]) === true) {
-                $removedText = mb_substr($text, 0, $sentenceEnd, 'UTF-8');
-                $removedUtf16 = mb_convert_encoding($removedText, 'UTF-16LE', 'UTF-8');
-                $removedCodeUnits = mb_strlen($removedUtf16, 'UTF-16LE');
-
-                $styles = [];
-                foreach ($d[2] as $style) {
-                    if (count($style) >= 3) {
-                        $start = (int) ($style[1] ?? 0);
-                        $length = (int) ($style[2] ?? 0);
-
-                        if ($start >= $removedCodeUnits) {
-                            $newStart = $start - $removedCodeUnits;
-                            $styles[] = [$style[0], $newStart, $length];
-                        } elseif ($start + $length > $removedCodeUnits) {
-                            $newLength = ($start + $length) - $removedCodeUnits;
-                            $styles[] = [$style[0], 0, $newLength];
-                        }
-                    }
-                }
-                $d[2] = $styles;
-            }
-
-            $block['content'] = json_encode($d, JSON_UNESCAPED_UNICODE);
-            $blocks[$index] = $block;
-            break;
-        }
-
-        return array_values($blocks);
-    }
-
-    /**
-     * @param array<string, mixed> $p
-     */
-    private function isPaid(array $p): bool
-    {
-        return ($p['subscriptionLevel'] ?? null) !== null
-            || ($p['price'] ?? 0) > 0;
+        return ($post['subscriptionLevel'] ?? null) !== null || (int) ($post['price'] ?? 0) > 0;
     }
 
     private function isMediaType(string $type): bool
@@ -256,190 +221,243 @@ final class BoostyBridge extends BridgeAbstract
 
     private function getPostUrl(string $postId): string
     {
-        return sprintf(
-            'https://boosty.to/%s/posts/%s',
-            urlencode($this->blogName),
-            urlencode($postId)
-        );
+        return self::URI . '/' . rawurlencode($this->blogName) . '/posts/' . rawurlencode($postId);
     }
 
     /**
-     * @param array<string, mixed> $p
+     * Derive a title from the first non-empty text block. The body is only trimmed
+     * when a real sentence boundary exists, so short posts keep their content.
+     *
+     * @param list<array<string, mixed>> $blocks
+     * @return array{0: string, 1: list<array<string, mixed>>}
      */
-    private function renderPaywall(array $p): string
+    private function extractTitle(array $blocks): array
     {
-        $h = '<div' . $this->style('paywall') . '><p' . $this->style('pt') . '>This post requires payment</p>';
-
-        $teaser = $this->renderTeaser($p);
-        if ($teaser !== '') {
-            $h = $teaser . $h;
-        }
-
-        if (isset($p['subscriptionLevel']) === true) {
-            $lv = $p['subscriptionLevel'];
-            $h .= '<p' . $this->style('pp') . '><strong>Subscription:</strong> ' . e($lv['name'] ?? 'Unknown') . '</p>';
-            $pr = $this->price($lv['currencyPrices'] ?? []);
-            if ($pr !== null) {
-                $h .= '<p' . $this->style('pp') . '><strong>Price:</strong> ' . e($pr) . '/month</p>';
-            }
-        } elseif (isset($p['price']) === true && $p['price'] > 0) {
-            $pr = $this->price($p['currencyPrices'] ?? [], $p['price']);
-            if ($pr !== null) {
-                $h .= '<p' . $this->style('pp') . '><strong>Price:</strong> ' . e($pr) . '</p>';
-            }
-        }
-
-        $h .= '<p' . $this->style('pp') . '><a href="' . e($this->getPostUrl($p['id'] ?? '')) . '">View original post</a></p>';
-
-        return $h . '</div>';
-    }
-
-    /**
-     * @param array<string, mixed> $p
-     */
-    private function renderTeaser(array $p): string
-    {
-        $out = '';
-        foreach ($p['teaser'] ?? [] as $b) {
-            $type = $b['type'] ?? '';
-            $rendition = $b['rendition'] ?? '';
-
-            if ($type === 'image' && $rendition === 'teaser_auto_background') {
+        foreach ($blocks as $index => $block) {
+            if ($this->stringField($block, 'type') !== 'text') {
                 continue;
             }
 
-            if ($this->isMediaType($type) === true) {
-                $out .= $this->renderMedia($b);
-            } elseif ($type === 'text') {
-                $r = render_draftjs_to_html($b['content'] ?? '');
-                if ($r !== '') {
-                    $out .= '<p>' . $r . '</p>';
+            $data = $this->decodeDraftjs($this->stringField($block, 'content'));
+            if ($data === null) {
+                continue;
+            }
+
+            $text = strip_invisible_unicode(trim($this->scalarText($data[0])));
+            if ($text === '') {
+                continue;
+            }
+
+            if (preg_match('/^.*?[.!?…](?=\s|$)/us', $text, $match) === 1) {
+                $sentence = $match[0];
+                $rest = $this->draftjsSlice($data, mb_strlen($sentence, 'UTF-8'));
+                if ($rest === null) {
+                    unset($blocks[$index]);
+                } else {
+                    $blocks[$index]['content'] = $rest;
                 }
-            } elseif ($type === 'link') {
-                $r = $this->renderLink($b);
-                if ($r !== '') {
-                    $out .= '<p>' . $r . '</p>';
+
+                return [$sentence, array_values($blocks)];
+            }
+
+            return [truncate($text, self::TITLE_MAX_LENGTH), $blocks];
+        }
+
+        return ['Untitled', $blocks];
+    }
+
+    /**
+     * @return array<array-key, mixed>|null
+     */
+    private function decodeDraftjs(string $json): ?array
+    {
+        if ($json === '') {
+            return null;
+        }
+
+        try {
+            $data = Json::decode($json);
+        } catch (\JsonException) {
+            return null;
+        }
+
+        return is_array($data) === true && isset($data[0]) === true ? $data : null;
+    }
+
+    /**
+     * Drop the first $charOffset characters and shift the Draft.js style ranges,
+     * which are expressed in UTF-16LE code units (astral chars count as two).
+     *
+     * @param array<array-key, mixed> $data
+     */
+    private function draftjsSlice(array $data, int $charOffset): ?string
+    {
+        $text = $this->scalarText($data[0]);
+        $rest = ltrim(mb_substr($text, $charOffset, null, 'UTF-8'));
+        if ($rest === '') {
+            return null;
+        }
+
+        $removed = mb_substr($text, 0, $charOffset, 'UTF-8');
+        $astral = preg_match_all('/[\x{10000}-\x{10FFFF}]/u', $removed, $matches);
+        $units = mb_strlen($removed, 'UTF-8') + ($astral !== false ? $astral : 0);
+        $data[0] = $rest;
+
+        if (isset($data[2]) === true && is_array($data[2]) === true) {
+            $styles = [];
+            foreach ($data[2] as $style) {
+                if (is_array($style) === false || count($style) < 3) {
+                    continue;
                 }
-            } elseif ($type === 'list') {
-                $out .= $this->renderList($b);
+
+                $start = (int) ($style[1] ?? 0);
+                $length = (int) ($style[2] ?? 0);
+                if ($start >= $units) {
+                    $styles[] = [$style[0], $start - $units, $length];
+                } elseif ($start + $length > $units) {
+                    $styles[] = [$style[0], 0, $start + $length - $units];
+                }
+            }
+            $data[2] = $styles;
+        }
+
+        return Json::encode($data, false);
+    }
+
+    /**
+     * @param array<string, mixed> $post
+     * @param list<array<string, mixed>> $blocks
+     */
+    private function renderPaywall(array $post, array $blocks): string
+    {
+        $out = $this->renderBlocks($blocks, true);
+        $out .= '<div' . $this->style('paywall') . '><p' . $this->style('pt') . '>This post requires payment</p>';
+
+        $level = $post['subscriptionLevel'] ?? null;
+        if (is_array($level) === true) {
+            $name = $this->stringField($level, 'name');
+            $out .= '<p' . $this->style('pp') . '><strong>Subscription:</strong> ' . e($name !== '' ? $name : 'Unknown') . '</p>';
+            $price = $this->price($level['currencyPrices'] ?? null);
+            if ($price !== null) {
+                $out .= '<p' . $this->style('pp') . '><strong>Price:</strong> ' . e($price) . '/month</p>';
+            }
+        } else {
+            $price = $this->price($post['currencyPrices'] ?? null, $post['price'] ?? null);
+            if ($price !== null) {
+                $out .= '<p' . $this->style('pp') . '><strong>Price:</strong> ' . e($price) . '</p>';
             }
         }
+
+        $out .= '<p' . $this->style('pp') . '><a href="' . e($this->getPostUrl($this->stringField($post, 'id'))) . '">View original post</a></p>';
+
+        return $out . '</div>';
+    }
+
+    /**
+     * @param array<string, mixed> $post
+     * @param list<array<string, mixed>> $blocks
+     */
+    private function renderFree(array $post, array $blocks): string
+    {
+        $out = $this->renderBlocks($blocks, false);
+        $poll = $post['poll'] ?? null;
+        if (is_array($poll) === true && $poll !== []) {
+            $out .= $this->renderPoll($poll);
+        }
+
         return $out;
     }
 
     /**
-     * @param array<string, mixed> $p
-     * @return array<string, mixed>
+     * @param list<array<string, mixed>> $blocks
      */
-    private function meta(array $p, string $title, string $content): array
-    {
-        $item = [
-            'uri'       => $this->getPostUrl($p['id'] ?? ''),
-            'title'     => $title,
-            'content'   => $content,
-            'timestamp' => $p['publishTime'] ?? time(),
-            'author'    => $p['user']['name'] ?? $this->blogName,
-            'uid'       => $p['id'] ?? uniqid(),
-        ];
-        if (isset($p['tags']) === true && is_array($p['tags']) === true && $this->getInput('hideTags') === false) {
-            $item['categories'] = array_map(fn(array $t): string => $t['title'] ?? '', $p['tags']);
-        }
-        return $item;
-    }
-
-    /**
-     * @param array<string, mixed> $p
-     */
-    private function renderFree(array $p): string
+    private function renderBlocks(array $blocks, bool $teaser): string
     {
         $out = '';
-        $buf = [];
-        foreach ($p['data'] ?? [] as $b) {
-            $type = $b['type'] ?? '';
-            $mod = $b['modificator'] ?? '';
-            if ($type === 'text' && $mod === 'BLOCK_END') {
-                $out .= $this->flushBuffer($buf);
-                $buf = [];
+        $buffer = [];
+
+        foreach ($blocks as $block) {
+            $type = $this->stringField($block, 'type');
+
+            if ($teaser === true && $type === 'image' && $this->stringField($block, 'rendition') === 'teaser_auto_background') {
                 continue;
             }
+
             if ($type === 'text') {
-                $r = render_draftjs_to_html($b['content'] ?? '');
-                if ($r !== '') {
-                    $buf[] = $r;
+                if ($this->stringField($block, 'modificator') === 'BLOCK_END') {
+                    $out .= $this->flushBuffer($buffer);
+                    $buffer = [];
+                    continue;
                 }
-            } elseif ($type === 'link') {
-                $r = $this->renderLink($b);
-                if ($r !== '') {
-                    $buf[] = $r;
+
+                $rendered = render_draftjs_to_html($this->stringField($block, 'content'));
+                if ($rendered !== '') {
+                    $buffer[] = $rendered;
                 }
-            } elseif ($type === 'list') {
-                $out .= $this->flushBuffer($buf);
-                $buf = [];
-                $out .= $this->renderList($b);
-            } else {
-                $out .= $this->flushBuffer($buf);
-                $buf = [];
-                if ($this->isMediaType($type) === true) {
-                    $out .= $this->renderMedia($b);
+                continue;
+            }
+
+            if ($type === 'link') {
+                $rendered = $this->renderLink($block);
+                if ($rendered !== '') {
+                    $buffer[] = $rendered;
                 }
+                continue;
+            }
+
+            $out .= $this->flushBuffer($buffer);
+            $buffer = [];
+
+            if ($type === 'list') {
+                $out .= $this->renderList($block);
+            } elseif ($this->isMediaType($type) === true) {
+                $out .= $this->renderMedia($block);
             }
         }
-        $out .= $this->flushBuffer($buf);
-        if (isset($p['poll']) === true && is_array($p['poll']) === true && $p['poll'] !== []) {
-            $out .= $this->renderPoll($p['poll']);
-        }
-        return $out;
+
+        return $out . $this->flushBuffer($buffer);
     }
 
     /**
-     * @param list<string> $buf
+     * @param list<string> $buffer
      */
-    private function flushBuffer(array $buf): string
+    private function flushBuffer(array $buffer): string
     {
-        return $buf !== [] ? '<p>' . implode('', $buf) . '</p>' : '';
+        return $buffer !== [] ? '<p>' . implode('', $buffer) . '</p>' : '';
     }
 
     /**
-     * @param array<string, mixed> $b
+     * @param array<string, mixed> $block
      */
-    private function renderList(array $b): string
+    private function renderList(array $block): string
     {
-        $style = $b['style'] ?? 'unordered';
-        $tag = ($style === 'ordered') ? 'ol' : 'ul';
-        $cssKey = ($style === 'ordered') ? 'ol' : 'ul';
-        $items = $this->filterArrays($b['items'] ?? []);
-
+        $tag = $this->stringField($block, 'style') === 'ordered' ? 'ol' : 'ul';
+        $items = $this->filterArrays($block['items'] ?? []);
         if ($items === []) {
             return '';
         }
 
-        $inner = $this->renderListItems($items, $tag, $cssKey);
-        if ($inner === '') {
-            return '';
-        }
-
-        return '<' . $tag . $this->style($cssKey) . '>' . $inner . '</' . $tag . '>';
+        $inner = $this->renderListItems($items, $tag);
+        return $inner !== '' ? '<' . $tag . $this->style($tag) . '>' . $inner . '</' . $tag . '>' : '';
     }
 
     /**
      * @param list<array<string, mixed>> $items
      */
-    private function renderListItems(array $items, string $tag, string $cssKey): string
+    private function renderListItems(array $items, string $tag): string
     {
-        $h = '';
+        $out = '';
         foreach ($items as $item) {
             $content = $this->listItemContent($item);
-            $nested = '';
-            if (isset($item['items']) === true && is_array($item['items']) === true && $item['items'] !== []) {
-                $nestedItems = $this->filterArrays($item['items']);
-                $nested = $this->renderListItems($nestedItems, $tag, $cssKey);
-            }
+            $nested = $this->renderListItems($this->filterArrays($item['items'] ?? []), $tag);
             if ($content === '' && $nested === '') {
                 continue;
             }
-            $h .= '<li' . $this->style('li') . '>' . $content . $nested . '</li>';
+
+            $out .= '<li' . $this->style('li') . '>' . $content . $nested . '</li>';
         }
-        return $h;
+
+        return $out;
     }
 
     /**
@@ -447,62 +465,78 @@ final class BoostyBridge extends BridgeAbstract
      */
     private function listItemContent(array $item): string
     {
-        $h = '';
-        foreach ($item['data'] ?? [] as $block) {
-            $bType = $block['type'] ?? '';
-            if ($bType === 'text') {
-                $r = render_draftjs_to_html($block['content'] ?? '');
-                if ($r !== '') {
-                    $h .= $r;
-                }
-            } elseif ($bType === 'link') {
-                $r = $this->renderLink($block);
-                if ($r !== '') {
-                    $h .= $r;
-                }
-            } elseif ($this->isMediaType($bType) === true) {
-                $h .= $this->renderMedia($block);
+        $out = '';
+        foreach ($this->filterArrays($item['data'] ?? []) as $block) {
+            $type = $this->stringField($block, 'type');
+            if ($type === 'text') {
+                $out .= render_draftjs_to_html($this->stringField($block, 'content'));
+            } elseif ($type === 'link') {
+                $out .= $this->renderLink($block);
+            } elseif ($this->isMediaType($type) === true) {
+                $out .= $this->renderMedia($block);
             }
         }
-        return $h;
+
+        return $out;
     }
 
     /**
-     * @param array<string, mixed> $b
+     * @param array<string, mixed> $block
      */
-    private function renderLink(array $b): string
+    private function renderLink(array $block): string
     {
-        $url = $b['url'] ?? '';
+        $url = $this->stringField($block, 'url');
         if ($url === '') {
             return '';
         }
-        $title = render_draftjs_to_html($b['content'] ?? '');
-        if ($title === '') {
-            $title = e($url);
-        }
-        return '<a href="' . e($url) . '">' . $title . '</a>';
+
+        $title = render_draftjs_to_html($this->stringField($block, 'content'));
+        return '<a href="' . e($url) . '">' . ($title !== '' ? $title : e($url)) . '</a>';
     }
 
     /**
-     * @param array<string, mixed> $b
+     * @param array<string, mixed> $block
      */
-    private function renderMedia(array $b): string
+    private function renderMedia(array $block): string
     {
-        $type = $b['type'] ?? '';
-        $url = e($b['url'] ?? ($b['preview'] ?? ($b['defaultPreview'] ?? '')));
-        if ($url === '') {
-            return '';
+        $type = $this->stringField($block, 'type');
+        $url = $this->stringField($block, 'url');
+        $preview = $this->stringField($block, 'preview');
+        if ($preview === '') {
+            $preview = $this->stringField($block, 'defaultPreview');
+        }
+
+        if ($type === 'ok_video') {
+            $player = video_embed_iframe($url);
+            if ($player !== '') {
+                return $player;
+            }
         }
 
         if ($type === 'image' || $type === 'ok_video') {
-            return '<p><img src="' . $url . '"' . $this->style('img') . ' alt=""></p>';
+            $src = $type === 'image' && $url !== '' ? $url : $preview;
+            if ($src !== '') {
+                $img = '<img src="' . e($src) . '"' . $this->style('img') . ' alt="">';
+                if ($type === 'ok_video' && $url !== '') {
+                    $img = '<a href="' . e($url) . '">' . $img . '</a>';
+                }
+
+                return '<p>' . $img . '</p>';
+            }
         }
 
-        $title = e($b['title'] ?? ($b['track'] ?? 'File'));
-        if (isset($b['artist']) === true && $b['artist'] !== '') {
-            $title = e($b['artist']) . ' - ' . $title;
+        if ($url === '') {
+            return '';
         }
-        return '<p><a href="' . $url . '">' . $title . '</a></p>';
+
+        $title = $this->stringField($block, 'title');
+        if ($title === '') {
+            $title = $this->stringField($block, 'track');
+        }
+        $artist = $this->stringField($block, 'artist');
+        $label = $artist !== '' ? $artist . ' - ' . ($title !== '' ? $title : 'File') : ($title !== '' ? $title : 'File');
+
+        return '<p><a href="' . e($url) . '">' . e($label) . '</a></p>';
     }
 
     /**
@@ -510,119 +544,94 @@ final class BoostyBridge extends BridgeAbstract
      */
     private function renderPoll(array $poll): string
     {
-        $h = '<div' . $this->style('poll') . '>';
-        $title = $poll['title'] ?? '';
-        if (is_array($title) === true) {
-            $title = implode(' ', $title);
+        $options = [];
+        foreach ($this->filterArrays($poll['options'] ?? []) as $option) {
+            $options[] = [
+                'text' => $this->stringField($option, 'text'),
+                'votes' => (int) ($option['counter'] ?? 0),
+            ];
         }
+
+        if ($options === []) {
+            return '';
+        }
+
+        $out = '<div' . $this->style('poll') . '>';
+        $title = $this->scalarText($poll['title'] ?? '', ' ');
         if ($title !== '') {
-            $h .= '<p' . $this->style('poll_t') . '>' . e($title) . '</p>';
+            $out .= '<p' . $this->style('poll_t') . '>' . e($title) . '</p>';
         }
 
-        $total = (int) ($poll['counter'] ?? 0);
-        if ($total === 0) {
-            foreach ($poll['options'] ?? [] as $o) {
-                $total += (int) ($o['counter'] ?? 0);
-            }
-        }
-
-        foreach ($poll['options'] ?? [] as $o) {
-            $text = e($o['text'] ?? '');
-            $f = $this->calculateFraction($o, $total);
-            $pct = max(0, min(100, (int) round($f)));
-            $filled = (int) round($pct / 5);
-            $bar = '[' . str_repeat('#', $filled) . str_repeat('.', 20 - $filled) . ']';
-
-            $h .= '<div' . $this->style('poll_o') . '>';
-            $h .= '<b>' . $pct . '%</b> ' . $text . '<br />';
-            $h .= '<code>' . $bar . '</code>';
-            $h .= '</div>';
-        }
+        $out .= render_ascii_poll($options, (int) ($poll['counter'] ?? 0));
 
         $footer = [];
-        if ($total > 0) {
-            $footer[] = $total . ' voters';
-        }
         if (($poll['isMultiple'] ?? false) === true) {
             $footer[] = 'Multiple choice';
         }
         if (($poll['isFinished'] ?? false) === true) {
             $footer[] = 'Finished';
         }
-
         if ($footer !== []) {
-            $h .= '<p' . $this->style('poll_f') . '>' . implode(' &#183; ', $footer) . '</p>';
+            $out .= '<p' . $this->style('poll_f') . '>' . e(implode(' · ', $footer)) . '</p>';
         }
 
-        return $h . '</div>';
+        return $out . '</div>';
     }
 
-    /**
-     * @param array<string, mixed> $option
-     */
-    private function calculateFraction(array $option, int $total): float
+    private function price(mixed $currencyPrices, mixed $fallback = null): ?string
     {
-        if (isset($option['fraction']) === true) {
-            return (float) $option['fraction'];
+        if (is_array($currencyPrices) === true) {
+            foreach (['RUB', 'USD'] as $currency) {
+                $value = $currencyPrices[$currency] ?? null;
+                if (is_scalar($value) === true && (string) $value !== '') {
+                    return (string) $value . ' ' . $currency;
+                }
+            }
         }
-        $counter = (int) ($option['counter'] ?? 0);
-        return $total > 0 ? ($counter / $total) * 100.0 : 0.0;
+
+        return is_scalar($fallback) === true ? (string) $fallback : null;
     }
 
-    /**
-     * @param array<string, string> $cp
-     * @param string|int|null $fb
-     */
-    private function price(array $cp, mixed $fb = null): ?string
-    {
-        return match (true) {
-            isset($cp['RUB']) === true => $cp['RUB'] . ' RUB',
-            isset($cp['USD']) === true => $cp['USD'] . ' USD',
-            default => $fb !== null ? (string) $fb : null,
-        };
-    }
-
-    private function style(string $key, string $extra = ''): string
+    private function style(string $key): string
     {
         $css = self::CSS[$key] ?? '';
-        if ($extra !== '') {
-            $css = ($css !== '' ? $css . ';' : '') . $extra;
-        }
         return $css !== '' ? ' style="' . $css . '"' : '';
     }
 
     /**
-     * @param mixed $arr
+     * @param array<array-key, mixed> $data
+     */
+    private function stringField(array $data, string $key): string
+    {
+        $value = $data[$key] ?? null;
+        return is_string($value) === true ? trim($value) : '';
+    }
+
+    private function scalarText(mixed $value, string $glue = ''): string
+    {
+        if (is_array($value) === true) {
+            $parts = [];
+            foreach ($value as $part) {
+                if (is_scalar($part) === true) {
+                    $parts[] = (string) $part;
+                }
+            }
+
+            return implode($glue, $parts);
+        }
+
+        return is_scalar($value) === true ? (string) $value : '';
+    }
+
+    /**
      * @return list<array<string, mixed>>
      */
-    private function filterArrays(mixed $arr): array
+    private function filterArrays(mixed $value): array
     {
-        if (is_array($arr) === false) {
+        if (is_array($value) === false) {
             return [];
         }
-        return array_values(array_filter($arr, fn($v) => is_array($v)));
-    }
 
-    public function getName(): string
-    {
-        if ($this->blogDisplayName !== '') {
-            return 'Boosty: ' . $this->blogDisplayName;
-        }
-        $blog = $this->getInput('blog');
-        return $blog !== null && $blog !== '' ? 'Boosty: ' . $blog : self::NAME;
-    }
-
-    public function getURI(): string
-    {
-        $blog = $this->getInput('blog');
-        return $blog !== null && $blog !== '' ? 'https://boosty.to/' . urlencode($blog) : self::URI;
-    }
-
-    public function getIcon(): string
-    {
-        if ($this->blogAvatar === '') {
-            return parent::getIcon();
-        }
-        return $this->blogAvatar . '#.png';
+        return array_values(array_filter($value, static fn($item): bool => is_array($item) === true));
     }
 }

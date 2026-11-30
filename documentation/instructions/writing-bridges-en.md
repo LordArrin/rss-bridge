@@ -499,10 +499,12 @@ $fragment = parseHtmlFragment($html);
 if ($fragment === null) {
     return '';
 }
-foreach ($fragment->body->querySelectorAll('img[src]') as $img) {
-    $img->setAttribute('src', urljoin($baseUrl, $img->getAttribute('src') ?? ''));
+$body = $fragment->querySelector('body');
+if ($body === null) {
+    return '';
 }
-$clean = $fragment->body->innerHTML;
+foreach ($body->querySelectorAll('img[src]') as $img) { ... }
+$clean = $body->innerHTML;
 ```
 
 `parseHtmlFragment(string $html, string $wrapperId = 'rss-bridge-temp-wrapper'): ?\Dom\HTMLDocument` returns `null` for empty input or parse failure. Treat `$fragment->body` as the fragment root; **do not reference the internal wrapper id**.

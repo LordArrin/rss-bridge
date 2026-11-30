@@ -6,6 +6,12 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function e;
+use function is_safe_uri;
+use function strip_invisible_unicode;
+use function urljoin;
+
 final class GigabyteSupportBridge extends BridgeAbstract
 {
     public const NAME = 'Gigabyte Support';
@@ -13,7 +19,18 @@ final class GigabyteSupportBridge extends BridgeAbstract
     public const DESCRIPTION = 'Returns BIOS and drivers updates for Gigabyte products';
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 14400;
-    public const VALID_TYPES = ['driver', 'bios'];
+
+    private const array VALID_TYPES = ['driver', 'bios'];
+    private const array HEADERS = ['description', 'version', 'os', 'size', 'date'];
+    private const array BLOCK_TAGS = ['p', 'div', 'li', 'tr', 'ul', 'ol', 'table'];
+
+    private const array CSS = [
+        'item' => 'font-family:sans-serif;line-height:1.6;color:inherit',
+        'p' => 'margin:8px 0',
+        'link' => 'color:#ff6600;text-decoration:none;font-weight:500',
+        'label' => 'font-weight:bold;color:inherit',
+        'download' => 'display:inline-block;margin-top:10px;padding:8px 16px;background:#ff6600;color:#fff;text-decoration:none;border-radius:4px;font-weight:500',
+    ];
 
     public const PARAMETERS = [
         '' => [
@@ -32,17 +49,10 @@ final class GigabyteSupportBridge extends BridgeAbstract
         ],
     ];
 
-    private const CSS = [
-        'item' => 'font-family:sans-serif;line-height:1.6;color:inherit',
-        'p' => 'margin:8px 0',
-        'link' => 'color:#ff6600;text-decoration:none;font-weight:500',
-        'label' => 'font-weight:bold;color:inherit',
-        'download' => 'display:inline-block;margin-top:10px;padding:8px 16px;background:#ff6600;color:#fff;text-decoration:none;border-radius:4px;font-weight:500',
-    ];
-
     /** @var array{product: string, category: string, fragment: string}|null */
     private ?array $productInfo = null;
-    private ?\Dom\HTMLDocument $pageDom = null;
+
+    private string $productName = '';
 
     public function getIcon(): string
     {
@@ -56,21 +66,50 @@ final class GigabyteSupportBridge extends BridgeAbstract
             return parent::getName();
         }
 
-        $productName = $this->extractProductName();
-        $name = $productName ?? str_replace('-', ' ', $info['product']);
+        $name = $this->productName !== '' ? $this->productName : str_replace('-', ' ', $info['product']);
+        $type = $this->fragmentType($info);
 
-        $fragment = strtolower(preg_replace('/^support-/i', '', $info['fragment']) ?? '');
-        if (in_array($fragment, self::VALID_TYPES, true) === true) {
-            $name .= ' (' . ($fragment === 'bios' ? 'BIOS' : ucfirst($fragment)) . ')';
-        }
-
-        return $name;
+        return $type !== null ? $name . ' (' . ($type === 'bios' ? 'BIOS' : ucfirst($type)) . ')' : $name;
     }
 
     public function getURI(): string
     {
-        $url = $this->getInput('url');
-        return $url !== null ? (string) $url : parent::getURI();
+        $info = $this->getProductInfo();
+        if ($info === null) {
+            return parent::getURI();
+        }
+
+        return $this->itemUri($info);
+    }
+
+    public function collectData(): void
+    {
+        $info = $this->getProductInfo();
+        if ($info === null) {
+            throwClientException('Invalid URL format. Expected: https://www.gigabyte.com/Category/Product-ID/support');
+        }
+
+        $url = $this->supportUrl($info);
+        $dom = $this->fetchPageDom($url);
+        $this->productName = $this->extractProductName($dom);
+
+        $hideDownload = (bool) $this->getInput('hide_download_button');
+        $types = $this->requestedTypes($info);
+        $items = [];
+
+        foreach ($this->parseSections($dom, $url) as $row) {
+            if (in_array($row['type'], $types, true) === true) {
+                $items[] = $this->buildFeedItem($row, $info, $hideDownload);
+            }
+        }
+
+        if ($items === []) {
+            throwServerException('No items found. The site layout may have changed.');
+        }
+
+        usort($items, static fn(array $a, array $b): int => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
+
+        $this->items = $items;
     }
 
     /**
@@ -82,40 +121,41 @@ final class GigabyteSupportBridge extends BridgeAbstract
             return $this->productInfo;
         }
 
-        $url = $this->getInput('url');
-        if ($url === null || is_string($url) === false) {
+        $url = trim((string) $this->getInput('url'));
+        if ($url === '') {
             return null;
         }
 
-        $parsedUrl = parse_url($url);
-        if ($parsedUrl === false || isset($parsedUrl['path']) === false) {
+        if (str_contains($url, '://') === false) {
+            $url = 'https://' . ltrim($url, '/');
+        }
+
+        $parts = parse_url($url);
+        if ($parts === false || isset($parts['host'], $parts['path']) === false) {
             return null;
         }
 
-        $segments = array_values(array_filter(
-            explode('/', trim($parsedUrl['path'], '/')),
-            fn(string $s): bool => $s !== ''
-        ));
+        $host = strtolower($parts['host']);
+        if ($host !== 'gigabyte.com' && str_ends_with($host, '.gigabyte.com') === false) {
+            return null;
+        }
+
+        $segments = array_values(array_filter(explode('/', trim($parts['path'], '/')), static fn(string $s): bool => $s !== ''));
+        if ($segments !== [] && strtolower($segments[count($segments) - 1]) === 'support') {
+            array_pop($segments);
+        }
 
         if (count($segments) < 2) {
             return null;
         }
 
-        if (end($segments) === 'support') {
-            array_pop($segments);
-        }
-
-        $product = array_pop($segments);
-        $category = array_pop($segments);
-
-        if ($product === null || $category === null) {
-            return null;
-        }
+        $product = $segments[count($segments) - 1];
+        $category = $segments[count($segments) - 2];
 
         $this->productInfo = [
             'product' => $product,
             'category' => $category,
-            'fragment' => $parsedUrl['fragment'] ?? '',
+            'fragment' => $parts['fragment'] ?? '',
         ];
 
         return $this->productInfo;
@@ -126,418 +166,402 @@ final class GigabyteSupportBridge extends BridgeAbstract
      */
     private function supportUrl(array $info): string
     {
-        return sprintf('https://www.gigabyte.com/%s/%s/support', $info['category'], $info['product']);
+        return self::URI . $info['category'] . '/' . $info['product'] . '/support';
     }
 
     /**
-     * @return list<string>
+     * @param array{product: string, category: string, fragment: string} $info
      */
-    private function getDownloadTypes(): array
+    private function itemUri(array $info): string
     {
-        $info = $this->getProductInfo();
-        if ($info === null) {
-            return self::VALID_TYPES;
-        }
-
-        $fragment = strtolower(preg_replace('/^support-/i', '', $info['fragment']) ?? '');
-        return in_array($fragment, self::VALID_TYPES, true) === true ? [$fragment] : self::VALID_TYPES;
+        $uri = $this->supportUrl($info);
+        return $info['fragment'] !== '' ? $uri . '#' . $info['fragment'] : $uri;
     }
 
-    private function fetchPageDom(): ?\Dom\HTMLDocument
+    /**
+     * @param array{product: string, category: string, fragment: string} $info
+     */
+    private function fragmentType(array $info): ?string
     {
-        if ($this->pageDom !== null) {
-            return $this->pageDom;
-        }
+        $fragment = strtolower(preg_replace('/^support-/i', '', $info['fragment']) ?? '');
+        return in_array($fragment, self::VALID_TYPES, true) === true ? $fragment : null;
+    }
 
-        $info = $this->getProductInfo();
-        if ($info === null) {
-            return null;
+    /**
+     * @param array{product: string, category: string, fragment: string} $info
+     * @return list<string>
+     */
+    private function requestedTypes(array $info): array
+    {
+        $type = $this->fragmentType($info);
+        return $type !== null ? [$type] : self::VALID_TYPES;
+    }
+
+    private function fetchPageDom(string $url): \Dom\HTMLDocument
+    {
+        $html = (string) getContents($url);
+        if ($html === '') {
+            throwServerException('Empty response from ' . $url);
         }
 
         try {
-            $html = getContents($this->supportUrl($info));
-
-            if ($html === '') {
-                return null;
-            }
-
-            $tidy = new \tidy();
-            $tidy->parseString($html, [
-                'clean' => true,
-                'output-xhtml' => true,
-                'wrap' => 0,
-                'drop-empty-elements' => false,
-            ], 'utf8');
-            $tidy->cleanRepair();
-            $html = (string) $tidy->value;
-
-            try {
-                $this->pageDom = parseHtmlDocument($html);
-            } catch (\Throwable) {
-                return null;
-            }
-
-            return $this->pageDom;
-        } catch (\Exception $e) {
-            return null;
+            return parseHtmlDocument($html);
+        } catch (\Throwable) {
+            return parseHtmlDocument($this->tidyHtml($html));
         }
     }
 
-    private function extractProductName(): ?string
+    private function tidyHtml(string $html): string
     {
-        $dom = $this->fetchPageDom();
-        if ($dom === null) {
-            return null;
-        }
+        $tidy = new \tidy();
+        $tidy->parseString($html, ['clean' => true, 'output-xhtml' => true, 'wrap' => 0, 'drop-empty-elements' => false], 'utf8');
+        $tidy->cleanRepair();
 
-        $selectors = [
-            '.model-base-info-title',
-            '[class*="model-base-info-title"]',
-            'h1.title',
-            'h1',
-        ];
+        return $tidy->value ?? '';
+    }
 
-        foreach ($selectors as $selector) {
+    private function extractProductName(\Dom\HTMLDocument $dom): string
+    {
+        foreach (['.model-base-info-title', '[class*="model-base-info-title"]', 'h1.title', 'h1'] as $selector) {
             $node = $dom->querySelector($selector);
-            $name = $node?->textContent;
-            if ($name !== null && trim($name) !== '') {
-                return trim($name);
+            $name = $node !== null ? trim($node->textContent ?? '') : '';
+            if ($name !== '') {
+                return strip_invisible_unicode($name);
             }
         }
 
-        return null;
-    }
-
-    private function normalize(string $text, bool $keepLinks = false): string
-    {
-        if ($text === '') {
-            return '';
-        }
-
-        $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $text = preg_replace('/Checksum\s*:\s*\S+/i', '', $text) ?? $text;
-
-        if ($keepLinks === true) {
-            $text = preg_replace('/<li[^>]*>/i', '[[SEP]]', $text) ?? $text;
-            $text = preg_replace('/<\/li>/i', '', $text) ?? $text;
-            $text = preg_replace('/<br\s*\/?>/i', '[[SEP]]', $text) ?? $text;
-            $text = preg_replace('/<\/?p[^>]*>/i', '[[SEP]]', $text) ?? $text;
-            $text = preg_replace('/<\/?div[^>]*>/i', '[[SEP]]', $text) ?? $text;
-            $text = preg_replace('/<ol[^>]*>/i', '[[SEP]]', $text) ?? $text;
-            $text = preg_replace('/<\/ol>/i', '', $text) ?? $text;
-            $text = preg_replace('/<ul[^>]*>/i', '[[SEP]]', $text) ?? $text;
-            $text = preg_replace('/<\/ul>/i', '', $text) ?? $text;
-
-            $linkStyle = self::CSS['link'];
-            $text = preg_replace_callback('/<a\s+([^>]*?)>(.*?)<\/a>/is', function (array $m) use ($linkStyle): string {
-                $attrs = $m[1];
-
-                if (str_contains(strtolower($attrs), 'target=') === false) {
-                    $attrs .= ' target="_blank"';
-                }
-                if (str_contains(strtolower($attrs), 'rel=') === false) {
-                    $attrs .= ' rel="noopener noreferrer"';
-                }
-                if (str_contains(strtolower($attrs), 'style=') === false) {
-                    $attrs .= ' style="' . $linkStyle . '"';
-                }
-
-                return '<a ' . trim($attrs) . '>' . $m[2] . '</a>';
-            }, $text) ?? $text;
-
-            $text = strip_tags($text, '<a>');
-            $parts = preg_split('/\[\[SEP\]\]|\n|\r\n?/', $text);
-            if ($parts === false) {
-                $parts = [$text];
-            }
-
-            $cleanParts = array_filter(
-                array_map(fn(string $part): string => trim(preg_replace('/\s+/', ' ', $part) ?? ''), $parts),
-                fn(string $part): bool => $part !== ''
-            );
-
-            return implode('<br>', $cleanParts);
-        }
-
-        $text = preg_replace('/\s+/', ' ', $text) ?? $text;
-        $text = preg_replace('/<br\s*\/?>/i', ', ', $text) ?? $text;
-        $text = preg_replace('/(64bit|32bit)\s+(Windows|Linux|macOS)/i', '$1, $2', $text) ?? $text;
-        $text = strip_tags($text);
-        $text = preg_replace('/,\s*,/', ',', $text) ?? $text;
-
-        return trim($text, ', ');
+        return '';
     }
 
     /**
-     * @return list<array{type: string, category: string, description: string, version: string, os: string, size: string, date: string, download: string}>
+     * @return list<array{type: string, category: string, description: string, descriptionText: string, version: string, os: string, size: string, date: string, download: string}>
      */
-    private function parseSections(\Dom\HTMLDocument $dom): array
+    private function parseSections(\Dom\HTMLDocument $dom, string $baseUrl): array
     {
         $items = [];
+        $category = '';
 
-        $h2Nodes = $dom->querySelectorAll('h2');
-
-        $h2Positions = [];
-        foreach ($h2Nodes as $h2Node) {
-            $category = trim($h2Node->textContent ?? '');
-            if ($category !== '') {
-                $h2Positions[] = [
-                    'node' => $h2Node,
-                    'category' => $category,
-                ];
-            }
-        }
-
-        $tables = $dom->querySelectorAll('table');
-
-        foreach ($tables as $table) {
-            $category = '';
-
-            foreach ($h2Positions as $h2Info) {
-                $h2Node = $h2Info['node'];
-
-                if ($this->isBefore($h2Node, $table) === true) {
-                    $category = $h2Info['category'];
-                } else {
-                    break;
+        foreach ($dom->querySelectorAll('h2, table') as $node) {
+            if ($node->localName === 'h2') {
+                $heading = trim($node->textContent ?? '');
+                if ($heading !== '') {
+                    $category = $heading;
                 }
+                continue;
             }
 
             if ($category === '') {
                 continue;
             }
 
-            $type = strtolower($category) === 'bios' ? 'bios' : 'driver';
-
-            $rows = $table->querySelectorAll('tr');
-
-            // Detect table structure
-            $columnCount = 0;
-            $hasOsColumn = false;
-            foreach ($rows as $row) {
-                if ($row->querySelector('th') !== null) {
-                    continue;
-                }
-                $cells = $row->querySelectorAll('td');
-                if ($cells->length >= 4) {
-                    $columnCount = $cells->length;
-                    // BIOS tables: 4 cols (Desc, Version, Size, Date) or 5 cols (Desc, Version, Size, Date, Download)
-                    // Driver tables: 5 cols (Desc, Version, OS, Size, Date) or 6 cols (Desc, Version, OS, Size, Date, Download)
-                    // Key difference: Driver tables have OS column between Version and Size
-                    $hasOsColumn = $cells->length === 5 || $cells->length === 6;
-                    break;
-                }
-            }
-
-            if ($columnCount === 0) {
-                continue;
-            }
-
-            foreach ($rows as $row) {
-                if ($row->querySelector('th') !== null) {
-                    continue;
-                }
-
-                $cells = $row->querySelectorAll('td');
-                if ($cells->length < 4) {
-                    continue;
-                }
-
-                // Extract based on detected structure
-                if ($hasOsColumn === true && $cells->length >= 5) {
-                    // Driver format with OS column
-                    $descriptionNode = $cells->item(0);
-                    $versionNode = $cells->item(1);
-                    $osNode = $cells->item(2);
-                    $sizeNode = $cells->item(3);
-                    $dateNode = $cells->item(4);
-                } else {
-                    // BIOS format without OS column
-                    $descriptionNode = $cells->item(0);
-                    $versionNode = $cells->item(1);
-                    $osNode = null;
-                    $sizeNode = $cells->item(2);
-                    $dateNode = $cells->item(3);
-                }
-
-                $downloadUrl = '';
-                $links = $row->querySelectorAll('a');
-                foreach ($links as $link) {
-                    $href = $link->getAttribute('href');
-                    if ($href !== null && (str_contains($href, 'download.gigabyte.com') === true || str_contains($href, '.zip') === true)) {
-                        $downloadUrl = $href;
-                        break;
-                    }
-                }
-
-                if ($downloadUrl !== '' && str_starts_with($downloadUrl, '/') === true) {
-                    $downloadUrl = 'https://www.gigabyte.com' . $downloadUrl;
-                }
-
-                $items[] = [
-                    'type' => $type,
-                    'category' => $category,
-                    'description' => $this->normalize($descriptionNode->innerHTML ?? '', true),
-                    'version' => $this->normalize($versionNode->textContent ?? ''),
-                    'os' => $osNode !== null ? $this->normalize($osNode->textContent ?? '') : '',
-                    'size' => $this->normalize((string) ($sizeNode->textContent ?? '')),
-                    'date' => $this->normalize((string) ($dateNode->textContent ?? '')),
-                    'download' => $downloadUrl,
-                ];
+            foreach ($this->parseTable($node, $category, $baseUrl) as $row) {
+                $items[] = $row;
             }
         }
 
         return $items;
     }
 
-    private function isBefore(\Dom\Element $node1, \Dom\Element $node2): bool
+    /**
+     * @return list<array{type: string, category: string, description: string, descriptionText: string, version: string, os: string, size: string, date: string, download: string}>
+     */
+    private function parseTable(\Dom\Element $table, string $category, string $baseUrl): array
     {
-        $pos1 = $this->getDocumentPosition($node1);
-        $pos2 = $this->getDocumentPosition($node2);
-        return $pos1 < $pos2;
-    }
+        $rows = [];
+        foreach ($table->querySelectorAll('tr') as $row) {
+            $rows[] = $row;
+        }
 
-    private function getDocumentPosition(\Dom\Element $node): int
-    {
-        $position = 0;
-        $current = $node;
+        $map = [];
+        $offset = 0;
+        foreach ($rows as $index => $row) {
+            $map = $this->mapHeaderRow($row);
+            if ($map !== []) {
+                $offset = $index + 1;
+                break;
+            }
+        }
 
-        while ($current->parentElement !== null) {
-            $parent = $current->parentElement;
-            $children = $parent->children;
+        if ($map === []) {
+            $this->logger?->warning(sprintf('gigabyte: no recognised header row in a table under "%s"', $category));
+            return [];
+        }
 
-            foreach ($children as $child) {
-                if ($child === $current) {
-                    break;
-                }
-                $position += $this->getNodeWeight($child);
+        $type = strtolower($category) === 'bios' ? 'bios' : 'driver';
+        $items = [];
+
+        foreach (array_slice($rows, $offset) as $row) {
+            if ($row->querySelector('th') !== null) {
+                continue;
             }
 
-            $current = $parent;
+            $cells = $this->cells($row);
+            $descriptionCell = $this->cell($cells, $map, 'description');
+            $versionCell = $this->cell($cells, $map, 'version');
+            if ($descriptionCell === null || $versionCell === null) {
+                continue;
+            }
+
+            $descriptionText = $this->collapse($this->textOf($descriptionCell, ' '));
+            if ($descriptionText === '') {
+                continue;
+            }
+
+            $download = $this->downloadUrl($row, $baseUrl);
+
+            $items[] = [
+                'type' => $type,
+                'category' => $category,
+                'description' => $this->descriptionHtml($descriptionCell, $baseUrl),
+                'descriptionText' => $descriptionText,
+                'version' => $this->collapse($this->textOf($versionCell, ' ')),
+                'os' => $this->joinList($this->cellValue($cells, $map, 'os', ', ')),
+                'size' => $this->collapse($this->cellValue($cells, $map, 'size', ' ')),
+                'date' => $this->collapse($this->cellValue($cells, $map, 'date', ' ')),
+                'download' => $download,
+            ];
         }
 
-        return $position;
-    }
-
-    private function getNodeWeight(\Dom\Element $node): int
-    {
-        $weight = 1;
-        foreach ($node->children as $child) {
-            $weight += $this->getNodeWeight($child);
-        }
-        return $weight;
-    }
-
-    private function render(string $label, string $value, bool $lineBreak = false, bool $allowHtml = false): string
-    {
-        if ($value === '') {
-            return '';
-        }
-
-        $displayValue = $allowHtml === true ? $value : htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
-        $displayValue = ltrim(preg_replace('/^(?:\s|<br\s*\/?>)+/i', '', $displayValue) ?? $displayValue);
-
-        if ($displayValue === '') {
-            return '';
-        }
-
-        $separator = $lineBreak === true ? '<br>' : ' ';
-        return sprintf(
-            '<p style="%s"><span style="%s">%s:</span>%s%s</p>',
-            self::CSS['p'],
-            self::CSS['label'],
-            $label,
-            $separator,
-            $displayValue
-        );
+        return $items;
     }
 
     /**
-     * @param array{type: string, category: string, description: string, version: string, os: string, size: string, date: string, download: string} $data
-     * @param array{product: string, category: string, fragment: string} $info
-     * @return array{title: string, uri: string, content: string, uid: string, timestamp?: int}
+     * @return array<string, int>
      */
-    private function buildFeedItem(array $data, array $info, bool $hideAttachments): array
+    private function mapHeaderRow(\Dom\Element $row): array
     {
-        if ($data['type'] === 'bios') {
-            $itemTitle = sprintf('[%s] %s', $data['category'], $data['version']);
-        } else {
-            $rawTitle = sprintf('[%s] %s', $data['category'], strip_tags($data['description']));
-            $rawTitle = preg_replace('/Checksum\s*:\s*\S+/i', '', $rawTitle) ?? $rawTitle;
-            $itemTitle = trim(preg_replace('/\s+/', ' ', $rawTitle) ?? $rawTitle);
+        $cells = [];
+        foreach ($row->querySelectorAll('th') as $cell) {
+            $cells[] = $cell;
+        }
 
-            if (($data['version'] ?? '') !== '') {
-                $itemTitle .= ' - ' . $data['version'];
+        if ($cells === []) {
+            $cells = $this->cells($row);
+        }
+
+        $map = [];
+        $index = 0;
+        foreach ($cells as $cell) {
+            $label = $this->headerLabel($this->textOf($cell, ' '));
+            if (in_array($label, self::HEADERS, true) === true) {
+                $map[$label] = $index;
+            }
+
+            $span = (int) ($cell->getAttribute('colspan') ?? '1');
+            $index += $span > 0 ? $span : 1;
+        }
+
+        return isset($map['description'], $map['version']) === true ? $map : [];
+    }
+
+    private function headerLabel(string $text): string
+    {
+        return trim(preg_replace('/[^a-z0-9]+/', ' ', strtolower($text)) ?? '');
+    }
+
+    /**
+     * @return list<\Dom\Element>
+     */
+    private function cells(\Dom\Element $row): array
+    {
+        $cells = [];
+        foreach ($row->querySelectorAll('td') as $cell) {
+            $cells[] = $cell;
+        }
+
+        return $cells;
+    }
+
+    /**
+     * @param list<\Dom\Element> $cells
+     * @param array<string, int> $map
+     */
+    private function cell(array $cells, array $map, string $key): ?\Dom\Element
+    {
+        $index = $map[$key] ?? null;
+        return $index !== null ? ($cells[$index] ?? null) : null;
+    }
+
+    /**
+     * @param list<\Dom\Element> $cells
+     * @param array<string, int> $map
+     */
+    private function cellValue(array $cells, array $map, string $key, string $separator): string
+    {
+        $cell = $this->cell($cells, $map, $key);
+        return $cell !== null ? $this->textOf($cell, $separator) : '';
+    }
+
+    private function textOf(\Dom\Node $node, string $separator): string
+    {
+        if ($node instanceof \Dom\Text) {
+            return $node->textContent ?? '';
+        }
+
+        if ($node instanceof \Dom\Element === false) {
+            return '';
+        }
+
+        if ($node->localName === 'br') {
+            return $separator;
+        }
+
+        $text = '';
+        foreach ($node->childNodes as $child) {
+            $text .= $this->textOf($child, $separator);
+        }
+
+        if (in_array($node->localName, self::BLOCK_TAGS, true) === true) {
+            $text .= $separator;
+        }
+
+        return $text;
+    }
+
+    private function collapse(string $text): string
+    {
+        return strip_invisible_unicode(trim(preg_replace('/\s+/u', ' ', $text) ?? $text));
+    }
+
+    private function joinList(string $text): string
+    {
+        $collapsed = $this->collapse($text);
+        return trim(preg_replace('/(?:\s*,\s*)+/', ', ', $collapsed) ?? $collapsed, ', ');
+    }
+
+    private function descriptionHtml(\Dom\Element $cell, string $baseUrl): string
+    {
+        foreach ($cell->querySelectorAll('*') as $element) {
+            $isLink = $element->localName === 'a';
+            $names = [];
+            foreach ($element->attributes as $attribute) {
+                if ($isLink === true && strtolower($attribute->name) === 'href') {
+                    continue;
+                }
+                $names[] = $attribute->name;
+            }
+
+            foreach ($names as $name) {
+                $element->removeAttribute($name);
             }
         }
 
-        $uri = $this->supportUrl($info);
-        if ($info['fragment'] !== '') {
-            $uri .= '#' . $info['fragment'];
+        foreach ($cell->querySelectorAll('a[href]') as $link) {
+            $href = trim($link->getAttribute('href') ?? '');
+            if ($href === '' || is_safe_uri($href) === false) {
+                $link->removeAttribute('href');
+                continue;
+            }
+
+            $link->setAttribute('href', urljoin($baseUrl, $href));
+            $link->setAttribute('style', self::CSS['link']);
+            $link->setAttribute('target', '_blank');
+            $link->setAttribute('rel', 'noopener noreferrer');
+        }
+
+        $first = $cell->firstChild;
+        while ($first instanceof \Dom\Element && $first->localName === 'br') {
+            $first->remove();
+            $first = $cell->firstChild;
+        }
+
+        return break_annoying_html_tags($cell->innerHTML);
+    }
+
+    private function downloadUrl(\Dom\Element $row, string $baseUrl): string
+    {
+        foreach ($row->querySelectorAll('a[href]') as $link) {
+            $href = trim($link->getAttribute('href') ?? '');
+            if ($href === '' || is_safe_uri($href) === false) {
+                continue;
+            }
+
+            $lower = strtolower($href);
+            if (str_contains($lower, 'download.gigabyte.com') === true || str_contains($lower, '.zip') === true) {
+                return urljoin($baseUrl, $href);
+            }
+        }
+
+        return '';
+    }
+
+    private function parseDate(string $value): ?int
+    {
+        if ($value === '') {
+            return null;
+        }
+
+        $date = \DateTimeImmutable::createFromFormat('!M j, Y', $value, new \DateTimeZone('UTC'));
+        $timestamp = $date !== false ? $date->getTimestamp() : strtotime($value);
+
+        if ($timestamp === false || $timestamp <= 0 || $timestamp > time() + 86400 * 365) {
+            return null;
+        }
+
+        return $timestamp;
+    }
+
+    private function renderText(string $label, string $value): string
+    {
+        return $value !== '' ? $this->renderRow($label, e($value), ' ') : '';
+    }
+
+    private function renderHtml(string $label, string $html): string
+    {
+        return trim($html) !== '' ? $this->renderRow($label, $html, '<br>') : '';
+    }
+
+    private function renderRow(string $label, string $value, string $separator): string
+    {
+        return sprintf('<p style="%s"><span style="%s">%s:</span>%s%s</p>', self::CSS['p'], self::CSS['label'], e($label), $separator, $value);
+    }
+
+    /**
+     * @param array{type: string, category: string, description: string, descriptionText: string, version: string, os: string, size: string, date: string, download: string} $data
+     * @param array{product: string, category: string, fragment: string} $info
+     * @return array<string, mixed>
+     */
+    private function buildFeedItem(array $data, array $info, bool $hideDownload): array
+    {
+        if ($data['type'] === 'bios') {
+            $title = sprintf('[%s] %s', $data['category'], $data['version']);
+        } else {
+            $text = preg_replace('/Checksum\s*:\s*\S+/i', '', $data['descriptionText']) ?? $data['descriptionText'];
+            $title = sprintf('[%s] %s', $data['category'], $this->collapse($text));
+            if ($data['version'] !== '') {
+                $title .= ' - ' . $data['version'];
+            }
         }
 
         $content = '<div style="' . self::CSS['item'] . '">';
-        $content .= $this->render('Description', $data['description'], true, true);
-        $content .= $this->render('OS', $data['os']);
-        $content .= $this->render('Size', $data['size']);
+        $content .= $this->renderHtml('Description', $data['description']);
+        $content .= $this->renderText('OS', $data['os']);
+        $content .= $this->renderText('Size', $data['size']);
 
-        if ($hideAttachments === false && ($data['download'] ?? '') !== '') {
-            $downloadUrl = htmlspecialchars($data['download'], ENT_QUOTES, 'UTF-8');
+        if ($hideDownload === false && $data['download'] !== '') {
             $content .= sprintf(
                 '<p style="%s"><a href="%s" style="%s" target="_blank" rel="noopener noreferrer">Download</a></p>',
                 self::CSS['p'],
-                $downloadUrl,
+                e($data['download']),
                 self::CSS['download']
             );
         }
 
         $content .= '</div>';
 
+        $discriminator = $data['download'] !== '' ? $data['download'] : $data['descriptionText'];
         $item = [
-            'title' => $itemTitle,
-            'uri' => $uri,
+            'title' => $title,
+            'uri' => $this->itemUri($info),
             'content' => $content,
-            'uid' => md5($itemTitle . $data['version']),
+            'uid' => md5($data['type'] . '|' . $data['category'] . '|' . $data['version'] . '|' . $data['os'] . '|' . $discriminator),
         ];
 
-        if (($data['date'] ?? '') !== '') {
-            $timestamp = strtotime($data['date']);
-            if ($timestamp !== false && $timestamp > 0 && $timestamp < time() + 86400 * 365) {
-                $item['timestamp'] = $timestamp;
-            }
+        $timestamp = $this->parseDate($data['date']);
+        if ($timestamp !== null) {
+            $item['timestamp'] = $timestamp;
         }
 
         return $item;
-    }
-
-    public function collectData(): void
-    {
-        $info = $this->getProductInfo();
-        if ($info === null || $info['product'] === '' || $info['category'] === '') {
-            throwClientException('Invalid URL format. Expected: https://www.gigabyte.com/Category/Product-ID/support');
-        }
-
-        $dom = $this->fetchPageDom();
-        if ($dom === null) {
-            throwServerException('Failed to fetch support page content');
-        }
-
-        $hideAttachments = (bool) $this->getInput('hide_download_button');
-        $types = $this->getDownloadTypes();
-        $allItems = [];
-
-        foreach ($this->parseSections($dom) as $item) {
-            if (in_array($item['type'], $types, true) === true) {
-                $allItems[] = $this->buildFeedItem($item, $info, $hideAttachments);
-            }
-        }
-
-        if ($allItems === []) {
-            throwServerException('No items found. The site layout may have changed.');
-        }
-
-        usort($allItems, fn(array $a, array $b): int => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
-
-        $this->items = $allItems;
     }
 }
