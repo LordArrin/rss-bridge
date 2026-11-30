@@ -6,6 +6,9 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function e;
+use function strip_invisible_unicode;
 use function urljoin;
 
 final class PanoramaBridge extends BridgeAbstract
@@ -16,13 +19,15 @@ final class PanoramaBridge extends BridgeAbstract
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 3600;
 
-    public const PARAMETERS = [];
+    public const PARAMETERS = [
+        '' => [],
+    ];
 
-    public const REQUEST_DELAY_US = 800000;
-    public const ARTICLE_CACHE_TTL = 86400;
-    public const DATE_FORMAT = 'd-m-Y';
-    public const FETCH_DAYS_BACK = 1;
-    public const DEFAULT_AUTHOR = self::NAME;
+    private const int REQUEST_DELAY_US = 800000;
+    private const int ARTICLE_CACHE_TTL = 86400;
+    private const string DATE_FORMAT = 'd-m-Y';
+    private const int FETCH_DAYS_BACK = 1;
+    private const string DEFAULT_AUTHOR = 'IA Panorama';
 
     public function collectData(): void
     {
@@ -35,6 +40,9 @@ final class PanoramaBridge extends BridgeAbstract
             try {
                 $html = $this->fetchHtml($url);
             } catch (\Exception $e) {
+                if ($this->logger !== null) {
+                    $this->logger->warning(sprintf('PanoramaBridge: failed to fetch %s: %s', $url, $e->getMessage()));
+                }
                 continue;
             }
 
@@ -64,7 +72,7 @@ final class PanoramaBridge extends BridgeAbstract
                     $this->items[] = $item;
                 }
 
-                usleep(self::REQUEST_DELAY_US);
+                usleep(self::REQUEST_DELAY_US + rand(0, 200000));
             }
 
             usleep(self::REQUEST_DELAY_US);
@@ -75,12 +83,10 @@ final class PanoramaBridge extends BridgeAbstract
     {
         $html = getContents($url);
         if ($html === '') {
-            throw new \Exception("Failed to fetch {$url}");
+            throw new \Exception(sprintf('Failed to fetch %s', $url));
         }
 
-        $dom = parseHtmlDocument($html);
-
-        return $dom;
+        return parseHtmlDocument($html);
     }
 
     private function fetchHtmlCached(string $url, int $ttl): ?\Dom\HTMLDocument
@@ -96,6 +102,9 @@ final class PanoramaBridge extends BridgeAbstract
                     $cachedHtml = $htmlString;
                 }
             } catch (\Exception $e) {
+                if ($this->logger !== null) {
+                    $this->logger->warning(sprintf('PanoramaBridge: cached fetch failed for %s: %s', $url, $e->getMessage()));
+                }
                 return null;
             }
         }
@@ -104,9 +113,7 @@ final class PanoramaBridge extends BridgeAbstract
             return null;
         }
 
-        $dom = parseHtmlDocument($cachedHtml);
-
-        return $dom;
+        return parseHtmlDocument($cachedHtml);
     }
 
     /**
@@ -181,7 +188,7 @@ final class PanoramaBridge extends BridgeAbstract
     private function extractPreviewTitle(\Dom\Element $card): string
     {
         $titleDiv = $card->querySelector('div.font-semibold');
-        return $titleDiv !== null ? trim((string) $titleDiv->textContent) : '';
+        return $titleDiv !== null ? trim($titleDiv->textContent ?? '') : '';
     }
 
     private function extractPreviewImage(\Dom\Element $card): string
@@ -199,12 +206,12 @@ final class PanoramaBridge extends BridgeAbstract
     {
         $h1 = $articleHTML->querySelector('h1[itemprop="headline"]');
         if ($h1 !== null) {
-            return trim((string) $h1->textContent);
+            return trim($h1->textContent ?? '');
         }
 
         $ogTitle = $articleHTML->querySelector('meta[property="og:title"]');
         if ($ogTitle !== null) {
-            $content = ($ogTitle->getAttribute('content') ?? '');
+            $content = $ogTitle->getAttribute('content') ?? '';
             return $content !== '' ? trim($content) : $fallbackTitle;
         }
 
@@ -283,7 +290,7 @@ final class PanoramaBridge extends BridgeAbstract
                 $junk->remove();
             }
 
-            return $contentElem->innerHTML;
+            return break_annoying_html_tags($contentElem->innerHTML, true);
         }
 
         $ogDesc = $articleHTML->querySelector('meta[property="og:description"]');
@@ -292,12 +299,12 @@ final class PanoramaBridge extends BridgeAbstract
             if ($content !== '') {
                 $description = trim($content);
                 if ($description !== '') {
-                    return '<p><em>' . htmlspecialchars($description) . '</em></p>';
+                    return '<p><em>' . e($description) . '</em></p>';
                 }
             }
         }
 
-        return '<p><em>' . htmlspecialchars($fallbackDescription) . '</em></p>';
+        return '<p><em>' . e($fallbackDescription) . '</em></p>';
     }
 
     private function buildFinalContent(string $imageUrl, string $content, string $title): string
@@ -305,7 +312,11 @@ final class PanoramaBridge extends BridgeAbstract
         $finalContent = '';
 
         if ($imageUrl !== '') {
-            $finalContent .= '<figure><img src="' . htmlspecialchars($imageUrl) . '" alt="' . htmlspecialchars($title) . '" /></figure><br/>';
+            $finalContent .= sprintf(
+                '<figure><img src="%s" alt="%s" /></figure><br/>',
+                e($imageUrl),
+                e(strip_invisible_unicode($title))
+            );
         }
 
         $finalContent .= $content;

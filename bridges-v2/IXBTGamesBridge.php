@@ -4,420 +4,451 @@ declare(strict_types=1);
 
 namespace RSSBridge\Bridges;
 
-use RSSBridge\BridgeAbstract;
+use RSSBridge\FeedExpander;
 
-final class IXBTGamesBridge extends BridgeAbstract
+use function break_annoying_html_tags;
+use function e;
+use function urljoin;
+use function video_embed_provider;
+
+final class IxbtGamesBridge extends FeedExpander
 {
-    public const NAME = 'IXBT Games';
+    public const NAME = 'iXBT.games';
     public const URI = 'https://ixbt.games/';
-    public const DESCRIPTION = 'Gaming industry news from IXBT Games';
+    public const DESCRIPTION = 'Latest iXBT.games news or articles';
     public const MAINTAINER = 'LordArrin';
-    public const CACHE_TIMEOUT = 14400;
+    public const CACHE_TIMEOUT = 1800;
 
-    private const CSS_IMG = 'display: block; margin: 16px 0; max-width: 1600px; height: auto;';
-    private const CSS_UL = 'list-style-type: disc; margin: 16px 0 16px 24px; padding: 0;';
-    private const CSS_LI = 'margin: 8px 0;';
+    private const int DEFAULT_LIMIT = 10;
+    private const int LIMIT_MAX = 20;
+
+    private const array FEEDS = [
+        'news' => 'https://ixbt.games/export/news/rss.xml',
+        'articles' => 'https://ixbt.games/export/articles/rss.xml',
+    ];
+
+    private const array FEED_LABELS = [
+        'news' => 'iXBT.games: News',
+        'articles' => 'iXBT.games: Articles',
+    ];
+
+    private const array FEED_PARAMETER = [
+        'name' => 'Feed',
+        'type' => 'list',
+        'values' => [
+            'News' => 'news',
+            'Articles' => 'articles',
+        ],
+        'defaultValue' => 'news',
+    ];
+
+    private const array HIDE_IMAGES_PARAMETER = [
+        'name' => 'Hide images',
+        'type' => 'checkbox',
+        'defaultValue' => true,
+        'title' => 'Remove images embedded in feed content',
+    ];
+
+    private const array DROP_TAGS = ['script', 'style', 'object', 'embed', 'applet', 'svg', 'math', 'link', 'meta', 'base', 'form', 'input', 'button', 'textarea', 'select'];
+
+    private const array CSS = [
+        'wrapper' => 'font-size:14px; line-height:1.6; word-wrap:break-word;',
+        'text' => 'margin:0 0 8px 0;',
+        'figure' => 'text-align:left; margin:8px 0;',
+        'figcaption' => 'font-size:12px; color:#888; margin:4px 0;',
+        'img' => 'display:block; float:none; max-width:1200px; width:auto; height:auto; margin:8px 0;',
+        'imglink' => 'display:block;',
+        'iframe' => 'max-width:100%;',
+        'code' => 'white-space:pre-wrap; overflow-wrap:break-word; word-break:break-word; margin:8px 0; padding:8px; font-family:monospace; font-size:13px;',
+        'list' => 'padding-left:24px; margin:8px 0; list-style-position:outside;',
+        'li' => 'display:list-item; list-style-type:inherit; margin:4px 0;',
+    ];
+
+    private const string COLOR_STYLE_PATTERN = '/(?<![-\w])(?:color|background|background-color)\s*:[^;"\']*(?:;|$)/i';
 
     public const PARAMETERS = [
-        [
+        '' => [
+            'feed' => self::FEED_PARAMETER,
             'limit' => [
-                'name' => 'Post limit',
+                'name' => 'Item limit',
                 'type' => 'number',
-                'defaultValue' => 10,
-                'title' => 'Maximum number of news items to load',
+                'defaultValue' => self::DEFAULT_LIMIT,
+                'title' => 'Maximum 20 items',
             ],
-            'digests_only' => [
-                'name' => 'Digests only',
-                'type' => 'checkbox',
-                'defaultValue' => false,
-                'title' => 'Download only digests (the week highlights)',
-            ],
-        ]
+            'hide_images' => self::HIDE_IMAGES_PARAMETER,
+        ],
     ];
+
+    public function getName(): string
+    {
+        return self::FEED_LABELS[$this->feed()] ?? parent::getName();
+    }
 
     public function collectData(): void
     {
-        $digestsOnly = (bool) $this->getInput('digests_only');
-        $limitInput = $this->getInput('limit');
-        $limitValue = ($limitInput !== null) ? (int) $limitInput : 20;
-        $limit = ($digestsOnly === true) ? 3 : $limitValue;
+        $this->collectExpandableDatas(self::FEEDS[$this->feed()], $this->itemLimit());
 
-        $dom = getSimpleHTMLDOM('https://ixbt.games/news/');
-        $newsContainer = $dom->querySelector('div.news');
+        $entries = $this->collectEntries();
+        if ($entries === []) {
+            $this->items = [];
 
-        if ($newsContainer === null) {
-            throw new \Exception('News container not found');
+            return;
         }
 
-        $cards = $newsContainer->querySelectorAll('div.card');
-        $count = 0;
+        $items = [];
+        foreach ($entries as $entry) {
+            $items[] = $this->buildItem($entry);
+        }
 
-        foreach ($cards as $card) {
-            if ($count >= $limit) {
-                break;
-            }
+        $this->items = $items;
+    }
 
-            $heading = $card->querySelector('h2');
-            $link = $card->querySelector('a.publication-canonical-link');
-            $img = $card->querySelector('img');
-            $timeSpan = $card->querySelector('span');
+    private function feed(): string
+    {
+        $feed = (string) $this->getInput('feed');
 
-            if ($heading === null || $link === null) {
+        return isset(self::FEEDS[$feed]) === true ? $feed : 'news';
+    }
+
+    private function hideImages(): bool
+    {
+        return (bool) $this->getInput('hide_images');
+    }
+
+    private function itemLimit(): int
+    {
+        $requested = (int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT);
+
+        return min($requested > 0 ? $requested : self::DEFAULT_LIMIT, self::LIMIT_MAX);
+    }
+
+    /**
+     * @return list<array{ts: int|null, title: string, uri: string, content: string, enclosure: string, author: string}>
+     */
+    private function collectEntries(): array
+    {
+        $entries = [];
+
+        foreach ($this->items as $item) {
+            $title = $item['title'] ?? null;
+            $uri = $item['uri'] ?? null;
+            $content = $item['content'] ?? null;
+            if (is_string($title) === false || is_string($uri) === false || is_string($content) === false) {
                 continue;
             }
 
-            $title = trim((string) $heading->textContent);
-
-            $href = (string) ($link->getAttribute('href') ?? '');
-
-            $uri = (str_starts_with($href, 'http') === true) ? $href : self::URI . ltrim($href, '/');
-
-            $previewImage = $this->buildPreviewImage($img, $title);
-
-            $relativeTime = ($timeSpan !== null) ? trim((string) $timeSpan->textContent) : '';
-            $articleContent = $this->fetchArticleContent($uri, $previewImage);
-
-            if ($digestsOnly === true && $this->isDigest($title, $articleContent) === false) {
+            $title = trim($title);
+            $uri = trim($uri);
+            if ($title === '' || $uri === '') {
                 continue;
             }
 
-            $timestamp = $this->parseRelativeTime($relativeTime);
-            $this->items[] = [
+            $timestamp = $item['timestamp'] ?? null;
+            $enclosures = $item['enclosures'] ?? null;
+            $enclosure = is_array($enclosures) === true && isset($enclosures[0]) === true && is_string($enclosures[0]) === true ? $enclosures[0] : '';
+            $author = $item['author'] ?? null;
+
+            $entries[] = [
+                'ts' => is_int($timestamp) === true ? $timestamp : null,
                 'title' => $title,
                 'uri' => $uri,
-                'content' => $articleContent,
-                'timestamp' => $timestamp,
-                'uid' => hash('sha256', $uri),
+                'content' => trim($content),
+                'enclosure' => $enclosure,
+                'author' => is_string($author) === true ? trim($author) : '',
             ];
-            $count++;
         }
+
+        usort($entries, static fn(array $a, array $b): int => ($b['ts'] ?? 0) <=> ($a['ts'] ?? 0));
+
+        return $entries;
     }
 
-    private function buildPreviewImage(?\Dom\Element $img, string $title): string
+    /**
+     * @param array{ts: int|null, title: string, uri: string, content: string, enclosure: string, author: string} $entry
+     * @return array<string, mixed>
+     */
+    private function buildItem(array $entry): array
     {
-        if ($img === null) {
-            return '';
-        }
-
-        $src = $img->getAttribute('src') ?? '';
-        if ($src === '') {
-            return '';
-        }
-
-        return sprintf(
-            '<p><img src="%s" style="%s" alt="%s" /></p>',
-            htmlspecialchars($src, ENT_QUOTES),
-            self::CSS_IMG,
-            htmlspecialchars($title, ENT_QUOTES)
-        );
-    }
-
-    private function isDigest(string $title, string $content): bool
-    {
-        $titleLower = mb_strtolower($title);
-        $contentLower = mb_strtolower($content);
-
-        if (mb_strpos($titleLower, 'самое интересное за неделю') !== false) {
-            return true;
-        }
-        if (mb_strpos($titleLower, 'самые интересные материалы') !== false) {
-            return true;
-        }
-        if (mb_strpos($titleLower, 'самые интересные материалы за неделю') !== false) {
-            return true;
-        }
-        if (mb_strpos($contentLower, 'дайджест') !== false) {
-            return true;
-        }
-
-        return false;
-    }
-
-    private function fetchArticleContent(string $uri, string $previewImage): string
-    {
-        $dom = getSimpleHTMLDOM($uri);
-        $article = $dom->querySelector('article.pubcontainer');
-
-        if ($article === null) {
-            return $previewImage;
-        }
-
-        $proseContent = $article->querySelector('div.prose');
-        if ($proseContent === null) {
-            return $previewImage;
-        }
-
-        $this->extractImagesFromGalleries($proseContent);
-        $this->processYouTubeEmbeds($proseContent);
-        $this->removeUnwantedElements($proseContent);
-        $this->normalizeText($proseContent);
-        $this->processLists($proseContent);
-
-        $content = $previewImage . $proseContent->innerHTML;
-        $content = $this->processYouTubeIframes($content);
-        $content = $this->processImages($content);
-
-        return $content;
-    }
-
-    private function extractImagesFromGalleries(\Dom\Element $element): void
-    {
-        $galleries = $element->querySelectorAll('.content-block--gallery');
-        foreach ($galleries as $gallery) {
-            $images = $gallery->querySelectorAll('img');
-            $galleryParent = $gallery->parentNode;
-
-            if ($galleryParent === null) {
-                continue;
-            }
-
-            foreach ($images as $img) {
-                $galleryParent->insertBefore($img, $gallery);
-            }
-
-            $gallery->remove();
-        }
-    }
-
-    private function processYouTubeEmbeds(\Dom\Element $element): void
-    {
-        $embeds = $element->querySelectorAll('.content-block--embed[data-service="youtube"]');
-        foreach ($embeds as $embed) {
-            $embedUrl = (string) ($embed->getAttribute('data-embed-url') ?? '');
-            if ($embedUrl === '') {
-                $embed->remove();
-                continue;
-            }
-
-            $videoId = $this->extractYouTubeVideoId($embedUrl);
-            if ($videoId === null) {
-                $embed->remove();
-                continue;
-            }
-
-            $thumbnailUrl = "https://img.youtube.com/vi/{$videoId}/hqdefault.jpg";
-            $videoUrl = "https://www.youtube.com/watch?v={$videoId}";
-
-            $html = $this->buildYouTubePreview($videoUrl, $thumbnailUrl);
-
-            $parent = $embed->parentNode;
-            if ($parent !== null && $parent->ownerDocument !== null) {
-                $fragment = $parent->ownerDocument->createDocumentFragment();
-                $fragment->appendXml($html);
-                $parent->replaceChild($fragment, $embed);
-            }
-        }
-    }
-
-    private function buildYouTubePreview(string $videoUrl, string $thumbnailUrl): string
-    {
-        $imgStyle = 'display: block; margin: 0 0 8px 0; max-width: 1600px; height: auto;';
-        $linkStyle = 'display: block; text-align: left; margin: 0 0 16px 0;';
-
-        $videoUrlEscaped = htmlspecialchars($videoUrl, ENT_QUOTES);
-        $thumbnailUrlEscaped = htmlspecialchars($thumbnailUrl, ENT_QUOTES);
-
-        $html = "<p><a href=\"{$videoUrlEscaped}\" target=\"_blank\">";
-        $html .= "<img src=\"{$thumbnailUrlEscaped}\" style=\"{$imgStyle}\" alt=\"YouTube Video\" /></a>";
-        $html .= "<a href=\"{$videoUrlEscaped}\" target=\"_blank\" style=\"{$linkStyle}\">Watch video</a></p>";
-
-        return $html;
-    }
-
-    private function extractYouTubeVideoId(string $url): ?string
-    {
-        if (preg_match('/youtu\.be\/([a-zA-Z0-9_-]+)/', $url, $matches) === 1) {
-            return $matches[1];
-        }
-        if (preg_match('/youtube\.com\/watch\?v=([a-zA-Z0-9_-]+)/', $url, $matches) === 1) {
-            return $matches[1];
-        }
-        if (preg_match('/youtube\.com\/embed\/([a-zA-Z0-9_-]+)/', $url, $matches) === 1) {
-            return $matches[1];
-        }
-
-        return null;
-    }
-
-    private function removeUnwantedElements(\Dom\Element $element): void
-    {
-        $unwantedSelectors = [
-            '.read-more-box',
-            'script',
-            'style',
+        $item = [
+            'title' => $entry['title'],
+            'uri' => $entry['uri'],
+            'content' => sprintf('<div style="%s">%s</div>', self::CSS['wrapper'], $this->entryBody($entry)),
+            'uid' => $entry['uri'],
         ];
 
-        foreach ($unwantedSelectors as $selector) {
-            $elements = $element->querySelectorAll($selector);
-            foreach ($elements as $el) {
-                $el->remove();
-            }
-        }
-    }
-
-    private function normalizeText(\Dom\Element $element): void
-    {
-        $paragraphs = $element->querySelectorAll('p');
-        foreach ($paragraphs as $p) {
-            $this->normalizeNodeText($p);
-            if (trim((string) $p->textContent) === '') {
-                $p->remove();
-            }
-        }
-    }
-
-    private function normalizeNodeText(\Dom\Element $node): void
-    {
-        foreach ($node->childNodes as $child) {
-            if (($child instanceof \Dom\Text) === true) {
-                $text = preg_replace('/\s+/', ' ', (string) $child->textContent);
-                $child->textContent = $text;
-            } elseif (($child instanceof \Dom\Element) === true) {
-                $this->normalizeNodeText($child);
-            }
-        }
-    }
-
-    private function processLists(\Dom\Element $element): void
-    {
-        $lists = $element->querySelectorAll('ul.list-disc, ol');
-        foreach ($lists as $list) {
-            if ($list instanceof \Dom\Element === false) {
-                continue;
-            }
-
-            $list->removeAttribute('class');
-            $list->setAttribute('style', self::CSS_UL);
-            $items = $list->querySelectorAll('li');
-
-            foreach ($items as $li) {
-                if ($li instanceof \Dom\Element === false) {
-                    continue;
-                }
-
-                $li->removeAttribute('class');
-                $li->setAttribute('style', self::CSS_LI);
-                $this->normalizeNodeText($li);
-                $this->removeEmptyLinks($li);
-            }
-        }
-    }
-
-    private function removeEmptyLinks(\Dom\Element $element): void
-    {
-        $links = $element->querySelectorAll('a');
-        foreach ($links as $link) {
-            if ($link instanceof \Dom\Element === false) {
-                continue;
-            }
-
-            if (trim((string) $link->textContent) === '') {
-                $link->remove();
-            }
-        }
-    }
-
-    private function processYouTubeIframes(string $html): string
-    {
-        $result = preg_replace_callback(
-            '/<iframe[^>]*src=["\'](?:https?:)?\/\/(?:www\.)?youtube\.com\/embed\/([a-zA-Z0-9_-]+)[^"\']*["\'][^>]*>/i',
-            function ($matches) {
-                $videoId = $matches[1];
-                $thumbnailUrl = "https://img.youtube.com/vi/{$videoId}/hqdefault.jpg";
-                $videoUrl = "https://www.youtube.com/watch?v={$videoId}";
-
-                return $this->buildYouTubePreview($videoUrl, $thumbnailUrl);
-            },
-            $html
-        );
-        return $result ?? $html;
-    }
-
-    private function processImages(string $html): string
-    {
-        $dom = parseHtmlDocument('<div>' . $html . '</div>');
-        $wrapper = $dom->querySelector('div');
-
-        if ($wrapper === null) {
-            return $html;
+        if ($entry['ts'] !== null) {
+            $item['timestamp'] = $entry['ts'];
         }
 
-        $this->limitImageSize($wrapper);
-        $this->alignTextLeft($wrapper);
+        if ($entry['author'] !== '') {
+            $item['author'] = $entry['author'];
+        }
 
-        return $wrapper->innerHTML;
+        return $item;
     }
 
-    private function limitImageSize(\Dom\Node $node): void
+    /**
+     * @param array{ts: int|null, title: string, uri: string, content: string, enclosure: string, author: string} $entry
+     */
+    private function entryBody(array $entry): string
     {
-        if ($node instanceof \Dom\Element === false && $node instanceof \Dom\HTMLDocument === false) {
+        $raw = $entry['content'];
+        $body = $this->fragmentBody($raw);
+
+        if ($body === null || $body->firstElementChild === null) {
+            $body = $this->fragmentBody(sprintf('<p style="%s">%s</p>', self::CSS['text'], nl2br(e($raw), false)));
+        }
+
+        if ($body === null) {
+            return '';
+        }
+
+        if ($this->hideImages() === true) {
+            $this->removeImages($body);
+        } else {
+            $this->prependEnclosure($body, $entry['enclosure']);
+        }
+
+        $this->dropJunk($body);
+        $this->removeReadMoreSection($body);
+        $this->unwrapLegacyTags($body);
+        $this->stripColors($body);
+        $this->styleCodeAndLists($body);
+        $this->handleIframes($body);
+        $this->styleFigures($body);
+        $this->styleImages($body);
+        $this->styleLinks($body);
+
+        return break_annoying_html_tags($body->innerHTML, true);
+    }
+
+    private function fragmentBody(string $html): ?\Dom\Element
+    {
+        $fragment = parseHtmlFragment($html);
+
+        return $fragment !== null ? $fragment->querySelector('body') : null;
+    }
+
+    private function prependEnclosure(\Dom\Element $body, string $enclosure): void
+    {
+        $document = $body->ownerDocument;
+        if ($enclosure === '' || $document === null || $body->querySelector('img') !== null) {
             return;
         }
 
-        foreach ($node->querySelectorAll('img') as $img) {
-            if ($img instanceof \Dom\Element === true) {
-                $img->removeAttribute('width');
-                $img->removeAttribute('height');
-                $img->removeAttribute('align');
-                $img->setAttribute('style', self::CSS_IMG);
+        $img = $document->createElement('img');
+        $img->setAttribute('src', urljoin(self::URI, $enclosure));
+        $body->prepend($img);
+    }
+
+    private function removeImages(\Dom\Element $body): void
+    {
+        foreach ($body->querySelectorAll('figure') as $figure) {
+            if ($figure->querySelector('img, picture') !== null) {
+                $figure->remove();
             }
+        }
+
+        foreach ($body->querySelectorAll('img, picture') as $node) {
+            $parent = $node->parentElement;
+            $node->remove();
+
+            if ($parent !== null && $parent->localName === 'a' && $parent->firstElementChild === null && trim($parent->textContent ?? '') === '') {
+                $parent->remove();
+            }
+        }
+
+        foreach ($body->querySelectorAll('video[poster]') as $video) {
+            $video->removeAttribute('poster');
         }
     }
 
-    private function alignTextLeft(\Dom\Node $node): void
+    private function dropJunk(\Dom\Element $body): void
     {
-        if ($node instanceof \Dom\Element === false && $node instanceof \Dom\HTMLDocument === false) {
-            return;
+        foreach ($body->querySelectorAll(implode(', ', self::DROP_TAGS)) as $node) {
+            $node->remove();
         }
+    }
 
-        foreach ($node->querySelectorAll('p, div, h1, h2, h3, h4, h5, h6') as $element) {
-            if ($element instanceof \Dom\Element === false) {
-                continue;
-            }
-
-            $style = $element->getAttribute('style') ?? '';
-            if ($style !== '') {
-                $newStyle = preg_replace('/text-align\s*:\s*center\s*;?/i', '', $style);
-                if (is_string($newStyle) === true && $newStyle !== $style) {
-                    $newStyle = trim($newStyle);
-                    if ($newStyle === '') {
-                        $element->removeAttribute('style');
-                    } else {
-                        $element->setAttribute('style', $newStyle);
+    private function removeReadMoreSection(\Dom\Element $body): void
+    {
+        // Ищем заголовки или абзацы, содержащие триггерную фразу
+        $candidates = $body->querySelectorAll('h2, h3, h4, p, strong, b');
+        foreach ($candidates as $el) {
+            $text = mb_strtolower($el->textContent ?? '', 'UTF-8');
+            if (mb_strpos($text, 'читайте ещё материалы по теме') !== false || mb_strpos($text, 'читайте также') !== false) {
+                $parent = $el->parentElement;
+                if ($parent !== null) {
+                    $current = $el;
+                    // Удаляем сам элемент с фразой и все последующие соседние элементы до конца родителя
+                    while ($current !== null) {
+                        $next = $current->nextElementSibling;
+                        $current->remove();
+                        $current = $next;
                     }
                 }
+                // Прерываем после первого совпадения, так как блок всегда в конце
+                break;
             }
-
-            $element->setAttribute('align', 'left');
         }
     }
 
-    private function parseRelativeTime(string $relativeTime): int
+    private function unwrapLegacyTags(\Dom\Element $body): void
     {
-        if ($relativeTime === '') {
-            return time();
-        }
-
-        $relativeTime = mb_strtolower($relativeTime);
-
-        if (preg_match('/(\d+)\s*мин/', $relativeTime, $matches) === 1) {
-            return time() - (int) $matches[1] * 60;
-        }
-        if (preg_match('/(\d+)\s*ч/', $relativeTime, $matches) === 1) {
-            return time() - (int) $matches[1] * 3600;
-        }
-        if (preg_match('/(\d+)\s*д/', $relativeTime, $matches) === 1) {
-            return time() - (int) $matches[1] * 86400;
-        }
-        if (preg_match('/(\d{2}):(\d{2})/', $relativeTime, $matches) === 1) {
-            $today = date('Y-m-d');
-            $timestamp = strtotime($today . ' ' . $matches[1] . ':' . $matches[2]);
-            if ($timestamp === false) {
-                return time();
+        foreach ($body->querySelectorAll('font, center') as $node) {
+            if ($node->isConnected === false) {
+                continue;
             }
-            return $timestamp;
+
+            $children = [];
+            foreach ($node->childNodes as $child) {
+                $children[] = $child;
+            }
+
+            $document = $node->ownerDocument;
+            if ($node->localName !== 'center' || $document === null) {
+                $node->replaceWith(...$children);
+                continue;
+            }
+
+            $block = $document->createElement('div');
+            $block->setAttribute('style', self::CSS['figure']);
+            $block->append(...$children);
+            $node->replaceWith($block);
+        }
+    }
+
+    private function stripColors(\Dom\Element $body): void
+    {
+        foreach ($body->querySelectorAll('[color], [bgcolor], [xmlns]') as $node) {
+            $node->removeAttribute('color');
+            $node->removeAttribute('bgcolor');
+            $node->removeAttribute('xmlns');
         }
 
-        return time();
+        foreach ($body->querySelectorAll('[style]') as $node) {
+            $style = $node->getAttribute('style') ?? '';
+            $style = trim(trim(preg_replace(self::COLOR_STYLE_PATTERN, '', $style) ?? $style), ';');
+
+            if ($style === '') {
+                $node->removeAttribute('style');
+            } else {
+                $node->setAttribute('style', $style);
+            }
+        }
+    }
+
+    private function styleCodeAndLists(\Dom\Element $body): void
+    {
+        foreach ($body->querySelectorAll('pre') as $pre) {
+            $pre->setAttribute('style', self::CSS['code']);
+        }
+
+        foreach ($body->querySelectorAll('ul, ol') as $list) {
+            $list->setAttribute('style', 'list-style-type:' . $this->listMarker($list, $body) . '; ' . self::CSS['list']);
+        }
+
+        foreach ($body->querySelectorAll('li') as $li) {
+            $li->setAttribute('style', self::CSS['li']);
+        }
+    }
+
+    private function listMarker(\Dom\Element $list, \Dom\Element $root): string
+    {
+        if ($list->localName === 'ol') {
+            return 'decimal';
+        }
+
+        $depth = 0;
+        $parent = $list->parentElement;
+        while ($parent !== null && $parent->isSameNode($root) === false) {
+            if ($parent->localName === 'ul' || $parent->localName === 'ol') {
+                $depth++;
+            }
+
+            $parent = $parent->parentElement;
+        }
+
+        return match ($depth) {
+            0 => 'disc',
+            1 => 'circle',
+            default => 'square',
+        };
+    }
+
+    private function handleIframes(\Dom\Element $body): void
+    {
+        foreach ($body->querySelectorAll('iframe') as $iframe) {
+            $src = trim($iframe->getAttribute('src') ?? '');
+            if ($src !== '' && video_embed_provider($src) !== null) {
+                $iframe->setAttribute('style', $this->mergeStyle($iframe->getAttribute('style'), self::CSS['iframe']));
+                $iframe->setAttribute('loading', 'lazy');
+                continue;
+            }
+
+            $document = $iframe->ownerDocument;
+            if ($src === '' || $document === null) {
+                $iframe->remove();
+                continue;
+            }
+
+            $link = $document->createElement('a');
+            $link->setAttribute('href', $src);
+            $link->setAttribute('rel', 'noopener');
+            $link->textContent = 'Watch video';
+            $iframe->replaceWith($link);
+        }
+    }
+
+    private function styleFigures(\Dom\Element $body): void
+    {
+        foreach ($body->querySelectorAll('figure') as $figure) {
+            $figure->setAttribute('style', $this->mergeStyle($figure->getAttribute('style'), self::CSS['figure']));
+        }
+
+        foreach ($body->querySelectorAll('figcaption') as $caption) {
+            $caption->setAttribute('style', $this->mergeStyle($caption->getAttribute('style'), self::CSS['figcaption']));
+        }
+    }
+
+    private function styleImages(\Dom\Element $body): void
+    {
+        foreach ($body->querySelectorAll('img') as $img) {
+            $src = trim($img->getAttribute('src') ?? '');
+            if ($src !== '') {
+                $img->setAttribute('src', urljoin(self::URI, $src));
+            }
+
+            $img->setAttribute('style', $this->mergeStyle($img->getAttribute('style'), self::CSS['img']));
+            $img->setAttribute('loading', 'lazy');
+
+            foreach (['align', 'hspace', 'vspace', 'width', 'height', 'border'] as $attribute) {
+                $img->removeAttribute($attribute);
+            }
+
+            $parent = $img->parentElement;
+            if ($parent !== null && $parent->localName === 'a' && trim($parent->textContent ?? '') === '') {
+                $parent->setAttribute('style', self::CSS['imglink']);
+            }
+        }
+    }
+
+    private function styleLinks(\Dom\Element $body): void
+    {
+        foreach ($body->querySelectorAll('a[href]') as $link) {
+            $href = trim($link->getAttribute('href') ?? '');
+            if ($href !== '') {
+                $link->setAttribute('href', urljoin(self::URI, $href));
+            }
+
+            $link->setAttribute('rel', 'noopener');
+        }
+    }
+
+    private function mergeStyle(?string $existing, string $extra): string
+    {
+        $existing = trim($existing ?? '');
+
+        return $existing === '' ? $extra : rtrim($existing, ';') . '; ' . $extra;
     }
 }

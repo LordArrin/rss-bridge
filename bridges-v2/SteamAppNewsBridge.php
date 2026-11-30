@@ -5,22 +5,38 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
+use RSSBridge\Utils\Json;
+
+use function break_annoying_html_tags;
+use function e;
+use function urljoin;
+use function video_embed_iframe;
 
 final class SteamAppNewsBridge extends BridgeAbstract
 {
     public const NAME = 'Steam App News';
-    public const URI = 'https://www.steamcommunity.com';
-    public const DESCRIPTION = 'Get the latest news for a game on Steam.';
-    public const MAINTAINER = 'No maintainer';
+    public const URI = 'https://steamcommunity.com/';
+    public const DESCRIPTION = 'Get the latest news for a game on Steam';
+    public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 3600;
 
+    private const string API_TARGET = 'https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/';
+    private const string CLAN_IMAGE_BASE = 'https://steamcdn-a.akamaihd.net/steamcommunity/public/images/clans';
+    private const string CSS_WRAPPER = 'font-size:14px; line-height:1.6; word-wrap:break-word;';
+    private const string CSS_IMG = 'display:block; max-width:100%; width:auto; height:auto; margin:8px 0;';
+    private const string CSS_CODE = 'white-space:pre-wrap; overflow-wrap:break-word; word-break:break-word; margin:8px 0; padding:8px; font-family:monospace; font-size:13px;';
+    private const string CSS_LIST = 'padding-left:24px; margin:8px 0; list-style-position:outside;';
+    private const string CSS_LI = 'display:list-item; list-style-type:inherit; margin:4px 0;';
+
+    private const array DROP_TAGS = ['script', 'style', 'object', 'embed', 'applet', 'svg', 'math', 'link', 'meta', 'base', 'form', 'input', 'button', 'textarea', 'select'];
+
     public const PARAMETERS = [
-        [
+        '' => [
             'appid' => [
                 'name' => 'App ID',
                 'title' => 'App ID (only digits). Find your App ID with steamdb.info',
                 'type' => 'number',
-                'exampleValue' => '730',
+                'exampleValue' => '1575940',
                 'required' => true,
             ],
             'maxlength' => [
@@ -31,9 +47,9 @@ final class SteamAppNewsBridge extends BridgeAbstract
             ],
             'count' => [
                 'name' => 'Count',
-                'title' => '# of posts to retrieve (default 20)',
+                'title' => '# of posts to retrieve',
                 'type' => 'number',
-                'defaultValue' => 20,
+                'defaultValue' => 10,
             ],
             'tags' => [
                 'name' => 'Tag Filter',
@@ -44,247 +60,459 @@ final class SteamAppNewsBridge extends BridgeAbstract
         ],
     ];
 
-    private const KNOWN_TAGS = [
-        'h1', 'h2', 'h3', 'p', 'b', 'i', 'u', 'strike', 'spoiler',
-        'quote', 'code', 'noparse', 'c', 'hr', 'img', 'url',
-        'dynamiclink', 'previewyoutube', 'table', 'tr', 'th', 'td',
-        'list', 'olist',
-    ];
-
     public function collectData(): void
     {
-        $apiTarget = 'https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/';
-
-        $appid = (string) ($this->getInput('appid') ?? '');
-        $maxlength = (string) ($this->getInput('maxlength') ?? '0');
-        $count = (string) ($this->getInput('count') ?? '20');
+        $appid = (int) $this->getInput('appid');
+        $maxlength = (int) ($this->getInput('maxlength') ?? 0);
+        $count = (int) ($this->getInput('count') ?? 20);
         $tags = (string) ($this->getInput('tags') ?? '');
 
-        $url = $apiTarget
-            . '?appid=' . $appid
-            . '&maxlength=' . $maxlength
-            . '&count=' . $count
-            . '&tags=' . $tags;
+        $url = self::API_TARGET . '?' . http_build_query([
+            'appid' => $appid,
+            'maxlength' => $maxlength,
+            'count' => $count,
+            'tags' => $tags,
+        ]);
 
-        $json = getContents($url);
-        $json_list = json_decode($json, true);
+        $data = Json::decode(getContents($url));
+        $appnews = is_array($data) === true ? ($data['appnews'] ?? null) : null;
 
-        if (is_array($json_list) === false) {
-            throwServerException('Invalid API response format');
-        }
-
-        if (isset($json_list['appnews']['newsitems']) === false || is_array($json_list['appnews']['newsitems']) === false) {
+        if (is_array($appnews) === false || isset($appnews['newsitems']) === false || is_array($appnews['newsitems']) === false) {
             throwServerException('News items not found in API response');
         }
 
-        foreach ($json_list['appnews']['newsitems'] as $json_item) {
-            if (is_array($json_item) === true) {
-                $this->items[] = $this->collectArticle($json_item);
+        foreach ($appnews['newsitems'] as $newsItem) {
+            if (is_array($newsItem) === true) {
+                $this->items[] = $this->collectArticle($newsItem);
             }
         }
     }
 
     /**
-     * @param array<string, mixed> $json_item
-     * @return array{uri: string, title: string, timestamp: int, author: string, content: string, uid: string}
+     * @param array<string, mixed> $jsonItem
+     * @return array<string, mixed>
      */
-    private function collectArticle(array $json_item): array
+    private function collectArticle(array $jsonItem): array
     {
-        $item = [];
+        $url = (string) ($jsonItem['url'] ?? '');
+        $uri = str_replace(' ', '%20', $url);
+        $gid = (string) ($jsonItem['gid'] ?? '');
+        $author = (string) ($jsonItem['author'] ?? '');
+        $contents = (string) ($jsonItem['contents'] ?? '');
+        $feedName = (string) ($jsonItem['feedname'] ?? '');
+        $feedType = $jsonItem['feed_type'] ?? null;
 
-        $url = (string) ($json_item['url'] ?? '');
-        $replacedUrl = preg_replace('/\s/', '%20', $url);
-        $item['uri'] = (is_string($replacedUrl) === true) ? $replacedUrl : $url;
+        $item = [
+            'title' => (string) ($jsonItem['title'] ?? ''),
+            'uri' => $uri,
+            'uid' => $gid !== '' ? $gid : $uri,
+        ];
 
-        $item['title'] = (string) ($json_item['title'] ?? '');
-
-        $timestamp = $json_item['date'] ?? null;
-        if (is_numeric($timestamp) === true) {
-            $item['timestamp'] = (int) $timestamp;
-        } else {
-            $item['timestamp'] = time();
+        if ($author !== '') {
+            $item['author'] = $author;
         }
 
-        $item['author'] = (string) ($json_item['author'] ?? '');
-
-        $contents = (string) ($json_item['contents'] ?? '');
-        if (str_contains($item['uri'], 'steam_community_announcements') === true) {
-            $item['content'] = $this->parseBBCode($contents);
-        } else {
-            $item['content'] = $contents;
+        $date = $jsonItem['date'] ?? null;
+        if (is_numeric($date) === true) {
+            $item['timestamp'] = (int) $date;
         }
 
-        $item['uid'] = (string) ($json_item['gid'] ?? '');
+        $isBBCode = $feedName === 'steam_community_announcements' || (is_numeric($feedType) === true && (int) $feedType === 1);
+        $html = $isBBCode === true ? $this->parseBBCode($contents) : $contents;
+        $item['content'] = '<div style="' . self::CSS_WRAPPER . '">' . $this->cleanContent($html) . '</div>';
+
         return $item;
     }
 
     private function parseBBCode(string $text): string
     {
-        $text = str_ireplace('[/hr]', '', $text);
-        $text = htmlspecialchars($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = str_replace('{STEAM_CLAN_IMAGE}', self::CLAN_IMAGE_BASE, $text);
+        $tokens = $this->tokenize($text);
+        $index = 0;
 
-        $text = preg_replace_callback(
-            '/\\\\?\[(\/?)([a-z0-9*]+)([^\]]*?)\\\\?\]/i',
-            function ($matches) {
-                $isClosing = $matches[1];
-                $tagName = strtolower($matches[2]);
+        return $this->renderNodes($tokens, $index, [], false, false);
+    }
 
-                if (in_array($tagName, self::KNOWN_TAGS, true) === false) {
-                    return $matches[0];
+    /**
+     * Split raw BBCode into text / open / close / item tokens. Escaped brackets
+     * (\[ \]) become literal text and are never treated as tag delimiters.
+     *
+     * @return list<array{0: string, 1?: string, 2?: string}>
+     */
+    private function tokenize(string $text): array
+    {
+        $parts = preg_split('/(\\\\[\[\]]|\[\/?(?:[a-zA-Z][a-zA-Z0-9]*|\*)[^\[\]]*\])/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if ($parts === false) {
+            return [['text', $text]];
+        }
+
+        $tokens = [];
+        foreach ($parts as $part) {
+            if ($part === '') {
+                continue;
+            }
+
+            if ($part === '\\[' || $part === '\\]') {
+                $tokens[] = ['text', substr($part, 1)];
+                continue;
+            }
+
+            $m = [];
+            if (preg_match('/^\[(\/?)([a-zA-Z][a-zA-Z0-9]*|\*)([^\[\]]*)\]$/', $part, $m) === 1) {
+                $closing = $m[1] === '/';
+                $name = strtolower($m[2]);
+                if ($name === '*') {
+                    $tokens[] = $closing === true ? ['item_close'] : ['item'];
+                } elseif ($closing === true) {
+                    $tokens[] = ['close', $name];
+                } else {
+                    $tokens[] = ['open', $name, $m[3]];
+                }
+                continue;
+            }
+
+            $tokens[] = ['text', $part];
+        }
+
+        return $tokens;
+    }
+
+    /**
+     * Recursively render tokens until a matching close tag (left unconsumed for
+     * the caller) or, inside a list item, an item boundary.
+     *
+     * @param list<array{0: string, 1?: string, 2?: string}> $tokens
+     * @param list<string> $stop
+     */
+    private function renderNodes(array $tokens, int &$index, array $stop, bool $itemStop, bool $pre): string
+    {
+        $html = '';
+        $count = count($tokens);
+
+        while ($index < $count) {
+            $token = $tokens[$index];
+            $kind = $token[0];
+
+            if ($kind === 'close') {
+                if (in_array($token[1] ?? '', $stop, true) === true) {
+                    return $html;
+                }
+                $index++;
+                continue;
+            }
+
+            if ($kind === 'item' || $kind === 'item_close') {
+                if ($itemStop === true) {
+                    return $html;
+                }
+                $index++;
+                continue;
+            }
+
+            if ($kind === 'text') {
+                $text = e($token[1] ?? '');
+                $html .= $pre === true ? $text : nl2br($text);
+                $index++;
+                continue;
+            }
+
+            if ($kind === 'open') {
+                $name = $token[1] ?? '';
+                $attrs = $token[2] ?? '';
+                $index++;
+
+                if ($name === 'hr') {
+                    $html .= '<hr>';
+                    continue;
                 }
 
-                $params = $matches[3];
-                $params = str_replace('&quot;', '"', $params);
-                $params = str_replace('&#039;', "'", $params);
-                return '[' . $isClosing . $tagName . $params . ']';
-            },
-            $text
-        ) ?? $text;
+                if ($name === 'list' || $name === 'olist') {
+                    $html .= $this->renderList($tokens, $index, $name);
+                    continue;
+                }
 
-        $text = $this->processLists($text);
-        $text = $this->processTags($text);
-        $text = nl2br($text);
-
-        $text = str_replace(
-            '{STEAM_CLAN_IMAGE}',
-            'https://steamcdn-a.akamaihd.net/steamcommunity/public/images/clans',
-            $text
-        );
-
-        return $text;
-    }
-
-    private function processLists(string $text): string
-    {
-        $maxIterations = 10;
-        $iteration = 0;
-
-        while (preg_match('/\[(list|olist)\](.*?)\[\/\1\]/is', $text) === 1 && $iteration < $maxIterations) {
-            $text = preg_replace_callback(
-                '/\[(list|olist)\](.*?)\[\/\1\]/is',
-                function ($matches) {
-                    return $this->renderList($matches[1], $matches[2]);
-                },
-                $text
-            ) ?? $text;
-
-            $iteration++;
-        }
-
-        return $text;
-    }
-
-    private function renderList(string $tag, string $content): string
-    {
-        $content = preg_replace('/\[\s*\*\s*\]/i', '|SEP|', $content) ?? $content;
-        $content = preg_replace('/\[\s*\/\*\s*\]/i', '|SEP|', $content) ?? $content;
-        $content = preg_replace('/(\|SEP\|\s*)+/', '|SEP|', $content) ?? $content;
-
-        $content = trim($content);
-        $content = preg_replace('/^\|SEP\|\s*/', '', $content) ?? $content;
-        $content = preg_replace('/\s*\|SEP\|$/', '', $content) ?? $content;
-
-        $items = explode('|SEP|', $content);
-
-        $html = '<' . ($tag === 'olist' ? 'ol' : 'ul') . '>';
-        foreach ($items as $item) {
-            $item = trim($item);
-            if ($item !== '') {
-                $html .= '<li>' . $item . '</li>';
+                $innerPre = $pre === true || $name === 'code' || $name === 'c' || $name === 'noparse';
+                $inner = $this->renderNodes($tokens, $index, [$name], false, $innerPre);
+                if ($index < $count && $tokens[$index][0] === 'close' && ($tokens[$index][1] ?? '') === $name) {
+                    $index++;
+                }
+                $html .= $this->renderTag($name, $attrs, $inner);
+                continue;
             }
+
+            $index++;
         }
-        $html .= '</' . ($tag === 'olist' ? 'ol' : 'ul') . '>';
 
         return $html;
     }
 
-    private function processTags(string $text): string
+    /**
+     * @param list<array{0: string, 1?: string, 2?: string}> $tokens
+     */
+    private function renderList(array $tokens, int &$index, string $tag): string
     {
-        $patterns = [
-            '/\[h1\](.*?)\[\/h1\]/is' => '<h1>$1</h1>',
-            '/\[h2\](.*?)\[\/h2\]/is' => '<h2>$1</h2>',
-            '/\[h3\](.*?)\[\/h3\]/is' => '<h3>$1</h3>',
+        $items = [];
+        $count = count($tokens);
 
-            '/\[p(?:\s+align="([^"]*)")?\](.*?)\[\/p\]/is' => function ($matches) {
-                $align = $matches[1];
-                $content = $matches[2];
-                $style = $align !== '' ? ' style="text-align: ' . htmlspecialchars($align, ENT_QUOTES, 'UTF-8') . ';"' : '';
-                return '<p' . $style . '>' . $content . '</p>';
-            },
+        while ($index < $count) {
+            $token = $tokens[$index];
+            $kind = $token[0];
 
-            '/\[b\](.*?)\[\/b\]/is' => '<strong>$1</strong>',
-            '/\[i\](.*?)\[\/i\]/is' => '<em>$1</em>',
-            '/\[u\](.*?)\[\/u\]/is' => '<u>$1</u>',
-            '/\[strike\](.*?)\[\/strike\]/is' => '<s>$1</s>',
+            if ($kind === 'close' && (($token[1] ?? '') === 'list' || ($token[1] ?? '') === 'olist')) {
+                $index++;
+                break;
+            }
 
-            '/\[spoiler\](.*?)\[\/spoiler\]/is' => '<details><summary>Spoiler</summary>$1</details>',
-            '/\[quote(?:=[^]]*)?\](.*?)\[\/quote\]/is' => '<blockquote>$1</blockquote>',
-            '/\[code\](.*?)\[\/code\]/is' => '<pre><code>$1</code></pre>',
-            '/\[noparse\](.*?)\[\/noparse\]/is' => '<span class="noparse">$1</span>',
+            if ($kind === 'item') {
+                $index++;
+                $items[] = $this->renderNodes($tokens, $index, ['list', 'olist'], true, false);
+                continue;
+            }
 
-            '/\[c\](.*?)\[\/c\]/is' => '<code>$1</code>',
+            $index++;
+        }
 
-            '/\[hr\]/is' => '<hr>',
+        $html = $tag === 'olist' ? '<ol>' : '<ul>';
+        foreach ($items as $item) {
+            if (trim($item) !== '') {
+                $html .= '<li>' . $item . '</li>';
+            }
+        }
+        $html .= $tag === 'olist' ? '</ol>' : '</ul>';
 
-            '/\[img\s+src="([^"]*)"\]\[\/img\]/is' => function ($matches) {
-                $src = $matches[1];
-                return '<img src="' . htmlspecialchars($src, ENT_QUOTES, 'UTF-8')
-                    . '" alt="" style="max-width: 1600px; max-height: 1200px; display: block; margin-bottom: 16px;" />';
-            },
-            '/\[img\](https?:\/\/[^"\[\]]+)\[\/img\]/is' => function ($matches) {
-                return '<img src="' . htmlspecialchars($matches[1], ENT_QUOTES, 'UTF-8')
-                    . '" alt="" style="max-width: 1600px; max-height: 1200px; display: block; margin-bottom: 16px;" />';
-            },
+        return $html;
+    }
 
-            '/\[url="([^"]*)"(?:\s+style="([^"]*)")?\](.*?)\[\/url\]/is' => function ($matches) {
-                $href = $matches[1];
-                $style = $matches[2];
-                $text = $matches[3];
-                $class = $style === 'button' ? ' class="steam-button"' : '';
-                return '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"' . $class . '>' . $text . '</a>';
-            },
-            '/\[url="([^"]*)"\](.*?)\[\/url\]/is' => function ($matches) {
-                return '<a href="' . htmlspecialchars($matches[1], ENT_QUOTES, 'UTF-8') . '">' . $matches[2] . '</a>';
-            },
-            '/\[url\](https?:\/\/[^"\[\]]+)\[\/url\]/is' => function ($matches) {
-                $url = $matches[1];
-                return '<a href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '">'
-                    . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '</a>';
-            },
+    private function renderTag(string $name, string $attrs, string $inner): string
+    {
+        $a = $this->parseAttrs($attrs);
 
-            '/\[dynamiclink\s+href="([^"]*)"\](.*?)\[\/dynamiclink\]/is' => function ($matches) {
-                $href = $matches[1];
-                $text = $matches[2] !== '' ? $matches[2] : $href;
-                return '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '" class="dynamic-link">' . $text . '</a>';
-            },
+        return match ($name) {
+            'h1', 'h2', 'h3' => '<' . $name . '>' . $inner . '</' . $name . '>',
+            'b' => '<strong>' . $inner . '</strong>',
+            'i' => '<em>' . $inner . '</em>',
+            'u' => '<u>' . $inner . '</u>',
+            'strike' => '<s>' . $inner . '</s>',
+            'p' => $this->renderParagraph($a['align'] ?? '', $inner),
+            'spoiler' => '<details><summary>Spoiler</summary>' . $inner . '</details>',
+            'expand' => '<details><summary>Details</summary>' . $inner . '</details>',
+            'quote' => '<blockquote>' . $inner . '</blockquote>',
+            'code' => '<pre><code>' . $inner . '</code></pre>',
+            'c' => '<code>' . $inner . '</code>',
+            'noparse' => '<span>' . $inner . '</span>',
+            'img' => $this->renderImage($a['src'] ?? '', $inner),
+            'url' => $this->renderUrl($a[''] ?? '', $inner),
+            'dynamiclink' => $this->renderDynamicLink($a['href'] ?? '', $inner),
+            'previewyoutube' => $this->renderYoutube($a[''] ?? ''),
+            'video' => $this->renderVideo($a),
+            'table', 'tr', 'th', 'td' => '<' . $name . '>' . $inner . '</' . $name . '>',
+            default => $inner,
+        };
+    }
 
-            '/\[previewyoutube="([^;"]+)(?:;[^\]]*)?"\](.*?)\[\/previewyoutube\]/is' => function ($matches) {
-                $videoId = $matches[1];
-                if (preg_match('/^[a-zA-Z0-9_-]{11}$/', $videoId) !== 1) {
-                    return '';
-                }
-                $embedUrl = 'https://www.youtube.com/embed/' . $videoId;
-                $safeUrl = htmlspecialchars($embedUrl, ENT_QUOTES, 'UTF-8');
-                $attrs = "width=\"560\" height=\"315\" src=\"{$safeUrl}\" frameborder=\"0\" allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture\" allowfullscreen";
-                return '<div class="youtube-embed" style="margin-bottom: 16px;"><iframe ' . $attrs . '></iframe></div>';
-            },
+    /**
+     * @return array<string, string>
+     */
+    private function parseAttrs(string $attrs): array
+    {
+        $result = [];
 
-            '/\[table(?:\s+[^\]]*)?\](.*?)\[\/table\]/is' => '<table>$1</table>',
-            '/\[tr\](.*?)\[\/tr\]/is' => '<tr>$1</tr>',
-            '/\[th(?:\s+[^\]]*)?\](.*?)\[\/th\]/is' => '<th>$1</th>',
-            '/\[td(?:\s+[^\]]*)?\](.*?)\[\/td\]/is' => '<td>$1</td>',
+        $m = [];
+        if (preg_match('/^\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\']+))/', $attrs, $m) === 1) {
+            $result[''] = $this->attrValue($m, 1);
+        }
 
-            '/\\\\\[(.*?)\]/s' => '[$1]',
-        ];
-
-        foreach ($patterns as $pattern => $replacement) {
-            if (is_callable($replacement) === true) {
-                $text = preg_replace_callback($pattern, $replacement, $text) ?? $text;
-            } else {
-                $text = preg_replace($pattern, $replacement, $text) ?? $text;
+        $matches = [];
+        if (preg_match_all('/([a-zA-Z][a-zA-Z0-9]*)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\']+))/', $attrs, $matches, PREG_SET_ORDER) !== false) {
+            foreach ($matches as $match) {
+                $result[strtolower($match[1])] = $this->attrValue($match, 2);
             }
         }
 
-        return $text;
+        return $result;
+    }
+
+    /**
+     * @param array<array-key, string> $m
+     */
+    private function attrValue(array $m, int $base): string
+    {
+        $double = $m[$base] ?? '';
+        $single = $m[$base + 1] ?? '';
+        $bare = $m[$base + 2] ?? '';
+
+        if ($double !== '') {
+            return $double;
+        }
+        if ($single !== '') {
+            return $single;
+        }
+
+        return $bare;
+    }
+
+    private function renderParagraph(string $align, string $inner): string
+    {
+        $style = $align !== '' ? ' style="text-align:' . e($align) . ';"' : '';
+
+        return '<p' . $style . '>' . $inner . '</p>';
+    }
+
+    private function renderImage(string $src, string $inner): string
+    {
+        $url = $src !== '' ? e($src) : $inner;
+
+        return '<img src="' . $url . '" alt="">';
+    }
+
+    private function renderUrl(string $href, string $inner): string
+    {
+        if ($href !== '') {
+            return '<a href="' . e($href) . '">' . $inner . '</a>';
+        }
+
+        return '<a href="' . $inner . '">' . $inner . '</a>';
+    }
+
+    private function renderDynamicLink(string $href, string $inner): string
+    {
+        $text = trim($inner) !== '' ? $inner : e($href);
+
+        return '<a href="' . e($href) . '">' . $text . '</a>';
+    }
+
+    private function renderYoutube(string $value): string
+    {
+        $videoId = explode(';', $value)[0];
+        if (preg_match('/^[a-zA-Z0-9_-]{11}$/', $videoId) !== 1) {
+            return '';
+        }
+
+        return video_embed_iframe('https://www.youtube.com/watch?v=' . $videoId);
+    }
+
+    /**
+     * @param array<string, string> $a
+     */
+    private function renderVideo(array $a): string
+    {
+        $mp4 = $a['mp4'] ?? '';
+        $webm = $a['webm'] ?? '';
+        $poster = $a['poster'] ?? '';
+
+        $sources = '';
+        if ($mp4 !== '') {
+            $sources .= '<source src="' . e($mp4) . '" type="video/mp4">';
+        }
+        if ($webm !== '') {
+            $sources .= '<source src="' . e($webm) . '" type="video/webm">';
+        }
+        if ($sources === '') {
+            return '';
+        }
+
+        $posterAttr = $poster !== '' ? ' poster="' . e($poster) . '"' : '';
+
+        return '<video controls preload="metadata" style="max-width:100%;"' . $posterAttr . '>' . $sources . '</video>';
+    }
+
+    private function cleanContent(string $html): string
+    {
+        $body = $this->fragmentBody($html);
+        if ($body === null) {
+            return break_annoying_html_tags($html, true);
+        }
+
+        $this->dropJunk($body);
+        $this->styleCodeAndLists($body);
+        $this->styleImages($body);
+        $this->styleLinks($body);
+
+        return break_annoying_html_tags($body->innerHTML, true);
+    }
+
+    private function fragmentBody(string $html): ?\Dom\Element
+    {
+        $fragment = parseHtmlFragment($html);
+
+        return $fragment !== null ? $fragment->querySelector('body') : null;
+    }
+
+    private function dropJunk(\Dom\Element $body): void
+    {
+        foreach ($body->querySelectorAll(implode(', ', self::DROP_TAGS)) as $node) {
+            $node->remove();
+        }
+    }
+
+    private function styleCodeAndLists(\Dom\Element $body): void
+    {
+        foreach ($body->querySelectorAll('pre') as $pre) {
+            $pre->setAttribute('style', self::CSS_CODE);
+        }
+
+        foreach ($body->querySelectorAll('ul, ol') as $list) {
+            $list->setAttribute('style', 'list-style-type:' . $this->listMarker($list, $body) . '; ' . self::CSS_LIST);
+        }
+
+        foreach ($body->querySelectorAll('li') as $li) {
+            $li->setAttribute('style', self::CSS_LI);
+        }
+
+        foreach ($body->querySelectorAll('li > p') as $p) {
+            $p->setAttribute('style', 'margin:0;');
+        }
+    }
+
+    private function listMarker(\Dom\Element $list, \Dom\Element $root): string
+    {
+        if ($list->localName === 'ol') {
+            return 'decimal';
+        }
+
+        $depth = 0;
+        $parent = $list->parentElement;
+        while ($parent !== null && $parent->isSameNode($root) === false) {
+            if ($parent->localName === 'ul' || $parent->localName === 'ol') {
+                $depth++;
+            }
+
+            $parent = $parent->parentElement;
+        }
+
+        return match ($depth) {
+            0 => 'disc',
+            1 => 'circle',
+            default => 'square',
+        };
+    }
+
+    private function styleImages(\Dom\Element $body): void
+    {
+        foreach ($body->querySelectorAll('img') as $img) {
+            $src = trim($img->getAttribute('src') ?? '');
+            if ($src !== '') {
+                $img->setAttribute('src', urljoin(self::URI, $src));
+            }
+
+            $img->setAttribute('style', self::CSS_IMG);
+            $img->setAttribute('loading', 'lazy');
+
+            foreach (['align', 'hspace', 'vspace', 'width', 'height', 'border'] as $attribute) {
+                $img->removeAttribute($attribute);
+            }
+        }
+    }
+
+    private function styleLinks(\Dom\Element $body): void
+    {
+        foreach ($body->querySelectorAll('a[href]') as $link) {
+            $href = trim($link->getAttribute('href') ?? '');
+            if ($href !== '') {
+                $link->setAttribute('href', urljoin(self::URI, $href));
+            }
+
+            $link->setAttribute('rel', 'noopener');
+        }
     }
 }

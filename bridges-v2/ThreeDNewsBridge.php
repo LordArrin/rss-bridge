@@ -49,6 +49,13 @@ final class ThreeDNewsBridge extends FeedExpander
         'defaultValue' => 'all',
     ];
 
+    private const array HIDE_IMAGES_PARAMETER = [
+        'name' => 'Hide images',
+        'type' => 'checkbox',
+        'defaultValue' => true,
+        'title' => 'Remove images embedded in feed content',
+    ];
+
     private const array DROP_TAGS = ['script', 'style', 'object', 'embed', 'applet', 'svg', 'math', 'link', 'meta', 'base', 'form', 'input', 'button', 'textarea', 'select'];
 
     private const array CSS = [
@@ -77,9 +84,11 @@ final class ThreeDNewsBridge extends FeedExpander
                 'defaultValue' => self::DEFAULT_LIMIT,
                 'title' => 'Maximum 20 items',
             ],
+            'hide_images' => self::HIDE_IMAGES_PARAMETER,
         ],
         self::CONTEXT_DIGEST => [
             'category' => self::CATEGORY_PARAMETER,
+            'hide_images' => self::HIDE_IMAGES_PARAMETER,
         ],
     ];
 
@@ -152,6 +161,11 @@ final class ThreeDNewsBridge extends FeedExpander
     private function isDigest(): bool
     {
         return $this->queriedContext === self::CONTEXT_DIGEST;
+    }
+
+    private function hideImages(): bool
+    {
+        return (bool) $this->getInput('hide_images');
     }
 
     private function category(): string
@@ -279,7 +293,12 @@ final class ThreeDNewsBridge extends FeedExpander
             return '';
         }
 
-        $this->prependEnclosure($body, $entry['enclosure']);
+        if ($this->hideImages() === true) {
+            $this->removeImages($body);
+        } else {
+            $this->prependEnclosure($body, $entry['enclosure']);
+        }
+
         $this->dropJunk($body);
         $this->unwrapLegacyTags($body);
         $this->stripColors($body);
@@ -308,6 +327,22 @@ final class ThreeDNewsBridge extends FeedExpander
         $img = $document->createElement('img');
         $img->setAttribute('src', $this->cleanImageUrl($enclosure));
         $body->prepend($img);
+    }
+
+    private function removeImages(\Dom\Element $body): void
+    {
+        foreach ($body->querySelectorAll('img, picture') as $node) {
+            $parent = $node->parentElement;
+            $node->remove();
+
+            if ($parent !== null && $parent->localName === 'a' && $parent->firstElementChild === null && trim($parent->textContent ?? '') === '') {
+                $parent->remove();
+            }
+        }
+
+        foreach ($body->querySelectorAll('video[poster]') as $video) {
+            $video->removeAttribute('poster');
+        }
     }
 
     private function dropJunk(\Dom\Element $body): void
