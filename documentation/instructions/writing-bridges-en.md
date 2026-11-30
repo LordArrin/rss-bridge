@@ -50,7 +50,10 @@ Key PHPCS rules to keep in mind:
 - Single-quoted strings unless interpolation or escapes are needed
 - One space around the `.` concatenation operator
 - Max line length: 240 characters (comments are **ignored**, so long URLs in docblocks do not fail the check)
-- Keep ternaries on one line; no short ternary `?:`; no `?->prop ?? $x` (write `->prop ?? $x`)
+- Keep ternaries on one line; no short ternary `?:`
+- `?->` (null-safe operator) rules:
+  - **Properties**: `?->prop ?? $x` is redundant — `??` already suppresses null property access. Write `->prop ?? $x`.
+  - **Methods**: `?->` is **required** when calling methods on nullable values. `??` does NOT protect method calls from "Call to member function on null" fatal errors. Write `?->method() ?? $x`.
 - Forbidden functions (mirrors `phpcs.xml`):
   - Aliases/casts: `sizeof`→`count`, `join`→`implode`, `print`→`echo`, `chop`→`rtrim`, `intval`→`(int)`, `floatval`/`doubleval`→`(float)`, `strval`→`(string)`, `is_null`→`=== null`, `is_double`→`is_float`, `is_long`/`is_integer`→`is_int`
   - Deprecated: `strftime`/`gmstrftime`→`IntlDateFormatter::format`, `utf8_encode`/`utf8_decode`→`mb_convert_encoding`, `spl_object_hash`→`spl_object_id`, `spl_classes`, `strcoll`→`Collator::compare`, `metaphone`, the whole `mb_ereg*`/`mb_split`/`mb_regex_*` family→`preg_*`
@@ -74,7 +77,7 @@ composer stan        # phpstan (level from phpstan.neon)
 - PHPStan Level 8 runs on the changed bridge files
 - Bridge files must **not** have the executable bit set (`git update-index --chmod=-x bridges-v2/YourBridge.php`)
 
-> **⚠️ Note for AI Agents:** When generating or modifying bridge code, you must proactively ensure the output complies with `phpcs.xml` rules and passes PHPStan Level 8 including all three custom rules. Fork-specific traps: `getContents()` returns `string` by default and `Response` only when `$returnFull = true` (a `(string)` cast is optional); `foreach` over `querySelectorAll()` already yields `\Dom\Element` (an `instanceof` guard there is redundant); use `saveHtml()` (not `saveHTML()`); avoid `?:` and `?->prop ?? $x`; files must be valid UTF-8; `tagName` is UPPERCASE in HTML — compare via `localName`; the legacy `DOM*` API is forbidden. **Do not write legacy idioms** — see the House Style section below. Do not output code that will fail these checks.
+> **⚠️ Note for AI Agents:** When generating or modifying bridge code, you must proactively ensure the output complies with `phpcs.xml` rules and passes PHPStan Level 8 including all three custom rules. Fork-specific traps: `getContents()` returns `string` by default and `Response` only when `$returnFull = true` (a `(string)` cast is optional); `foreach` over `querySelectorAll()` already yields `\Dom\Element` (an `instanceof` guard there is redundant); use `saveHtml()` (not `saveHTML()`); avoid `?:`; use `?->` for methods on nullable querySelector results but not for properties; files must be valid UTF-8; `tagName` is UPPERCASE in HTML — compare via `localName`; the legacy `DOM*` API is forbidden. **Do not write legacy idioms** — see the House Style section below. Do not output code that will fail these checks.
 
 ## House Style: Modern PHP Idioms
 
@@ -122,7 +125,8 @@ New and updated bridges must use the modern idioms below. Legacy bridges may sti
 | Network calls inside `getName()`/`getURI()`/`getIcon()` | Compute in `collectData()`, store in state |
 | Pipe operator `\|>` | Plain statements (removed from the fork) |
 | Short ternary `?:` | `??` or an explicit `if` |
-| `?->prop ?? $x` | `->prop ?? $x` |
+| `?->prop ?? $x` (property access) | `->prop ?? $x` |
+| `->method() ?? $x` (method call on nullable) | `?->method() ?? $x` |
 | Untyped `private const X = [...]` | `private const array X = [...]` |
 | `MAINTAINER = 'No maintainer'` | Real GitHub username |
 | `align="left"`, `bgcolor`, `hspace` legacy attributes | Inline `style="..."` (feed readers strip `<style>`/classes) |
@@ -133,6 +137,28 @@ New and updated bridges must use the modern idioms below. Legacy bridges may sti
 | `getElementsByTagName*()` (live collection) | `querySelectorAll()` (static snapshot) |
 | `nodeValue` | `textContent` |
 | `nodeType` comparisons | `instanceof \Dom\Element` / `\Dom\Text` |
+
+### Null-safe operator (`?->`) usage
+
+The null-safe operator behaves differently for properties versus methods:
+
+```php
+// Property access: ?-> is redundant because ?? already handles null
+$text = $node->textContent ?? '';           // ✅ Correct
+$text = $node?->textContent ?? '';          // ❌ Redundant ?->
+
+$attr = $link->getAttribute('href') ?? '';  // ✅ Correct (method, but not on nullable)
+
+// Method calls on nullable values: ?-> is REQUIRED
+$attr = $node?->getAttribute('href') ?? ''; // ✅ Correct (method on nullable)
+$attr = $node->getAttribute('href') ?? '';  // ❌ Fatal error if $node is null
+
+// Common pattern: querySelector returns ?\Dom\Element
+$title = $dom->querySelector('h1')?->textContent ?? 'Untitled';  // ✅ Correct
+$href = $link?->getAttribute('href') ?? '';                      // ✅ Correct
+```
+
+**Rule of thumb**: If the value before `->` can be `null` (e.g., result of `querySelector()`), use `?->` for method calls. For property access, `??` alone is sufficient.
 
 ### Escaping and text
 
@@ -201,6 +227,7 @@ Use `match` instead of `switch`, `<=>` instead of subtraction, short destructuri
 - No sentinel-based HTML rewriting or regex over serialized HTML. Mutate the DOM, serialize once.
 - No positional magic indexes or index-based pairing of regex matches with JSON items. Use semantic selectors and extract related data from the same node.
 - No hand-rolled sanitizers, YouTube embeds, poll bars, invisible-char regexes, month maps, or document-position machinery — use the quirks helpers and the native DOM API.
+- No `?->` for property access followed by `??` — it is redundant (use `->prop ?? $x`).
 
 ## Available PHP Extensions
 
@@ -499,15 +526,17 @@ $fragment = parseHtmlFragment($html);
 if ($fragment === null) {
     return '';
 }
+
 $body = $fragment->querySelector('body');
 if ($body === null) {
     return '';
 }
+
 foreach ($body->querySelectorAll('img[src]') as $img) { ... }
 $clean = $body->innerHTML;
 ```
 
-`parseHtmlFragment(string $html, string $wrapperId = 'rss-bridge-temp-wrapper'): ?\Dom\HTMLDocument` returns `null` for empty input or parse failure. Treat `$fragment->body` as the fragment root; **do not reference the internal wrapper id**.
+`parseHtmlFragment(string $html, string $wrapperId = 'rss-bridge-temp-wrapper'): ?\Dom\HTMLDocument` returns `null` for empty input or parse failure. Access the fragment root via `$fragment->querySelector('body')` with a null check; **do not reference the internal wrapper id**. Note: `Dom\HTMLDocument::$body` is nullable (`?DomHTMLElement`), so direct access without null check may fail PHPStan level 8.
 
 ### Parsing XML and Atom Feeds
 
@@ -584,7 +613,7 @@ foreach ($dom->querySelectorAll('article.post') as $post) {
 
 To serialize a single element use `$node->outerHTML` or `$node->C14N()` (guard `false`). For the whole document use `$dom->saveHtml()`; for a single node use `$dom->saveHtml($node)`.
 
-Use the null-safe operator `?->` for optional elements:
+Use the null-safe operator `?->` for optional elements when calling methods:
 
 ```php
 $author = $post->querySelector('.author-name')?->textContent;
@@ -1271,7 +1300,7 @@ git update-index --chmod=-x bridges-v2/YourBridge.php
 - [ ] Stable `uid` (no `uniqid`/pre-hash); int `timestamp` (no index hacks)
 - [ ] `getContents()` typed correctly; `getProtectedBinary()` null-checked
 - [ ] `loadCacheValue()` mixed narrowed; binary base64-wrapped; `Response` top-level only
-- [ ] No `?:`, no `?->prop ?? $x`, no `|>`; single-line ternaries
+- [ ] No `?:`; no `?->prop ?? $x` for properties; use `?->method() ?? $x` for methods on nullable; no `|>`; single-line ternaries
 - [ ] `phpcs` and PHPStan Level 8 (all three custom rules) pass
 - [ ] Tested with real data in Docker; enabled via `ENABLED_BRIDGES`
 
