@@ -143,12 +143,10 @@ These are preferences for new and updated code. They keep the codebase consisten
 | Positional magic indexes (`$tables[4]`, `$tds[count-1]`) | Semantic CSS selectors |
 | Pairing regex-extracted hrefs with JSON items by index | Extract both from the same DOM node |
 | Network calls inside `getName()`/`getURI()`/`getIcon()` | Compute in `collectData()`, store in state |
-| Pipe operator `\|>` | Plain statements (removed from the fork) |
 | Short ternary `?:` | `??` or an explicit `if` |
 | `?->prop ?? $x` (property access) | `->prop ?? $x` |
 | `->method() ?? $x` (method call on nullable) | `?->method() ?? $x` |
 | Untyped `private const X = [...]` | `private const array X = [...]` |
-| `MAINTAINER = 'No maintainer'` | Real GitHub username |
 | `align="left"`, `bgcolor`, `hspace` legacy attributes | Inline `style="..."` (feed readers strip `<style>`/classes) |
 | `http://` links where HTTPS exists | `https://` |
 | Unconditional `tidy` | Only when `parseHtmlDocument()` still fails |
