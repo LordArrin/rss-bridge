@@ -8,6 +8,10 @@ use RSSBridge\BridgeAbstract;
 use RSSBridge\Utils\Json;
 use RSSBridge\Utils\Url;
 
+use function markdownToHtml;
+use function matches_keyword_rules;
+use function read_json_path;
+
 final class GiteaReleasesBridge extends BridgeAbstract
 {
     public const NAME = 'Gitea Releases';
@@ -55,7 +59,7 @@ final class GiteaReleasesBridge extends BridgeAbstract
         if ($repo !== null) {
             return $repo[0] . '/assets/img/favicon.png';
         }
-        return 'https://gitea.io/images/gitea.png';
+        return 'https://gitea.io/favicon.png';
     }
 
     public function getURI(): string
@@ -83,7 +87,7 @@ final class GiteaReleasesBridge extends BridgeAbstract
             throwClientException('Provide a valid repository URL, e.g. https://gitea.example.com/owner/repo');
         }
         [$host, $owner, $repoName] = $repo;
-        $limit = max(1, min(50, (int) ($this->getInput('limit') ?? 10)));
+        $limit = max(1, min(50, (int) ($this->getInput('limit') ?? 5)));
         $mode = $this->downloadsMode();
         $filter = trim((string) $this->getInput('downloads_filter'));
         $apiUrl = $host . '/api/v1/repos/' . rawurlencode($owner) . '/' . rawurlencode($repoName) . '/releases?' . http_build_query(['limit' => (string) $limit]);
@@ -208,7 +212,7 @@ final class GiteaReleasesBridge extends BridgeAbstract
             if ($name === '') {
                 $name = $this->urlBasename($url);
             }
-            if ($this->passesFilter($name, $filter) === false) {
+            if (matches_keyword_rules($name, $filter) === false) {
                 continue;
             }
             $size = (isset($asset['size']) === true && is_int($asset['size']) === true) ? $asset['size'] : 0;
@@ -231,10 +235,10 @@ final class GiteaReleasesBridge extends BridgeAbstract
         if (($release['hide_archive_links'] ?? false) !== true) {
             $zip = $this->text($release['zipball_url'] ?? null);
             $tar = $this->text($release['tarball_url'] ?? null);
-            if ($zip !== '' && $this->passesFilter($this->urlBasename($zip), $filter) === true) {
+            if ($zip !== '' && matches_keyword_rules($this->urlBasename($zip), $filter) === true) {
                 $entries[] = '<li><a href="' . e($zip) . '">Source code (zip)</a></li>';
             }
-            if ($tar !== '' && $this->passesFilter($this->urlBasename($tar), $filter) === true) {
+            if ($tar !== '' && matches_keyword_rules($this->urlBasename($tar), $filter) === true) {
                 $entries[] = '<li><a href="' . e($tar) . '">Source code (tar.gz)</a></li>';
             }
         }
@@ -242,14 +246,6 @@ final class GiteaReleasesBridge extends BridgeAbstract
             return '';
         }
         return '<p><strong>Downloads</strong></p><ul>' . implode('', $entries) . '</ul>';
-    }
-
-    private function passesFilter(string $name, string $rules): bool
-    {
-        if ($rules === '') {
-            return true;
-        }
-        return matches_keyword_rules($name, $rules);
     }
 
     private function urlBasename(string $url): string
@@ -278,11 +274,20 @@ final class GiteaReleasesBridge extends BridgeAbstract
         if (is_string($token) === true && $token !== '') {
             $headers['Authorization'] = 'token ' . $token;
         }
-        $body = (string) getContents($url, $headers);
+
+        try {
+            $body = getContents($url, $headers);
+        } catch (\Throwable $e) {
+            $this->logger?->warning(sprintf('GiteaReleasesBridge: failed to fetch %s: %s', $url, $e->getMessage()));
+            throw $e;
+        }
+
         $trimmed = ltrim($body);
         if ($trimmed === '' || (str_starts_with($trimmed, '[') === false && str_starts_with($trimmed, '{') === false)) {
+            $this->logger?->warning(sprintf('GiteaReleasesBridge: non-JSON response from %s', $url));
             throwServerException('Gitea API returned a non-JSON response (likely an anti-bot/Cloudflare challenge or an incorrect URL). Verify the repository URL and that the instance is reachable.');
         }
+
         $data = Json::decode($body);
         if (is_array($data) === false) {
             throwServerException('Unexpected response from the Gitea API');

@@ -6,6 +6,10 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function e;
+use function urljoin;
+
 final class AlpineReleasesBridge extends BridgeAbstract
 {
     public const NAME = 'Alpine Releases';
@@ -13,6 +17,14 @@ final class AlpineReleasesBridge extends BridgeAbstract
     public const DESCRIPTION = 'Alpine Linux releases with branch info';
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 3600;
+
+    private const string VERSION_CAPTURE_PATTERN = '/(\d+\.\d+(?:\.\d+)?)/';
+    private const string RELEASE_WORD_PATTERN = '/\brelease(?:d|s)?\b/i';
+
+    private const array CSS = [
+        'table' => 'border-collapse:collapse; margin:8px 0; font-size:95%;',
+        'cell' => 'border:1px solid #ccc; padding:4px 6px; text-align:left;',
+    ];
 
     public function collectData(): void
     {
@@ -23,80 +35,112 @@ final class AlpineReleasesBridge extends BridgeAbstract
             throwServerException('Failed to fetch Atom feed');
         }
 
+        $previous = libxml_use_internal_errors(true);
         try {
             $xml = \Dom\XMLDocument::createFromString($feedXml, LIBXML_NOERROR | LIBXML_NOWARNING);
         } catch (\Throwable $e) {
             throwServerException('Failed to parse Atom feed: ' . $e->getMessage());
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
         }
 
         foreach ($xml->querySelectorAll('entry') as $entry) {
             $titleEl = $entry->querySelector('title');
-            $title = $titleEl !== null ? trim((string) $titleEl->textContent) : '';
+            $title = $titleEl !== null ? trim($titleEl->textContent ?? '') : '';
             if ($title === '') {
                 continue;
             }
 
-            if (preg_match('/alpine.*\d+\.\d+(\.\d+)?.*(released|releases)/i', $title) !== 1) {
+            if (
+                preg_match('/alpine/i', $title) !== 1
+                || preg_match(self::VERSION_CAPTURE_PATTERN, $title) !== 1
+                || preg_match(self::RELEASE_WORD_PATTERN, $title) !== 1
+            ) {
                 continue;
             }
 
-            preg_match_all('/(\d+\.\d+(?:\.\d+)?)/', $title, $matches);
+            preg_match_all(self::VERSION_CAPTURE_PATTERN, $title, $matches);
             $versions = $matches[1] ?? [];
 
-            $updatedEl = $entry->querySelector('updated');
-            $timestamp = 0;
-            if ($updatedEl !== null) {
-                $dateText = trim((string) $updatedEl->textContent);
-                if ($dateText !== '') {
-                    $parsed = strtotime($dateText);
-                    if ($parsed !== false) {
-                        $timestamp = $parsed;
-                    }
-                }
+            $linkEl = $entry->querySelector('link');
+            $uri = $linkEl !== null ? trim($linkEl->getAttribute('href') ?? '') : '';
+
+            $idEl = $entry->querySelector('id');
+            $uid = $idEl !== null ? trim($idEl->textContent ?? '') : '';
+            if ($uid === '') {
+                $uid = $uri !== '' ? $uri : $title;
             }
 
             $contentEl = $entry->querySelector('content');
             $summaryEl = $entry->querySelector('summary');
-
-            $rawContent = $contentEl !== null ? $contentEl->textContent : ($summaryEl !== null ? $summaryEl->textContent : '');
-            $content = trim((string) $rawContent);
-
-            $plainContent = trim(strip_tags($content));
-            if ($plainContent === $title || $plainContent === '') {
-                $content = '';
-            }
+            $rawContent = $contentEl !== null ? ($contentEl->textContent ?? '') : ($summaryEl !== null ? ($summaryEl->textContent ?? '') : '');
+            $content = $this->renderContent(trim($rawContent), $title);
 
             $branchesMeta = $this->buildBranchesMeta($versions, $branches);
             if ($branchesMeta !== '') {
                 $content = $branchesMeta . ($content !== '' ? '<br>' . $content : '');
             }
 
-            $linkEl = $entry->querySelector('link');
-            $uri = $linkEl !== null ? $linkEl->getAttribute('href') : '';
+            $item = [
+                'title' => $title,
+                'uri' => $uri,
+                'uid' => $uid,
+                'content' => $content !== '' ? $content : e($title),
+            ];
 
-            $author = '';
-            $authorEl = $entry->querySelector('author');
-            if ($authorEl !== null) {
-                $authorNameEl = $authorEl->querySelector('name');
-                if ($authorNameEl !== null) {
-                    $author = trim((string) $authorNameEl->textContent);
+            $updatedEl = $entry->querySelector('updated');
+            if ($updatedEl !== null) {
+                $parsed = strtotime(trim($updatedEl->textContent ?? ''));
+                if ($parsed !== false && $parsed > 0) {
+                    $item['timestamp'] = $parsed;
                 }
             }
 
-            $idEl = $entry->querySelector('id');
-            $uid = $idEl !== null ? (string) $idEl->textContent : uniqid('alpine-', true);
+            $authorNameEl = $entry->querySelector('author name');
+            $author = $authorNameEl !== null ? trim($authorNameEl->textContent ?? '') : '';
+            if ($author !== '') {
+                $item['author'] = $author;
+            }
 
-            $this->items[] = [
-                'title'     => $title,
-                'uri'       => $uri,
-                'author'    => $author,
-                'timestamp' => $timestamp,
-                'uid'       => $uid,
-                'content'   => $content !== '' ? $content : $title,
-            ];
+            $this->items[] = $item;
         }
 
-        usort($this->items, static fn (array $a, array $b): int => $b['timestamp'] <=> $a['timestamp']);
+        usort($this->items, static fn(array $a, array $b): int => (int) ($b['timestamp'] ?? 0) <=> (int) ($a['timestamp'] ?? 0));
+    }
+
+    private function renderContent(string $html, string $title): string
+    {
+        if ($html === '') {
+            return '';
+        }
+
+        $body = parseHtmlFragment($html)?->querySelector('body');
+        if ($body === null) {
+            return '';
+        }
+
+        $collapsed = preg_replace('/\s+/u', ' ', $body->textContent ?? '');
+        $plain = trim(is_string($collapsed) === true ? $collapsed : ($body->textContent ?? ''));
+        if ($plain === '' || $plain === $title) {
+            return '';
+        }
+
+        foreach ($body->querySelectorAll('a[href]') as $link) {
+            $href = trim($link->getAttribute('href') ?? '');
+            if ($href !== '') {
+                $link->setAttribute('href', urljoin(self::URI, $href));
+            }
+        }
+
+        foreach ($body->querySelectorAll('img[src]') as $img) {
+            $src = trim($img->getAttribute('src') ?? '');
+            if ($src !== '') {
+                $img->setAttribute('src', urljoin(self::URI, $src));
+            }
+        }
+
+        return break_annoying_html_tags($body->innerHTML);
     }
 
     /**
@@ -104,39 +148,36 @@ final class AlpineReleasesBridge extends BridgeAbstract
      */
     private function getBranchesInfo(): array
     {
-        $url = self::URI . 'releases/';
-        $html = getContents($url);
+        $html = getContents(self::URI . 'releases/');
         if ($html === '') {
             return [];
         }
 
-        $dom = parseHtmlDocument($html);
-
         $branches = [];
 
-        foreach ($dom->querySelectorAll('table tr') as $row) {
+        foreach (parseHtmlDocument($html)->querySelectorAll('table tr') as $row) {
             $cells = $row->querySelectorAll('td');
-            $cellsArray = iterator_to_array($cells);
-
-            if (count($cellsArray) < 5) {
+            if ($cells->length < 5) {
                 continue;
             }
 
-            $branchName = $this->cleanText(trim((string) $cellsArray[0]->textContent));
+            $texts = [];
+            foreach ($cells as $cell) {
+                $texts[] = $this->cleanText(trim($cell->textContent ?? ''));
+            }
+
+            $branchName = $texts[0] ?? '';
             if (str_starts_with($branchName, 'v') === true) {
                 $branchName = substr($branchName, 1);
             }
 
-            $branchDate = $this->cleanText(trim((string) $cellsArray[1]->textContent));
-            $endOfSupport = $this->cleanText(trim((string) $cellsArray[4]->textContent));
-
-            preg_match_all('/(\d+\.\d+(?:\.\d+)?)/', trim((string) $cellsArray[3]->textContent), $matches);
+            preg_match_all(self::VERSION_CAPTURE_PATTERN, $texts[3] ?? '', $matches);
 
             foreach ($matches[1] ?? [] as $version) {
                 $branches[$version] = [
-                    'branchName'   => $branchName,
-                    'branchDate'   => $branchDate,
-                    'endOfSupport' => $endOfSupport,
+                    'branchName' => $branchName,
+                    'branchDate' => $texts[1] ?? '',
+                    'endOfSupport' => $texts[4] ?? '',
                 ];
             }
         }
@@ -150,12 +191,11 @@ final class AlpineReleasesBridge extends BridgeAbstract
             return '';
         }
 
-        $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $bullets = ["\xE2\x80\xA2", "\xC2\xB7", "\xE2\x97\x8F", "\xE2\x97\x8B", "\xE2\x97\xA6", "\xE2\xA6\xBF"];
         $text = str_replace($bullets, ' ', $text);
-        $text = preg_replace('/\s+/u', ' ', $text);
+        $collapsed = preg_replace('/\s+/u', ' ', $text);
 
-        return is_string($text) === true ? trim($text) : '';
+        return trim(is_string($collapsed) === true ? $collapsed : $text);
     }
 
     /**
@@ -168,7 +208,7 @@ final class AlpineReleasesBridge extends BridgeAbstract
             return '';
         }
 
-        usort($versions, static fn (string $a, string $b): int => version_compare($b, $a));
+        usort($versions, static fn(string $a, string $b): int => version_compare($b, $a));
 
         $rows = '';
         foreach ($versions as $version) {
@@ -177,13 +217,12 @@ final class AlpineReleasesBridge extends BridgeAbstract
             }
 
             $info = $branches[$version];
-            $esc = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
 
             $rows .= '<tr>';
-            $rows .= '<td><b>' . $esc($version) . '</b></td>';
-            $rows .= '<td>' . $esc($info['branchName']) . '</td>';
-            $rows .= '<td>' . $esc($info['branchDate']) . '</td>';
-            $rows .= '<td>' . $esc($info['endOfSupport']) . '</td>';
+            $rows .= '<td style="' . self::CSS['cell'] . '"><b>' . e($version) . '</b></td>';
+            $rows .= '<td style="' . self::CSS['cell'] . '">' . e($info['branchName']) . '</td>';
+            $rows .= '<td style="' . self::CSS['cell'] . '">' . e($info['branchDate']) . '</td>';
+            $rows .= '<td style="' . self::CSS['cell'] . '">' . e($info['endOfSupport']) . '</td>';
             $rows .= '</tr>';
         }
 
@@ -191,13 +230,13 @@ final class AlpineReleasesBridge extends BridgeAbstract
             return '';
         }
 
-        return <<<HTML
-<table border="1" cellpadding="4" cellspacing="0">
-<thead><tr>
-<th>Version</th><th>Branch</th><th>Branch date</th><th>End of support</th>
-</tr></thead>
-<tbody>{$rows}</tbody>
-</table>
-HTML;
+        $head = '<thead><tr>';
+        $head .= '<th style="' . self::CSS['cell'] . '">Version</th>';
+        $head .= '<th style="' . self::CSS['cell'] . '">Branch</th>';
+        $head .= '<th style="' . self::CSS['cell'] . '">Branch date</th>';
+        $head .= '<th style="' . self::CSS['cell'] . '">End of support</th>';
+        $head .= '</tr></thead>';
+
+        return '<table style="' . self::CSS['table'] . '">' . $head . '<tbody>' . $rows . '</tbody></table>';
     }
 }

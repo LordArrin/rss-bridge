@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
-use RSSBridge\Utils\Json;
+
+use function e;
 
 final class MicrosoftUpdateCatalogBridge extends BridgeAbstract
 {
@@ -15,13 +16,13 @@ final class MicrosoftUpdateCatalogBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    private const MAX_LIMIT = 25;
-    private const DOWNLOAD_CACHE_TTL = 604800;
+    private const int MAX_LIMIT = 25;
+    private const int DOWNLOAD_CACHE_TTL = 604800;
 
-    private const CSS_WRAPPER = 'font-size:14px; line-height:1.6; word-wrap:break-word;';
-    private const CSS_META = 'margin:0 0 12px 0;';
-    private const CSS_BUTTON_ROW = 'margin:8px 0;';
-    private const CSS_BUTTON = 'display:inline-block; padding:8px 14px; background:#0067b8; color:#ffffff; text-decoration:none; border-radius:2px; font-weight:600;';
+    private const string CSS_WRAPPER = 'font-size:14px; line-height:1.6; word-wrap:break-word;';
+    private const string CSS_META = 'margin:0 0 12px 0;';
+    private const string CSS_BUTTON_ROW = 'margin:8px 0;';
+    private const string CSS_BUTTON = 'display:inline-block; padding:8px 14px; background:#0067b8; color:#ffffff; text-decoration:none; border-radius:2px; font-weight:600;';
 
     public const PARAMETERS = [
         '' => [
@@ -56,9 +57,9 @@ final class MicrosoftUpdateCatalogBridge extends BridgeAbstract
     public function collectData(): void
     {
         $this->searchUrl = $this->buildSearchUrl(trim((string) $this->getInput('url')));
-        $limit = max(1, min(self::MAX_LIMIT, (int) ($this->getInput('limit') ?? self::MAX_LIMIT)));
+        $limit = max(1, min(self::MAX_LIMIT, (int) ($this->getInput('limit') ?? 10)));
 
-        $html = (string) getContents($this->searchUrl, ['Referer: ' . self::URI]);
+        $html = getContents($this->searchUrl, ['Referer: ' . self::URI]);
         $dom = parseHtmlDocument($html);
 
         $table = $dom->querySelector('#ctl00_catalogBody_updateMatches');
@@ -184,7 +185,7 @@ final class MicrosoftUpdateCatalogBridge extends BridgeAbstract
         }
 
         $dialogUrl = $this->dialogUrl($guid);
-        $html = (string) getContents($dialogUrl, ['Referer: ' . $this->searchUrl]);
+        $html = getContents($dialogUrl, ['Referer: ' . $this->searchUrl]);
 
         preg_match_all('/downloadInformation\[0\]\.files\[(\d+)\]\.url\s*=\s*\'([^\']+)\'/', $html, $urls, PREG_SET_ORDER);
         preg_match_all('/downloadInformation\[0\]\.files\[(\d+)\]\.fileName\s*=\s*\'([^\']+)\'/', $html, $names, PREG_SET_ORDER);
@@ -211,7 +212,7 @@ final class MicrosoftUpdateCatalogBridge extends BridgeAbstract
 
     private function dialogUrl(string $guid): string
     {
-        $payload = Json::encode([['size' => 0, 'languages' => '', 'uidInfo' => $guid, 'updateID' => $guid]], false);
+        $payload = json_encode([['size' => 0, 'languages' => '', 'uidInfo' => $guid, 'updateID' => $guid]], JSON_THROW_ON_ERROR);
         return self::URI . 'DownloadDialog.aspx?updateIDs=' . rawurlencode($payload);
     }
 

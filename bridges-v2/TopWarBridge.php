@@ -20,6 +20,9 @@ final class TopWarBridge extends BridgeAbstract
     private const ARTICLE_CACHE_TTL = 604800;
     private const MAX_CAPTION_LENGTH = 500;
 
+    private const int MAX_MEDIA_WIDTH = 1400;
+    private const string DEFAULT_ASPECT_RATIO = '16/9';
+
     private const ARTICLE_BODY_SELECTORS = [
         'div.full-story-text.text',
         'div.full-story-text',
@@ -34,11 +37,15 @@ final class TopWarBridge extends BridgeAbstract
         'noscript',
     ];
 
-    private const IMG_ATTRS_TO_REMOVE = ['class', 'width', 'height', 'sizes', 'srcset', 'align', 'loading', 'decoding'];
+    private const array IMG_ATTRS_TO_REMOVE = ['class', 'width', 'height', 'sizes', 'srcset', 'align', 'hspace', 'vspace', 'loading', 'decoding'];
 
-    private const IMG_STYLE = 'display:block;max-width:100%;width:auto;height:auto;margin:0 auto';
-    private const CONTAINER_STYLE = 'display:block;clear:both;max-width:100%;margin:20px 0;text-align:center';
+    private const string IMG_STYLE = 'display:block;float:none;clear:both;max-width:min(100%,' . self::MAX_MEDIA_WIDTH . 'px);width:auto;height:auto;margin:20px 0';
+    private const string CONTAINER_STYLE = 'display:block;float:none;clear:both;max-width:min(100%,' . self::MAX_MEDIA_WIDTH . 'px);margin:20px 0;text-align:left';
     private const CAPTION_STYLE = 'font-size:0.9em;margin:8px 0 15px 0;text-align:left';
+
+    private const array VIDEO_ATTRS_TO_REMOVE = ['width', 'height', 'align', 'hspace', 'vspace', 'frameborder'];
+    private const string VIDEO_FILL_STYLE = 'position:absolute;top:0;left:0;width:100%;height:100%;border:0';
+    private const string NATIVE_VIDEO_STYLE = 'display:block;float:none;clear:both;width:100%;max-width:' . self::MAX_MEDIA_WIDTH . 'px;height:auto;margin:20px 0';
 
     private const HEADING_STYLES = [
         'h2' => 'margin:30px 0 20px 0;font-weight:bold;font-size:1.4em',
@@ -141,7 +148,7 @@ final class TopWarBridge extends BridgeAbstract
 
     private function fetchFullArticle(string $url): string
     {
-        $cacheKey = 'topwar_article_' . md5($url);
+        $cacheKey = 'topwar_article_v2_' . md5($url);
         $cached = $this->loadCacheValue($cacheKey);
 
         if (is_string($cached) === true && $cached !== '') {
@@ -167,7 +174,7 @@ final class TopWarBridge extends BridgeAbstract
 
         $this->removeNoise($articleBody);
         $this->fixRelativeUrls($articleBody);
-        $this->processImageContainers($articleBody);
+        $this->processMedia($articleBody);
         $this->processHeadings($articleBody);
 
         $content = $this->finalizeContent($articleBody->innerHTML ?? '');
@@ -269,46 +276,44 @@ final class TopWarBridge extends BridgeAbstract
         return false;
     }
 
-    private function processImageContainers(\Dom\Element $articleBody): void
+    private function processMedia(\Dom\Element $root): void
     {
-        $containers = iterator_to_array($articleBody->querySelectorAll('[style*="text-align"]'));
+        foreach ($root->querySelectorAll('img') as $img) {
+            $this->normalizeImageAttributes($img);
+        }
 
-        foreach ($containers as $container) {
-            if ($container instanceof \Dom\Element === false) {
+        foreach ($root->querySelectorAll('iframe, video') as $node) {
+            $this->normalizeVideo($node);
+        }
+
+        $this->processMediaContainers($root);
+    }
+
+    private function processMediaContainers(\Dom\Element $root): void
+    {
+        foreach ($root->querySelectorAll('[style]') as $container) {
+            if ($this->hasMediaLayout($container) === false) {
                 continue;
             }
 
-            if ($this->isCenteredContainer($container) === false) {
+            if (count($container->querySelectorAll('img, iframe, video')) === 0) {
                 continue;
-            }
-
-            if (count($container->querySelectorAll('img')) === 0) {
-                continue;
-            }
-
-            foreach ($container->querySelectorAll('img') as $img) {
-                $this->normalizeImageAttributes($img);
             }
 
             $container->setAttribute('style', self::CONTAINER_STYLE);
-
             $this->wrapCaption($container);
-        }
-
-        foreach ($articleBody->querySelectorAll('img') as $img) {
-            $parent = $img->parentElement;
-            if ($parent instanceof \Dom\Element === true && $this->isCenteredContainer($parent) === true) {
-                continue;
-            }
-
-            $this->normalizeImageAttributes($img);
         }
     }
 
-    private function isCenteredContainer(\Dom\Element $container): bool
+    private function hasMediaLayout(\Dom\Element $container): bool
     {
         $style = str_replace(' ', '', strtolower($container->getAttribute('style') ?? ''));
-        return str_contains($style, 'text-align:center') === true;
+
+        return str_contains($style, 'text-align:center') === true
+            || str_contains($style, 'float:left') === true
+            || str_contains($style, 'float:right') === true
+            || str_contains($style, 'margin-left:auto') === true
+            || str_contains($style, 'margin-right:auto') === true;
     }
 
     private function normalizeImageAttributes(\Dom\Element $img): void
@@ -318,6 +323,61 @@ final class TopWarBridge extends BridgeAbstract
         }
 
         $img->setAttribute('style', self::IMG_STYLE);
+    }
+
+    private function normalizeVideo(\Dom\Element $node): void
+    {
+        $parent = $node->parentElement;
+        $nodeStyle = str_replace(' ', '', strtolower($node->getAttribute('style') ?? ''));
+        $parentStyle = $parent !== null ? str_replace(' ', '', strtolower($parent->getAttribute('style') ?? '')) : '';
+        $isFill = str_contains($nodeStyle, 'position:absolute') === true && str_contains($parentStyle, 'position:relative') === true;
+
+        $ratio = $this->resolveAspectRatio($node, $parent);
+
+        foreach (self::VIDEO_ATTRS_TO_REMOVE as $attr) {
+            $node->removeAttribute($attr);
+        }
+
+        if ($node->localName === 'video') {
+            $node->setAttribute('style', self::NATIVE_VIDEO_STYLE);
+            return;
+        }
+
+        if ($isFill === true && $parent !== null) {
+            $parent->setAttribute(
+                'style',
+                'display:block;position:relative;float:none;clear:both;width:100%;max-width:' . self::MAX_MEDIA_WIDTH . 'px;aspect-ratio:' . $ratio . ';margin:20px 0'
+            );
+            $node->setAttribute('style', self::VIDEO_FILL_STYLE);
+            return;
+        }
+
+        $node->setAttribute(
+            'style',
+            'display:block;float:none;clear:both;width:100%;max-width:' . self::MAX_MEDIA_WIDTH . 'px;height:auto;aspect-ratio:' . $ratio . ';border:0;margin:20px 0'
+        );
+    }
+
+    private function resolveAspectRatio(\Dom\Element $node, ?\Dom\Element $wrapper): string
+    {
+        if ($wrapper !== null) {
+            $style = $wrapper->getAttribute('style') ?? '';
+            if (preg_match('/aspect-ratio\s*:\s*(\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?)/i', $style, $m) === 1) {
+                return str_replace(' ', '', $m[1]);
+            }
+        }
+
+        $width = $node->getAttribute('width') ?? '';
+        $height = $node->getAttribute('height') ?? '';
+        if (ctype_digit($width) === true && ctype_digit($height) === true) {
+            $w = (int) $width;
+            $h = (int) $height;
+            if ($w > 0 && $h > 0) {
+                return $w . '/' . $h;
+            }
+        }
+
+        return self::DEFAULT_ASPECT_RATIO;
     }
 
     private function wrapCaption(\Dom\Element $container): void
@@ -370,13 +430,20 @@ final class TopWarBridge extends BridgeAbstract
 
     private function finalizeContent(string $html): string
     {
-        $html = $this->fixEscapedIframes($html);
+        $unescaped = $this->fixEscapedIframes($html);
+        if ($unescaped === $html) {
+            return trim($html);
+        }
 
-        $baseUri = rtrim(self::URI, '/');
-        $html = preg_replace('/\b(src|href)="\/([^"]+)"/i', '$1="' . $baseUri . '/$2"', $html) ?? $html;
-        $html = preg_replace('/\b(src|href)="\/\/([^"]+)"/i', '$1="https://$2"', $html) ?? $html;
+        $body = parseHtmlDocument($unescaped)->querySelector('body');
+        if ($body === null) {
+            return trim($unescaped);
+        }
 
-        return trim($html);
+        $this->fixRelativeUrls($body);
+        $this->processMedia($body);
+
+        return trim($body->innerHTML);
     }
 
     private function fixEscapedIframes(string $html): string

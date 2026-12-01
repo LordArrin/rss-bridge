@@ -7,6 +7,11 @@ namespace RSSBridge\Bridges;
 use RSSBridge\BridgeAbstract;
 use RSSBridge\Utils\Json;
 
+use function break_annoying_html_tags;
+use function strip_invisible_unicode;
+use function truncate;
+use function urljoin;
+
 final class ByrutGameNewsBridge extends BridgeAbstract
 {
     public const NAME = 'ByRutor';
@@ -15,10 +20,16 @@ final class ByrutGameNewsBridge extends BridgeAbstract
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 1800;
 
-    private const FEED_ENDPOINT = 'engine/ajax/controller.php?mod=newsfeed&action=feed';
+    private const string FEED_ENDPOINT = 'engine/ajax/controller.php?mod=newsfeed&action=feed';
 
-    private const CSS_WRAPPER = 'font-size:14px; line-height:1.6; word-wrap:break-word;';
-    private const CSS_QUOTE = 'margin:12px 0; padding:8px 12px; border-left:4px solid #fdda60; background:rgba(154,103,0,0.08);';
+    private const int ITEM_LIMIT = 20;
+
+    private const array CSS = [
+        'wrapper' => 'font-size:14px; line-height:1.6; word-wrap:break-word;',
+        'quote' => 'margin:12px 0; padding:8px 12px; border-left:4px solid #fdda60; background:rgba(154,103,0,0.08);',
+        'p' => 'margin:8px 0; text-align:left;',
+        'img' => 'display:block; float:none; clear:both; max-width:100%; height:auto; margin:12px 0;',
+    ];
 
     public const PARAMETERS = [
         '' => [
@@ -35,22 +46,21 @@ final class ByrutGameNewsBridge extends BridgeAbstract
                 ],
                 'defaultValue' => '',
             ],
-            'limit' => [
-                'name' => 'Item limit',
-                'type' => 'number',
-                'defaultValue' => 20,
-            ],
         ],
     ];
 
     public function collectData(): void
     {
         $rubric = (string) $this->getInput('rubric');
-        $limit = max(1, (int) ($this->getInput('limit') ?? 20));
 
-        $body = (string) getContents(self::URI . self::FEED_ENDPOINT, ['Referer: ' . self::URI]);
+        $body = getContents(self::URI . self::FEED_ENDPOINT, ['Referer: ' . self::URI]);
 
-        $data = Json::decode($body);
+        try {
+            $data = Json::decode($body);
+        } catch (\JsonException $e) {
+            throwServerException('ByrutGame newsfeed returned invalid JSON: ' . $e->getMessage());
+        }
+
         if (
             is_array($data) === false
             || ($data['ok'] ?? false) !== true
@@ -72,7 +82,7 @@ final class ByrutGameNewsBridge extends BridgeAbstract
         }
 
         foreach ($articles as $article) {
-            if (count($this->items) >= $limit) {
+            if (count($this->items) >= self::ITEM_LIMIT) {
                 break;
             }
 
@@ -88,7 +98,7 @@ final class ByrutGameNewsBridge extends BridgeAbstract
         }
 
         if ($this->items === []) {
-            throwServerException('No news found for the selected rubric.');
+            throwClientException('No news found for the selected rubric.');
         }
     }
 
@@ -120,38 +130,70 @@ final class ByrutGameNewsBridge extends BridgeAbstract
 
         foreach ($body->querySelectorAll('div.nf-quote') as $quote) {
             $blockquote = $document->createElement('blockquote');
-            $blockquote->setAttribute('style', self::CSS_QUOTE);
+            $blockquote->setAttribute('style', self::CSS['quote']);
 
             while ($quote->firstChild !== null) {
                 $child = $quote->firstChild;
                 if ($child instanceof \Dom\Element === true && $child->classList->contains('nf-quote__clip') === true) {
                     while ($child->firstChild !== null) {
-                        $blockquote->appendChild($child->firstChild);
+                        $blockquote->append($child->firstChild);
                     }
-                    $quote->removeChild($child);
+                    $child->remove();
                     continue;
                 }
-                $blockquote->appendChild($child);
+                $blockquote->append($child);
             }
 
-            $quote->parentNode?->replaceChild($blockquote, $quote);
+            $quote->replaceWith($blockquote);
         }
 
-        $content = sprintf('<div style="%s">%s</div>', self::CSS_WRAPPER, break_annoying_html_tags($body->innerHTML));
+        foreach ($body->querySelectorAll('a[href]') as $link) {
+            $href = trim($link->getAttribute('href') ?? '');
+            if ($href !== '') {
+                $link->setAttribute('href', urljoin(self::URI, $href));
+            }
+            $link->setAttribute('rel', 'noopener');
+        }
+
+        foreach ($body->querySelectorAll('img') as $img) {
+            $src = trim($img->getAttribute('src') ?? '');
+            if ($src !== '') {
+                $img->setAttribute('src', urljoin(self::URI, $src));
+            }
+            $img->removeAttribute('width');
+            $img->removeAttribute('height');
+            $img->setAttribute('style', self::CSS['img']);
+            $img->setAttribute('loading', 'lazy');
+        }
+
+        foreach ($body->querySelectorAll('*') as $element) {
+            $element->removeAttribute('class');
+            $element->removeAttribute('id');
+            if ($element->localName === 'p') {
+                $element->setAttribute('style', self::CSS['p']);
+            }
+        }
+
+        $content = '<div style="' . self::CSS['wrapper'] . '">' . break_annoying_html_tags($body->innerHTML) . '</div>';
 
         $id = $article->getAttribute('data-nf-id') ?? '';
-        $uid = $id !== '' ? 'byrutgame-news-' . $id : sha1($title . $content);
 
-        $ts = $article->querySelector('.nf-date')?->getAttribute('data-ts');
-        $timestamp = $ts !== null && ctype_digit($ts) === true ? (int) $ts : time();
-
-        return [
+        $item = [
             'title' => $title,
             'uri' => self::URI . '#newsfeed-block',
             'content' => $content,
-            'timestamp' => $timestamp,
-            'uid' => $uid,
-            'categories' => $rubric !== '' ? [$rubric] : [],
+            'uid' => $id !== '' ? 'byrutgame-news-' . $id : $title,
         ];
+
+        if ($rubric !== '') {
+            $item['categories'] = [$rubric];
+        }
+
+        $ts = $article->querySelector('.nf-date')?->getAttribute('data-ts');
+        if ($ts !== null && ctype_digit($ts) === true) {
+            $item['timestamp'] = (int) $ts;
+        }
+
+        return $item;
     }
 }

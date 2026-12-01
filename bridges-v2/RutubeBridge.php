@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
+use RSSBridge\Utils\Json;
+
+use function e;
+use function extract_spa_json_raw;
+use function read_json_path;
 
 final class RutubeBridge extends BridgeAbstract
 {
@@ -25,6 +30,7 @@ final class RutubeBridge extends BridgeAbstract
             'hide_description' => [
                 'name' => 'Hide video description',
                 'type' => 'checkbox',
+                'defaultValue' => false,
                 'title' => 'Do not include video description in the feed content',
             ],
         ],
@@ -38,6 +44,7 @@ final class RutubeBridge extends BridgeAbstract
             'hide_description' => [
                 'name' => 'Hide video description',
                 'type' => 'checkbox',
+                'defaultValue' => false,
                 'title' => 'Do not include video description in the feed content',
             ],
         ],
@@ -50,24 +57,17 @@ final class RutubeBridge extends BridgeAbstract
             'hide_description' => [
                 'name' => 'Hide video description',
                 'type' => 'checkbox',
+                'defaultValue' => false,
                 'title' => 'Do not include video description in the feed content',
             ],
         ],
     ];
 
-    private const REDUX_REGEX = '/window\.reduxState = (.*);/';
-    private const LINK_REGEX = '$(https?://[a-z0-9_./?=&#-]+)(?![^<>]*>)$i';
+    private const string LINK_REGEX = '$(https?://[a-z0-9_./?=&#-]+)(?![^<>]*>)$i';
 
-    private const ESCAPE_MAP = [
-        '\x26' => '&',
-        '\x3c' => '<',
-        '\x3d' => '=',
-        '\x3e' => '>',
-        '\x3f' => '?',
-    ];
-
-    private const CSS = [
-        'image' => 'display: block; max-width: 600px; height: auto; margin: 20px 0;',
+    private const array CSS = [
+        'image' => 'display:block; float:none; clear:both; max-width:600px; height:auto; margin:20px 0;',
+        'link' => 'display:block; float:none; clear:both;',
     ];
 
     private ?string $title = null;
@@ -79,15 +79,15 @@ final class RutubeBridge extends BridgeAbstract
         $s = $this->getInput('s');
 
         if ($c !== null) {
-            return self::URI . '/channel/' . (string)$c . '/videos/';
+            return self::URI . '/channel/' . (string) $c . '/videos/';
         }
 
         if ($p !== null) {
-            return self::URI . '/plst/' . (string)$p . '/';
+            return self::URI . '/plst/' . (string) $p . '/';
         }
 
         if ($s !== null && $s !== '') {
-            return self::URI . '/search/?suggest=1&query=' . rawurlencode((string)$s);
+            return self::URI . '/search/?suggest=1&query=' . rawurlencode((string) $s);
         }
 
         return parent::getURI();
@@ -108,192 +108,249 @@ final class RutubeBridge extends BridgeAbstract
         $p = $this->getInput('p');
         $s = $this->getInput('s');
 
-        if ($c !== null || $p !== null) {
-            $videos = $this->getVideosFromReduxState();
+        if ($c !== null) {
+            $videos = $this->getVideosFromReduxState((int) $c);
+        } elseif ($p !== null) {
+            $videos = $this->getVideosFromPlaylistApi((int) $p);
         } elseif ($s !== null && $s !== '') {
-            $videos = $this->getVideosFromSearchAPI();
+            $videos = $this->getVideosFromSearchAPI((string) $s);
         } else {
-            $videos = [];
+            throwClientException('Specify a channel ID, playlist ID or search query.');
         }
 
-        $hideDescription = $this->getInput('hide_description') === true;
+        $hideDescription = (bool) $this->getInput('hide_description');
 
         foreach ($videos as $video) {
             if (is_object($video) === false) {
                 continue;
             }
 
-            $videoTitle = (string)($video->title ?? '');
-            $videoUrl = (string)($video->video_url ?? '');
+            $videoTitle = self::str($video->title ?? null);
+            $videoUrl = self::str($video->video_url ?? null);
 
             if ($videoTitle === '' || $videoUrl === '') {
                 continue;
             }
 
-            $thumbnailUrl = (string) ($video->thumbnail_url ?? '');
-            $description = (string) ($video->description ?? '');
+            $item = [
+                'title' => $videoTitle,
+                'uri' => $videoUrl,
+                'content' => $this->buildItemContent($videoUrl, self::str($video->thumbnail_url ?? null), self::str($video->description ?? null), $hideDescription),
+            ];
 
-            $authorName = null;
-            if (isset($video->author->name) === true) {
-                $authorName = (string) $video->author->name;
+            $authorName = self::str($video->author->name ?? null);
+            if ($authorName !== '') {
+                $item['author'] = $authorName;
             }
 
-            $publicationTs = $video->publication_ts ?? null;
-
-            $item = [];
-            $item['title'] = $videoTitle;
-            $item['uri'] = $videoUrl;
-            $item['content'] = $this->buildItemContent($videoUrl, $thumbnailUrl, $description, $hideDescription);
-            $item['author'] = $authorName;
-
-            if ($publicationTs !== null) {
-                if (is_numeric($publicationTs) === true) {
-                    $item['timestamp'] = (int)$publicationTs;
-                } elseif (is_string($publicationTs) === true && $publicationTs !== '') {
-                    $item['timestamp'] = $publicationTs;
-                }
+            $timestamp = $this->parseTimestamp($video->publication_ts ?? null);
+            if ($timestamp !== null) {
+                $item['timestamp'] = $timestamp;
             }
 
             $this->items[] = $item;
+        }
+
+        if ($this->items === []) {
+            if ($this->queriedContext === 'From search') {
+                throwClientException('No videos found for this search query.');
+            }
+
+            throwServerException('No videos found. The source layout may have changed.');
         }
     }
 
     /**
      * @return list<mixed>
      */
-    private function getVideosFromReduxState(): array
+    private function getVideosFromReduxState(int $channelId): array
     {
-        $html = getContents($this->getURI());
-        $reduxState = $this->getJSONData($html);
+        $reduxState = $this->getReduxState(getContents($this->getURI()));
 
-        $c = $this->getInput('c');
-        $p = $this->getInput('p');
-        $s = $this->getInput('s');
+        $videos = $this->queryResults($reduxState, 'allVideos(' . $channelId . ',)');
+        if ($videos === []) {
+            $videos = $this->queryResults($reduxState, 'videos(' . $channelId . ',)');
+        }
 
-        $videos = [];
-
-        if ($c !== null) {
-            $cStr = (string)$c;
-            $videosMethod1 = 'allVideos(' . $cStr . ',)';
-            $videosMethod2 = 'videos(' . $cStr . ',)';
-
-            $results = read_json_path($reduxState, 'api', 'queries', $videosMethod1, 'data', 'results');
-
-            if (is_array($results) === true) {
-                $videos = array_values($results);
-            } elseif (is_object($results) === true) {
-                $videos = array_values((array)$results);
-            } else {
-                $results = read_json_path($reduxState, 'api', 'queries', $videosMethod2, 'data', 'results');
-
-                if (is_array($results) === true) {
-                    $videos = array_values($results);
-                } elseif (is_object($results) === true) {
-                    $videos = array_values((array)$results);
-                }
-            }
-
-            $channelInfoMethod = 'channelInfo({"userChannelId":' . $cStr . '})';
-            $name = read_json_path($reduxState, 'api', 'queries', $channelInfoMethod, 'data', 'name');
-
-            if ($name !== null) {
-                $this->title = (string)$name;
-            }
-        } elseif ($p !== null) {
-            $pStr = (string)$p;
-            $playListVideosMethod = 'getPlaylistVideos(' . $pStr . ',)';
-            $playListMethod = 'getPlaylist(' . $pStr . ')';
-
-            $results = read_json_path($reduxState, 'api', 'queries', $playListVideosMethod, 'data', 'results');
-
-            if (is_array($results) === true) {
-                $videos = array_values($results);
-            } elseif (is_object($results) === true) {
-                $videos = array_values((array)$results);
-            }
-
-            $title = read_json_path($reduxState, 'api', 'queries', $playListMethod, 'data', 'title');
-
-            if ($title !== null) {
-                $this->title = (string)$title;
-            }
-        } elseif ($s !== null && $s !== '') {
-            $this->title = 'Поиск ' . (string)$s;
+        $name = read_json_path($reduxState, 'api', 'queries', 'channelInfo({"userChannelId":' . $channelId . '})', 'data', 'name');
+        if (is_string($name) === true && $name !== '') {
+            $this->title = $name;
         }
 
         return $videos;
     }
 
-    /**
-     * @return list<mixed>
-     */
-    private function getVideosFromSearchAPI(): array
+    private function getReduxState(string $html): object
     {
-        $s = (string)$this->getInput('s');
-
-        if ($s === '') {
-            return [];
-        }
-
-        $url = self::URI . '/api/search/video/?suggest=1&client=wdp&query=' . rawurlencode($s);
-
-        $contents = getContents($url);
-        $json = json_decode($contents);
-
-        if (is_object($json) === false || isset($json->results) === false || is_array($json->results) === false) {
-            return [];
-        }
-
-        return array_values($json->results);
-    }
-
-    private function getJSONData(string $html): object
-    {
-        if (preg_match(self::REDUX_REGEX, $html, $matches) !== 1) {
+        $raw = extract_spa_json_raw($html, 'reduxState');
+        if ($raw === null) {
             throwServerException('Could not find reduxState');
         }
 
-        $jsonString = str_replace(
-            array_keys(self::ESCAPE_MAP),
-            array_values(self::ESCAPE_MAP),
-            $matches[1]
-        );
-
-        $decoded = json_decode($jsonString, false);
+        try {
+            $decoded = Json::decode($this->unescapeHex($raw), false);
+        } catch (\JsonException $e) {
+            throwServerException('Failed to decode reduxState JSON: ' . $e->getMessage());
+        }
 
         if (is_object($decoded) === false) {
-            throwServerException('Failed to decode reduxState JSON');
+            throwServerException('Unexpected reduxState structure');
         }
 
         return $decoded;
     }
 
-    private function buildItemContent(
-        string $videoUrl,
-        string $thumbnailUrl,
-        string $description,
-        bool $hideDescription
-    ): string {
+    private function unescapeHex(string $json): string
+    {
+        $result = preg_replace_callback('/\\\\x([0-9a-fA-F]{2})/', static function (array $matches): string {
+            $code = (int) hexdec($matches[1]);
+
+            if ($code < 0 || $code > 255) {
+                return $matches[0];
+            }
+
+            $char = chr($code);
+
+            if ($char === '"' || $char === '\\') {
+                return '\\' . $char;
+            }
+
+            if ($code < 0x20) {
+                return sprintf('\\u%04x', $code);
+            }
+
+            return $char;
+        }, $json);
+
+        return is_string($result) === true ? $result : $json;
+    }
+
+    /**
+     * @return list<mixed>
+     */
+    private function queryResults(object $reduxState, string $queryKey): array
+    {
+        $results = read_json_path($reduxState, 'api', 'queries', $queryKey, 'data', 'results');
+
+        if (is_array($results) === true) {
+            return array_values($results);
+        }
+
+        if (is_object($results) === true) {
+            return array_values((array) $results);
+        }
+
+        return [];
+    }
+
+    /**
+     * @return list<mixed>
+     */
+    private function getVideosFromPlaylistApi(int $playlistId): array
+    {
+        $meta = $this->fetchJson(self::URI . '/api/playlist/custom/' . $playlistId . '/?client=wdp');
+        $title = is_object($meta) === true ? self::str($meta->title ?? null) : '';
+        if ($title !== '') {
+            $this->title = $title;
+        }
+
+        $data = $this->fetchJson(self::URI . '/api/playlist/custom/' . $playlistId . '/videos/?client=wdp&page=1');
+
+        return $this->apiResults($data);
+    }
+
+    /**
+     * @return list<mixed>
+     */
+    private function getVideosFromSearchAPI(string $query): array
+    {
+        $this->title = 'Поиск ' . $query;
+
+        $data = $this->fetchJson(self::URI . '/api/search/video/?suggest=1&client=wdp&query=' . rawurlencode($query));
+
+        return $this->apiResults($data);
+    }
+
+    private function fetchJson(string $url): mixed
+    {
+        try {
+            return Json::decode(getContents($url), false);
+        } catch (\JsonException $e) {
+            throwServerException('Invalid JSON response from API: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * @return list<mixed>
+     */
+    private function apiResults(mixed $data): array
+    {
+        if (is_object($data) === false || isset($data->results) === false || is_array($data->results) === false) {
+            throwServerException('Unexpected response structure from API');
+        }
+
+        return array_values($data->results);
+    }
+
+    private function parseTimestamp(mixed $value): ?int
+    {
+        if (is_int($value) === true) {
+            return $value > 0 ? $value : null;
+        }
+
+        if (is_string($value) === true && $value !== '') {
+            if (is_numeric($value) === true) {
+                $numeric = (int) $value;
+
+                return $numeric > 0 ? $numeric : null;
+            }
+
+            $timestamp = strtotime($value);
+
+            return $timestamp !== false && $timestamp > 0 ? $timestamp : null;
+        }
+
+        return null;
+    }
+
+    private function buildItemContent(string $videoUrl, string $thumbnailUrl, string $description, bool $hideDescription): string
+    {
         $content = '';
 
         if ($thumbnailUrl !== '') {
-            $content .= '<a href="' . e($videoUrl) . '">';
-            $content .= '<img src="' . e($thumbnailUrl) . '" style="' . self::CSS['image'] . '" />';
-            $content .= '</a><br/>';
+            $content .= '<a href="' . e($videoUrl) . '" style="' . self::CSS['link'] . '">';
+            $content .= '<img src="' . e($thumbnailUrl) . '" alt="" style="' . self::CSS['image'] . '" loading="lazy">';
+            $content .= '</a><br>';
         }
 
         if ($hideDescription === false && $description !== '') {
-            $descriptionWithLinks = preg_replace(
-                self::LINK_REGEX,
-                ' <a href="$1" target="_blank">$1</a> ',
-                $description . ' '
-            );
-
-            if ($descriptionWithLinks !== null) {
-                $content .= nl2br($descriptionWithLinks);
-            }
+            $content .= $this->renderDescription($description);
         }
 
         return $content;
+    }
+
+    private function renderDescription(string $description): string
+    {
+        $parts = preg_split(self::LINK_REGEX, $description, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if ($parts === false) {
+            return nl2br(e($description));
+        }
+
+        $html = '';
+        foreach ($parts as $index => $part) {
+            if ($index % 2 === 1) {
+                $html .= '<a href="' . e($part) . '" rel="noopener">' . e($part) . '</a>';
+            } else {
+                $html .= e($part);
+            }
+        }
+
+        return nl2br($html);
+    }
+
+    private static function str(mixed $value): string
+    {
+        return is_string($value) === true ? $value : '';
     }
 }
