@@ -7,6 +7,10 @@ namespace RSSBridge\Bridges;
 use RSSBridge\BridgeAbstract;
 use RSSBridge\Utils\Json;
 
+use function e;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
+
 abstract class MoebooruBase extends BridgeAbstract
 {
     public const CACHE_TIMEOUT = 1800;
@@ -61,6 +65,27 @@ abstract class MoebooruBase extends BridgeAbstract
         ],
     ];
 
+    private const int LIMIT_DEFAULT = 10;
+    private const int LIMIT_MAX = 100;
+    private const int TITLE_TAGS_MAX = 5;
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
+    private const int SOURCE_DISPLAY_MAX = 60;
+
+    private const array SKIP_STATUSES = ['deleted', 'flagged', 'pending'];
+
+    private const array RATINGS = [
+        's' => 'Safe',
+        'q' => 'Questionable',
+        'e' => 'Explicit',
+    ];
+
+    private const array CSS = [
+        'img' => 'display:block; float:none; clear:both; max-width:100%; height:auto; margin:8px 0;',
+        'link' => 'display:block; float:none; clear:both;',
+        'meta' => 'margin:8px 0; font-size:13px; text-align:left;',
+    ];
+
     abstract protected static function getBaseApiUrl(): string;
 
     abstract protected static function getPostUrlTemplate(): string;
@@ -69,43 +94,58 @@ abstract class MoebooruBase extends BridgeAbstract
 
     public function collectData(): void
     {
-        $tags = (string)$this->getInput('tags');
+        $tags = trim(self::str($this->getInput('tags')));
+        $limit = max(1, min(self::LIMIT_MAX, self::int($this->getInput('limit'), self::LIMIT_DEFAULT)));
+        $minScore = self::int($this->getInput('min_score'), 0);
+        $includeTags = (bool) $this->getInput('include_tags');
+        $embedImages = (bool) $this->getInput('embed_images');
 
-        $limitRaw = $this->getInput('limit');
-        $limit = $limitRaw !== null && $limitRaw !== '' ? (int)$limitRaw : 20;
-
-        $imageSizeRaw = $this->getInput('image_size');
-        $imageSize = $imageSizeRaw !== null && $imageSizeRaw !== '' ? (string)$imageSizeRaw : 'sample';
-
-        $includeTags = (bool)$this->getInput('include_tags');
-
-        $minScoreRaw = $this->getInput('min_score');
-        $minScore = $minScoreRaw !== null && $minScoreRaw !== '' ? (int)$minScoreRaw : 0;
-
-        $embedImages = (bool)$this->getInput('embed_images');
-
-        $limit = max(1, min(100, $limit));
-
+        $imageSize = self::str($this->getInput('image_size'));
+        $imageSize = $imageSize === 'original' ? 'original' : 'sample';
         if ($embedImages === true) {
             $imageSize = 'sample';
         }
 
-        $params = [
-            'limit' => $limit,
-            'page' => 1,
-        ];
+        $posts = $this->fetchPosts($tags, $limit);
+        if ($posts === []) {
+            throwClientException('No posts found for the given criteria. Check your tags and filters.');
+        }
 
+        foreach ($posts as $post) {
+            if (is_array($post) === false) {
+                continue;
+            }
+
+            if (self::int($post['score'] ?? null, 0) < $minScore) {
+                continue;
+            }
+
+            if (in_array(self::str($post['status'] ?? null), self::SKIP_STATUSES, true) === true) {
+                continue;
+            }
+
+            $item = $this->createFeedItem($post, $imageSize, $includeTags, $embedImages);
+            if ($item !== null) {
+                $this->items[] = $item;
+            }
+        }
+
+        if ($this->items === []) {
+            throwClientException('All posts were filtered out. Try lowering the minimum score or changing your tag query.');
+        }
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function fetchPosts(string $tags, int $limit): array
+    {
+        $params = ['limit' => $limit, 'page' => 1];
         if ($tags !== '') {
             $params['tags'] = $tags;
         }
 
-        $apiUrl = static::getBaseApiUrl() . '?' . http_build_query($params);
-
-        try {
-            $response = getContents($apiUrl, ['Accept: application/json']);
-        } catch (\Exception $e) {
-            throwServerException('Failed to fetch data from API: ' . $e->getMessage());
-        }
+        $response = getContents(static::getBaseApiUrl() . '?' . http_build_query($params), ['Accept: application/json']);
 
         try {
             $posts = Json::decode($response);
@@ -117,205 +157,190 @@ abstract class MoebooruBase extends BridgeAbstract
             throwServerException('Unexpected response structure from API');
         }
 
-        if (count($posts) === 0) {
-            throwClientException('No posts found for the given criteria. Check your tags and filters.');
-        }
+        $posts = array_values(array_filter($posts, is_array(...)));
 
-        $itemsAdded = 0;
-        foreach ($posts as $post) {
-            if (is_array($post) === false) {
-                continue;
-            }
-
-            $score = (int)($post['score'] ?? 0);
-            if ($score < $minScore) {
-                continue;
-            }
-
-            $status = (string)($post['status'] ?? '');
-            if ($status === 'deleted' || $status === 'flagged') {
-                continue;
-            }
-
-            $this->items[] = $this->createFeedItem($post, $imageSize, $includeTags, $embedImages);
-            $itemsAdded++;
-        }
-
-        if ($itemsAdded === 0) {
-            throwClientException('All posts were filtered out. Try lowering the minimum score or changing your tag query.');
-        }
+        /** @var list<array<string, mixed>> $posts */
+        return $posts;
     }
 
     /**
      * @param array<string, mixed> $post
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null
      */
-    private function createFeedItem(array $post, string $imageSize, bool $includeTags, bool $embedImages): array
+    private function createFeedItem(array $post, string $imageSize, bool $includeTags, bool $embedImages): ?array
     {
-        $id = (int)($post['id'] ?? 0);
-        $author = (string)($post['author'] ?? 'Anonymous');
-        $tags = (string)($post['tags'] ?? '');
-        $rating = (string)($post['rating'] ?? 's');
-        $createdAt = (int)($post['created_at'] ?? time());
-
-        $title = "Post #{$id} by {$author}";
-        if ($includeTags === true && $tags !== '') {
-            $topTags = implode(', ', array_slice(explode(' ', $tags), 0, 5));
-            $title .= " [{$topTags}]";
+        $id = self::int($post['id'] ?? null, 0);
+        if ($id <= 0) {
+            return null;
         }
 
-        $imageUrl = $this->getImageUrl($post, $imageSize);
+        $author = self::str($post['author'] ?? null);
+        $author = $author !== '' ? $author : 'Anonymous';
 
-        $content = $this->buildContent($post, $imageUrl, $embedImages);
+        $tags = self::tagList(self::str($post['tags'] ?? null));
+        $uri = static::getPostUrlTemplate() . $id;
 
-        $ratingText = $this->mapRating($rating);
+        $title = sprintf('Post #%d by %s', $id, $author);
+        if ($includeTags === true && $tags !== []) {
+            $title .= ' [' . implode(', ', array_slice($tags, 0, self::TITLE_TAGS_MAX)) . ']';
+        }
+
+        $imageUrl = $this->imageUrl($post, $imageSize);
+        $ratingText = $this->mapRating(self::str($post['rating'] ?? null));
 
         $categories = [static::getBaseCategory(), $ratingText];
-        if ($tags !== '') {
-            $tagArray = explode(' ', $tags);
-            $cleanTags = array_values(array_filter($tagArray, fn($tag) => str_contains($tag, ':') === false));
-            $categories = array_merge($categories, $cleanTags);
+        foreach ($tags as $tag) {
+            if (str_contains($tag, ':') === false) {
+                $categories[] = $tag;
+            }
         }
 
-        $md5 = (string)($post['md5'] ?? '');
-        $uid = $md5 !== '' ? $md5 : (string)$id;
+        $md5 = self::str($post['md5'] ?? null);
 
-        return [
+        $item = [
             'title' => $title,
-            'uri' => static::getPostUrlTemplate() . $id,
-            'content' => $content,
-            'timestamp' => $createdAt,
+            'uri' => $uri,
+            'content' => $this->buildContent($post, $imageUrl, $imageSize, $uri, $ratingText, $embedImages),
             'author' => $author,
-            'uid' => $uid,
+            'uid' => $md5 !== '' ? $md5 : (string) $id,
             'categories' => $categories,
         ];
-    }
 
-    /**
-     * @param array<string, mixed> $post
-     */
-    private function getImageUrl(array $post, string $size): string
-    {
-        $url = match ($size) {
-            'original' => (string)($post['file_url'] ?? ''),
-            default => (string)($post['sample_url'] ?? ''),
-        };
-
-        if ($url === '' && $size === 'sample') {
-            $url = (string)($post['file_url'] ?? '');
-        } elseif ($url === '' && $size === 'original') {
-            $url = (string)($post['sample_url'] ?? '');
+        $createdAt = self::int($post['created_at'] ?? null, 0);
+        if ($createdAt > 0) {
+            $item['timestamp'] = $createdAt;
         }
 
-        return $url;
-    }
-
-    private function mapRating(string $rating): string
-    {
-        return match ($rating) {
-            's' => 'Safe',
-            'q' => 'Questionable',
-            'e' => 'Explicit',
-            default => 'Unknown',
-        };
+        return $item;
     }
 
     /**
      * @param array<string, mixed> $post
      */
-    private function buildContent(array $post, string $imageUrl, bool $embedImages): string
+    private function imageUrl(array $post, string $size): string
     {
-        $id = (int)($post['id'] ?? 0);
-        $width = (int)($post['width'] ?? 0);
-        $height = (int)($post['height'] ?? 0);
-        $score = (int)($post['score'] ?? 0);
-        $source = (string)($post['source'] ?? '');
-        $rating = (string)($post['rating'] ?? 's');
-        $fileSize = (int)($post['file_size'] ?? 0);
-        $fileExt = (string)($post['file_ext'] ?? '');
+        $candidates = $size === 'original' ? ['file_url', 'jpeg_url', 'sample_url', 'preview_url'] : ['sample_url', 'jpeg_url', 'file_url', 'preview_url'];
 
-        $ratingText = $this->mapRating($rating);
+        foreach ($candidates as $key) {
+            $url = trim(self::str($post[$key] ?? null));
+            if ($url !== '') {
+                return $url;
+            }
+        }
 
+        return '';
+    }
+
+    /**
+     * @param array<string, mixed> $post
+     */
+    private function buildContent(array $post, string $imageUrl, string $imageSize, string $uri, string $ratingText, bool $embedImages): string
+    {
         $parts = [];
 
         if ($imageUrl !== '') {
-            $displayUrl = $imageUrl;
+            $displayUrl = $embedImages === true ? media_embed_url_to_data_uri(
+                $imageUrl,
+                $this->cache,
+                self::EMBED_CACHE_TTL,
+                media_embed_parse_size(self::EMBED_MAX_SIZE),
+                null,
+                $this->logger
+            ) : $imageUrl;
 
-            if ($embedImages === true) {
-                try {
-                    $dataUri = media_embed_url_to_data_uri($imageUrl);
-                    if ($dataUri !== '') {
-                        $displayUrl = $dataUri;
-                    }
-                } catch (\Exception $e) {
-                    $displayUrl = $imageUrl;
-                }
-            }
-
-            $imgTag = '<img src="' . e($displayUrl) . '" alt="Post #' . e((string)$id) . '"';
-            if ($width > 0 && $height > 0) {
-                $displayWidth = min($width, 800);
-                $imgTag .= ' width="' . e((string)$displayWidth) . '"';
-            }
-            $imgTag .= ' loading="lazy" />';
-
-            $parts[] = '<p><a href="' . e(static::getPostUrlTemplate() . $id) . '">' . $imgTag . '</a></p>';
+            $alt = 'Post #' . self::int($post['id'] ?? null, 0);
+            $img = '<img src="' . e($displayUrl) . '" alt="' . e($alt) . '" style="' . self::CSS['img'] . '" loading="lazy">';
+            $parts[] = '<p style="' . self::CSS['meta'] . '"><a href="' . e($uri) . '" style="' . self::CSS['link'] . '">' . $img . '</a></p>';
         }
 
         $meta = [];
         $meta[] = '<strong>Rating:</strong> ' . e($ratingText);
-        $meta[] = '<strong>Score:</strong> ' . e((string)$score);
+        $meta[] = '<strong>Score:</strong> ' . e((string) self::int($post['score'] ?? null, 0));
 
+        $width = self::int($post['width'] ?? null, 0);
+        $height = self::int($post['height'] ?? null, 0);
         if ($width > 0 && $height > 0) {
-            $meta[] = '<strong>Dimensions:</strong> ' . e((string)$width) . '&times;' . e((string)$height);
+            $meta[] = '<strong>Dimensions:</strong> ' . $width . '&times;' . $height;
         }
 
-        if ($fileSize > 0) {
-            $sizeStr = $this->formatFileSize($fileSize);
-            if ($fileExt !== '') {
-                $sizeStr .= ' (.' . e($fileExt) . ')';
+        if ($imageSize === 'sample') {
+            $sampleWidth = self::int($post['sample_width'] ?? null, 0);
+            $sampleHeight = self::int($post['sample_height'] ?? null, 0);
+            if ($sampleWidth > 0 && $sampleHeight > 0 && ($sampleWidth !== $width || $sampleHeight !== $height)) {
+                $meta[] = '<strong>Shown:</strong> ' . $sampleWidth . '&times;' . $sampleHeight;
             }
-            $meta[] = '<strong>File size:</strong> ' . $sizeStr;
         }
 
-        if ($source !== '') {
-            $meta[] = '<strong>Source:</strong> <a href="' . e($source) . '">' . e($this->truncateUrl($source)) . '</a>';
+        $fileSize = self::int($post['file_size'] ?? null, 0);
+        if ($fileSize > 0) {
+            $sizeText = $this->formatFileSize($fileSize);
+            $fileExt = self::str($post['file_ext'] ?? null);
+            if ($fileExt !== '') {
+                $sizeText .= ' (.' . e($fileExt) . ')';
+            }
+            $meta[] = '<strong>File size:</strong> ' . $sizeText;
         }
 
-        $parts[] = '<p>' . implode('<br />', $meta) . '</p>';
+        $source = trim(self::str($post['source'] ?? null));
+        if ($source !== '' && (str_starts_with($source, 'https://') === true || str_starts_with($source, 'http://') === true)) {
+            $meta[] = '<strong>Source:</strong> <a href="' . e($source) . '" rel="noopener">' . e($this->displayUrl($source)) . '</a>';
+        }
 
-        return implode("\n", $parts);
+        $parts[] = '<p style="' . self::CSS['meta'] . '">' . implode('<br>', $meta) . '</p>';
+
+        return implode('', $parts);
+    }
+
+    private function mapRating(string $rating): string
+    {
+        return self::RATINGS[$rating] ?? 'Unknown';
     }
 
     private function formatFileSize(int $bytes): string
     {
-        if ($bytes >= 1024 * 1024 * 1024) {
-            return round($bytes / (1024 * 1024 * 1024), 2) . ' GB';
-        }
-        if ($bytes >= 1024 * 1024) {
-            return round($bytes / (1024 * 1024), 2) . ' MB';
-        }
-        if ($bytes >= 1024) {
-            return round($bytes / 1024, 2) . ' KB';
-        }
-        return $bytes . ' B';
+        $units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        $index = max(0, min((int) floor(log(max(1, $bytes), 1024)), count($units) - 1));
+        $value = $bytes / (1024 ** $index);
+
+        return number_format($value, $index === 0 ? 0 : 2, '.', '') . ' ' . $units[$index];
     }
 
-    private function truncateUrl(string $url): string
+    private function displayUrl(string $url): string
     {
-        $parsed = parse_url($url);
-        if ($parsed === false) {
-            return $url;
+        $host = parse_url($url, PHP_URL_HOST);
+        $path = parse_url($url, PHP_URL_PATH);
+        $display = (is_string($host) === true ? $host : '') . (is_string($path) === true ? $path : '');
+
+        if ($display === '') {
+            $display = $url;
         }
 
-        $host = $parsed['host'] ?? '';
-        $path = $parsed['path'] ?? '';
+        return mb_strlen($display, 'UTF-8') > self::SOURCE_DISPLAY_MAX ? mb_substr($display, 0, self::SOURCE_DISPLAY_MAX - 3, 'UTF-8') . '...' : $display;
+    }
 
-        $display = $host . $path;
-        if (strlen($display) > 60) {
-            return substr($display, 0, 57) . '...';
+    /**
+     * @return list<string>
+     */
+    private static function tagList(string $tags): array
+    {
+        if ($tags === '') {
+            return [];
         }
 
-        return $display;
+        return array_values(array_filter(explode(' ', $tags), static fn(string $tag): bool => $tag !== ''));
+    }
+
+    private static function str(mixed $value): string
+    {
+        return is_string($value) === true ? $value : '';
+    }
+
+    private static function int(mixed $value, int $default): int
+    {
+        if (is_int($value) === true) {
+            return $value;
+        }
+
+        return is_string($value) === true && is_numeric($value) === true ? (int) $value : $default;
     }
 }

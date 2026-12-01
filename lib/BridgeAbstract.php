@@ -67,15 +67,30 @@ abstract class BridgeAbstract
 
     public function getName(): string
     {
+        return $this->getStaticName();
+    }
+
+    final public function getStaticName(): string
+    {
         return static::NAME ?? $this->getShortName();
     }
 
     public function getURI(): string
     {
+        return $this->getStaticURI();
+    }
+
+    final public function getStaticURI(): string
+    {
         return static::URI ?? 'https://github.com/LordArrin/rss-bridge/';
     }
 
     public function getIcon(): string
+    {
+        return $this->getStaticIcon();
+    }
+
+    final public function getStaticIcon(): string
     {
         if (is_string(static::URI) === true && static::URI !== '') {
             return rtrim(static::URI, '/') . '/favicon.ico';
@@ -90,10 +105,20 @@ abstract class BridgeAbstract
 
     public function getDescription(): string
     {
+        return $this->getStaticDescription();
+    }
+
+    final public function getStaticDescription(): string
+    {
         return static::DESCRIPTION;
     }
 
     public function getMaintainer(): string
+    {
+        return $this->getStaticMaintainer();
+    }
+
+    final public function getStaticMaintainer(): string
     {
         return static::MAINTAINER;
     }
@@ -115,6 +140,11 @@ abstract class BridgeAbstract
     }
 
     public function getCacheTimeout(): int
+    {
+        return $this->getStaticCacheTimeout();
+    }
+
+    final public function getStaticCacheTimeout(): int
     {
         return static::CACHE_TIMEOUT;
     }

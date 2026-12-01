@@ -14,12 +14,6 @@ final class HonkaiImpact3rdBridge extends HoyoBase
     protected const API_URL_TEMPLATE = 'https://sg-public-api-static.hoyoverse.com/content_v2_user/app/5fcd2aa439ca4aea/getContentList?iPageSize=%u&iPage=1&sLangKey=%s&iChanId=514&isPreview=0';
     protected const ARTICLE_URL_TEMPLATE = '/global/en-us/news/%u';
 
-    protected const LANGUAGE_VALUES = [
-        'English' => 'en-us',
-        'German' => 'de-de',
-        'French' => 'fr-fr',
-    ];
-
     public const PARAMETERS = [
         '' => [
             'limit' => [

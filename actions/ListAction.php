@@ -43,12 +43,12 @@ final class ListAction implements ActionInterface
 
             $list->bridges[$bridgeClassName] = [
                 'status'      => $status,
-                'uri'         => $bridge->getURI(),
-                'name'        => $bridge->getName(),
-                'icon'        => $bridge->getIcon(),
+                'uri'         => $bridge->getStaticURI(),
+                'name'        => $bridge->getStaticName(),
+                'icon'        => $bridge->getStaticIcon(),
                 'parameters'  => $bridge->getParameters(),
-                'maintainer'  => $bridge->getMaintainer(),
-                'description' => $bridge->getDescription()
+                'maintainer'  => $bridge->getStaticMaintainer(),
+                'description' => $bridge->getStaticDescription(),
             ];
         }
 

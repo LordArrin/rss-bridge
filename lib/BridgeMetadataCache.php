@@ -282,15 +282,17 @@ final class BridgeMetadataCache
                     continue;
                 }
 
+                $uri = $bridge->getStaticURI();
+
                 $metadata[$className] = [
-                    'name' => $bridge->getName(),
-                    'uri' => $bridge->getURI(),
-                    'description' => $bridge->getDescription(),
+                    'name' => $bridge->getStaticName(),
+                    'uri' => $uri,
+                    'description' => $bridge->getStaticDescription(),
                     'parameters' => $bridge->getParameters(),
-                    'domain' => $this->extractDomain($bridge->getURI()),
+                    'domain' => $this->extractDomain($uri),
                     'short_name' => $shortName,
-                    'maintainer' => $bridge->getMaintainer(),
-                    'cache_timeout' => $bridge->getCacheTimeout(),
+                    'maintainer' => $bridge->getStaticMaintainer(),
+                    'cache_timeout' => $bridge->getStaticCacheTimeout(),
                 ];
             }
         }

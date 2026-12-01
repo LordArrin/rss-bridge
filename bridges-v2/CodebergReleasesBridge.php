@@ -7,6 +7,12 @@ namespace RSSBridge\Bridges;
 use RSSBridge\BridgeAbstract;
 use RSSBridge\Utils\Json;
 
+use function break_annoying_html_tags;
+use function e;
+use function markdownToHtml;
+use function matches_keyword_rules;
+use function urljoin;
+
 final class CodebergReleasesBridge extends BridgeAbstract
 {
     public const NAME = 'Codeberg Releases';
@@ -16,17 +22,17 @@ final class CodebergReleasesBridge extends BridgeAbstract
     public const CACHE_TIMEOUT = 3600;
 
     public const PARAMETERS = [
-        [
+        '' => [
             'owner' => [
                 'name' => 'Owner',
                 'title' => 'User or organization',
-                'exampleValue' => 'OpenRGB',
+                'exampleValue' => 'Librelancer',
                 'required' => true,
                 'pattern' => '[A-Za-z0-9_.-]+',
             ],
             'repo' => [
                 'name' => 'Repository',
-                'exampleValue' => 'OpenRGB',
+                'exampleValue' => 'Librelancer',
                 'required' => true,
                 'pattern' => '[A-Za-z0-9_.-]+',
             ],
@@ -52,7 +58,7 @@ final class CodebergReleasesBridge extends BridgeAbstract
                 'name' => 'Filter downloads',
                 'title' => 'Comma-separated patterns (OR). + joins with AND, * is a wildcard, -prefix excludes. Empty shows all.',
                 'type' => 'text',
-                'exampleValue' => '*Windows_64*.msi, *i386_trixie_*.deb',
+                'exampleValue' => 'librelancer-20*win64.zip',
                 'required' => false,
             ],
         ],
@@ -67,24 +73,11 @@ final class CodebergReleasesBridge extends BridgeAbstract
         $this->validateSlug($owner);
         $this->validateSlug($repo);
 
-        $limitInput = (int) ($this->getInput('limit') ?? 0);
-        if ($limitInput > 0) {
-            $limit = max(1, min(50, $limitInput));
-        } else {
-            $limit = 10;
-        }
+        $limit = (int) ($this->getInput('limit') ?? 5);
+        $limit = max(1, min(50, $limit));
 
-        $prereleasesInput = strtolower(trim((string) $this->getInput('include_prereleases')));
-        $excludeValues = ['0', 'false', 'off', 'no', 'exclude', 'disabled'];
-        $includePrereleases = in_array($prereleasesInput, $excludeValues, true) === false;
-
-        $downloadsInput = strtolower(trim((string) $this->getInput('downloads_mode')));
-        $downloadsMode = match ($downloadsInput) {
-            'hide', 'none', '0', 'off', 'false' => 'hide',
-            'enclosures', 'enclosure' => 'enclosures',
-            default => 'inline',
-        };
-
+        $includePrereleases = (string) $this->getInput('include_prereleases') !== '0';
+        $downloadsMode = (string) $this->getInput('downloads_mode');
         $downloadsFilter = trim((string) $this->getInput('downloads_filter'));
 
         for ($page = 1; $page <= self::MAX_PAGES && count($this->items) < $limit; ++$page) {
@@ -160,7 +153,7 @@ final class CodebergReleasesBridge extends BridgeAbstract
 
     private function validateSlug(string $value): void
     {
-        if (preg_match('/^[A-Za-z0-9_.-]+$/', $value) === 0) {
+        if (preg_match('/^[A-Za-z0-9_.-]+$/', $value) !== 1) {
             throwClientException('Owner and repository may contain letters, digits, dot, dash and underscore only.');
         }
     }
@@ -171,7 +164,7 @@ final class CodebergReleasesBridge extends BridgeAbstract
     private function fetchJson(string $url): array
     {
         $headers = ['Accept: application/json', 'User-Agent: RSS-Bridge CodebergReleasesBridge'];
-        $body = (string) getContents($url, $headers);
+        $body = getContents($url, $headers);
         $trimmed = ltrim($body);
         if ($trimmed === '' || (str_starts_with($trimmed, '[') === false && str_starts_with($trimmed, '{') === false)) {
             throwServerException('Codeberg API returned a non-JSON response (anti-bot challenge or incorrect URL). Verify the repository and that the instance is reachable.');
@@ -227,10 +220,19 @@ final class CodebergReleasesBridge extends BridgeAbstract
             $timestamp = time();
         }
 
-        $categories = array_values(array_filter([
-            $tag !== '' ? $tag : null,
-            ($release['prerelease'] ?? false) === true ? 'pre-release' : null,
-        ], fn(?string $v): bool => $v !== null));
+        $author = $owner;
+        $authorData = $release['author'] ?? null;
+        if (is_array($authorData) === true && isset($authorData['login']) === true && is_string($authorData['login']) === true) {
+            $author = $authorData['login'];
+        }
+
+        $categories = [];
+        if ($tag !== '') {
+            $categories[] = $tag;
+        }
+        if (($release['prerelease'] ?? false) === true) {
+            $categories[] = 'pre-release';
+        }
 
         $content = $this->buildContent($release, $downloadsMode, $downloadsFilter);
         if ($content === '') {
@@ -246,7 +248,7 @@ final class CodebergReleasesBridge extends BridgeAbstract
             'uri' => $uri,
             'title' => $title,
             'timestamp' => $timestamp,
-            'author' => (string) ($release['author']['login'] ?? $owner),
+            'author' => $author,
             'content' => $content,
             'enclosures' => $enclosures,
             'categories' => $categories,
@@ -258,13 +260,7 @@ final class CodebergReleasesBridge extends BridgeAbstract
     {
         $url = trim($url);
 
-        return match (true) {
-            $url === '' => '',
-            str_starts_with($url, 'http://') || str_starts_with($url, 'https://') => $url,
-            str_starts_with($url, '//') => 'https:' . $url,
-            str_starts_with($url, '/') => rtrim(self::URI, '/') . $url,
-            default => self::URI . $url,
-        };
+        return $url === '' ? '' : urljoin(self::URI, $url);
     }
 
     /**
@@ -326,6 +322,8 @@ final class CodebergReleasesBridge extends BridgeAbstract
                     'markupEscaped' => true,
                     'urlsLinked' => true,
                 ]);
+
+                $html = break_annoying_html_tags($html);
 
                 $html = preg_replace(
                     '/<ul([^>]*)>/',

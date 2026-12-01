@@ -184,7 +184,7 @@ final class FrontpageAction implements ActionInterface
                     $contextParameters = array_merge($contextParameters, $parameters['global']);
                 }
 
-                if (is_numeric($contextName) === false) {
+                if ($contextName !== '' && is_numeric($contextName) === false) {
                     $card .= '<h5>' . $e($contextName) . "</h5>\n";
                 }
 

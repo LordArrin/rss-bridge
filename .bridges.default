@@ -9,3 +9,7 @@ iframe = true
 ; See the following for a description:
 ; https://support.google.com/youtube/answer/171780?hl=en#zippy=%2Cturn-on-privacy-enhanced-mode
 nocookie = true
+
+[NationalGeographicBridge]
+api_context = "eyJjb250ZW50VHlwZSI6IlVuaXNvbkh1YiIsInZhcmlhYmxlcyI6eyJsb2NhdG9yIjoiL3BhZ2VzL3RvcGljL2xhdGVzdC1zdG9yaWVzIiwicG9ydGZvbGlvIjoibmF0Z2VvIiwicXVlcnlUeXBlIjoiTE9DQVRPUiJ9LCJtb2R1bGVJZCI6bnVsbH0"
+latest_stories_ids = "1df278bb-0e3d-4a67-a0ce-8fae48392822-f2-m1"

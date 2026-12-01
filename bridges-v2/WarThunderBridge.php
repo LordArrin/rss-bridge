@@ -6,6 +6,10 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function e;
+use function urljoin;
+
 final class WarThunderBridge extends BridgeAbstract
 {
     public const NAME = 'War Thunder';
@@ -14,18 +18,46 @@ final class WarThunderBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    private const IMG_STYLE = 'display: block; float: none; clear: both; max-width: 1600px; width: auto; height: auto; margin: 16px 0 16px 0; padding: 0;';
-    private const LIST_STYLE = 'display: block; list-style-type: disc; margin: 16px 0 16px 24px; padding: 0; text-align: left;';
-    private const LI_STYLE = 'display: list-item; margin: 4px 0; text-align: left;';
+    private const array CSS = [
+        'img' => 'display: block; float: none; clear: both; max-width: 1400px; width: auto; height: auto; margin: 16px 0 16px 0; padding: 0;',
+        'imglink' => 'display: block; float: none; clear: both;',
+        'video' => 'display: block; float: none; clear: both; max-width: 1400px; width: 100%; height: auto; margin: 0; padding: 0;',
+        'videobox' => 'display: block; float: none; clear: both; max-width: 1400px; margin: 16px 0; text-align: left;',
+        'list' => 'display: block; float: none; clear: both; list-style-type: disc; margin: 16px 0 16px 24px; padding: 0; text-align: left;',
+        'li' => 'display: list-item; margin: 4px 0; text-align: left;',
+        'block' => 'display: block; float: none; clear: both; text-align: left;',
+        'links' => 'display: block; float: none; clear: both; text-align: left; margin: 16px 0;',
+    ];
 
-    private const LIMIT_PREVIEW_MAX = 10;
-    private const LIMIT_FULL_MAX = 5;
-    private const REQUEST_DELAY_MS = 1500;
-    private const ITEMS_PER_PAGE = 18;
-    private const CACHE_PREFIX_YT_THUMBNAIL = 'yt_thumb_';
+    private const int LIMIT_PREVIEW_MAX = 10;
+    private const int LIMIT_FULL_MAX = 5;
+    private const int ITEMS_PER_PAGE = 18;
+    private const int ARTICLE_CACHE_TTL = 86400;
+
+    private const array DROP_TAGS = ['script', 'style', 'nav', 'footer'];
+    private const array DROP_SELECTORS = ['.showcase', '.e-video__button'];
+    private const array IMG_DROP_ATTRIBUTES = ['width', 'height', 'align', 'style', 'hspace', 'vspace', 'border'];
+    private const array MEDIA_DROP_ATTRIBUTES = ['width', 'height', 'align', 'style'];
+
+    private const array MONTHS = [
+        'january' => 1, 'february' => 2, 'march' => 3, 'april' => 4, 'may' => 5, 'june' => 6,
+        'july' => 7, 'august' => 8, 'september' => 9, 'october' => 10, 'november' => 11, 'december' => 12,
+        'января' => 1, 'февраля' => 2, 'марта' => 3, 'апреля' => 4, 'мая' => 5, 'июня' => 6,
+        'июля' => 7, 'августа' => 8, 'сентября' => 9, 'октября' => 10, 'ноября' => 11, 'декабря' => 12,
+        'janvier' => 1, 'février' => 2, 'mars' => 3, 'avril' => 4, 'mai' => 5, 'juin' => 6,
+        'juillet' => 7, 'août' => 8, 'septembre' => 9, 'octobre' => 10, 'novembre' => 11, 'décembre' => 12,
+        'enero' => 1, 'febrero' => 2, 'marzo' => 3, 'mayo' => 5, 'junio' => 6,
+        'julio' => 7, 'agosto' => 8, 'septiembre' => 9, 'octubre' => 10, 'noviembre' => 11, 'diciembre' => 12,
+        'janeiro' => 1, 'fevereiro' => 2, 'março' => 3, 'maio' => 5, 'junho' => 6,
+        'julho' => 7, 'setembro' => 9, 'outubro' => 10, 'novembro' => 11, 'dezembro' => 12,
+        'stycznia' => 1, 'lutego' => 2, 'marca' => 3, 'kwietnia' => 4, 'maja' => 5, 'czerwca' => 6,
+        'lipca' => 7, 'sierpnia' => 8, 'września' => 9, 'października' => 10, 'listopada' => 11, 'grudnia' => 12,
+        'ledna' => 1, 'února' => 2, 'března' => 3, 'dubna' => 4, 'května' => 5, 'června' => 6,
+        'července' => 7, 'srpna' => 8, 'září' => 9, 'října' => 10, 'listopadu' => 11, 'prosince' => 12,
+    ];
 
     public const PARAMETERS = [
-        [
+        '' => [
             'language' => [
                 'name' => 'Language',
                 'type' => 'list',
@@ -37,7 +69,7 @@ final class WarThunderBridge extends BridgeAbstract
                     'Español' => 'es',
                     'Português' => 'pt',
                     'Polski' => 'pl',
-                    'Čeština' => 'cs',
+                    'Čeština' => 'cz',
                     '한국어' => 'ko',
                     '中文' => 'zh',
                 ],
@@ -57,294 +89,53 @@ final class WarThunderBridge extends BridgeAbstract
         ],
     ];
 
-    private function checkYouTubeThumbnail(string $videoId): string
+    public function collectData(): void
     {
-        $cacheKey = self::CACHE_PREFIX_YT_THUMBNAIL . $videoId;
-        $cached = $this->loadCacheValue($cacheKey);
+        $language = (string) ($this->getInput('language') ?? 'en');
+        $fetchFull = (bool) $this->getInput('fetch_full');
+        $limit = $this->resolveLimit($fetchFull);
 
-        if (is_string($cached) === true) {
-            return $cached;
+        $newsList = $this->fetchNewsList($language, $limit);
+
+        if ($newsList === []) {
+            throwServerException('Failed to fetch news from War Thunder.');
         }
 
-        $maxResUrl = "https://img.youtube.com/vi/{$videoId}/maxresdefault.jpg";
-        $fallbackUrl = "https://img.youtube.com/vi/{$videoId}/hqdefault.jpg";
-        $thumbnailUrl = $fallbackUrl;
+        foreach ($newsList as $news) {
+            $link = $news['link'];
+            $content = $news['description'] !== '' ? '<p style="' . self::CSS['block'] . '">' . e($news['description']) . '</p>' : '';
 
-        try {
-            $curlOptions = [
-                CURLOPT_RANGE => 'bytes=0-0',
-                CURLOPT_TIMEOUT => 5,
-                CURLOPT_CONNECTTIMEOUT => 3,
+            if ($news['image'] !== '') {
+                $content = '<img src="' . e($news['image']) . '" style="' . self::CSS['img'] . '">' . $content;
+            }
+
+            if ($fetchFull === true && $link !== '') {
+                $fullContent = $this->fetchFullContent($link);
+                if ($fullContent !== '') {
+                    $content = $fullContent;
+                }
+            }
+
+            $this->items[] = [
+                'title' => $news['title'],
+                'uri' => $link,
+                'content' => break_annoying_html_tags($content, true),
+                'timestamp' => $news['date'],
+                'uid' => $link,
             ];
-
-            $response = getContents($maxResUrl, [], $curlOptions, true);
-
-            if ($response instanceof \RSSBridge\Http\Response) {
-                $code = $response->getCode();
-                if ($code >= 200 && $code < 400) {
-                    $thumbnailUrl = $maxResUrl;
-                }
-            }
-        } catch (\Exception $e) {
-            // Fallback to hqdefault on error
-        }
-
-        $this->saveCacheValue($cacheKey, $thumbnailUrl, 604800);
-
-        return $thumbnailUrl;
-    }
-
-    private function processYouTubeIframes(string $html): string
-    {
-        return (string) preg_replace_callback(
-            '/<iframe[^>]*src=["\'](?:https?:)?\/\/(?:www\.)?youtube\.com\/embed\/([a-zA-Z0-9_-]+)[^"\']*["\'][^>]*>/i',
-            function (array $matches): string {
-                $videoId = $matches[1];
-                $thumbnailUrl = $this->checkYouTubeThumbnail($videoId);
-                $videoUrl = "https://www.youtube.com/watch?v={$videoId}";
-
-                $escapedVideoUrl = htmlspecialchars($videoUrl, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                $escapedThumbnailUrl = htmlspecialchars($thumbnailUrl, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-
-                $linkOpen = '<a href="' . $escapedVideoUrl . '" target="_blank" rel="noopener">';
-                $img = '<img src="' . $escapedThumbnailUrl . '" style="' . self::IMG_STYLE . '" alt="YouTube Video" />';
-                $linkClose = '</a>';
-                $textLink = '<a href="' . $escapedVideoUrl . '" target="_blank" rel="noopener" style="display: block; text-align: center; margin: 0 0 16px 0;">Watch on YouTube</a>';
-
-                return '<p>' . $linkOpen . $img . $linkClose . $textLink . '</p>';
-            },
-            $html
-        );
-    }
-
-    private function processHtmlContent(string $html): string
-    {
-        $html = (string) preg_replace_callback('/<img\s+([^>]*)>/i', function (array $matches): string {
-            $attributes = (string) preg_replace('/\s+(width|height|align|style)=["\'][^"\']*["\']/i', '', $matches[1]);
-            $attributes = trim($attributes);
-
-            if ($attributes !== '') {
-                $attributes .= ' ';
-            }
-
-            return '<img ' . $attributes . 'style="' . self::IMG_STYLE . '" align="left" />';
-        }, $html);
-
-        $html = (string) preg_replace_callback('/<ul\s+([^>]*)>/i', function (array $matches): string {
-            $attributes = $matches[1];
-            $attributes = (string) preg_replace('/\s*style=["\'][^"\']*["\']/i', '', $attributes);
-            $attributes = trim($attributes);
-
-            if ($attributes !== '') {
-                $attributes .= ' ';
-            }
-
-            return '<ul ' . $attributes . 'style="' . self::LIST_STYLE . '">';
-        }, $html);
-
-        $html = (string) preg_replace_callback('/<li\s+([^>]*)>/i', function (array $matches): string {
-            $attributes = $matches[1];
-            $attributes = (string) preg_replace('/\s*style=["\'][^"\']*["\']/i', '', $attributes);
-            $attributes = trim($attributes);
-
-            if ($attributes !== '') {
-                $attributes .= ' ';
-            }
-
-            return '<li ' . $attributes . 'style="' . self::LI_STYLE . '">';
-        }, $html);
-
-        $html = (string) preg_replace_callback('/<(p|div|h[1-6])\s+([^>]*)>/i', function (array $matches): string {
-            $tag = strtolower($matches[1]);
-            $regex = '/\s*style=["\'][^"\']*text-align\s*:\s*center[^"\']*["\']/i';
-            $attributes = trim((string) preg_replace($regex, '', $matches[2]));
-
-            if ($attributes === '') {
-                return '<' . $tag . ' align="left">';
-            }
-
-            return '<' . $tag . ' ' . $attributes . ' align="left">';
-        }, $html);
-
-        return $html;
-    }
-
-    private function removeGarbage(\Dom\Element $article): void
-    {
-        foreach ($article->querySelectorAll('script, style, nav, footer, .showcase, .e-video__button') as $element) {
-            if ($element instanceof \Dom\Element === true) {
-                $element->remove();
-            }
-        }
-    }
-
-    private function processImageContainers(\Dom\Element $article): void
-    {
-        $figures = $article->querySelectorAll('.e-figure.-no-caption, .e-figure');
-
-        foreach ($figures as $figure) {
-            if ($figure instanceof \Dom\Element === false) {
-                continue;
-            }
-
-            $img = $figure->querySelector('img');
-            if ($img === null) {
-                continue;
-            }
-
-            $src = $img->getAttribute('src');
-            if ($src === null || $src === '') {
-                $src = $img->getAttribute('data-src');
-            }
-
-            if ($src === null || $src === '') {
-                continue;
-            }
-
-            if (str_starts_with($src, '//') === true) {
-                $src = 'https:' . $src;
-            }
-
-            $ownerDocument = $figure->ownerDocument;
-            if ($ownerDocument === null) {
-                continue;
-            }
-
-            $newImg = $ownerDocument->createElement('img');
-
-            $newImg->setAttribute('src', $src);
-            $newImg->setAttribute('style', self::IMG_STYLE);
-            $newImg->setAttribute('align', 'left');
-
-            $alt = $img->getAttribute('alt');
-            if ($alt !== null && $alt !== '') {
-                $newImg->setAttribute('alt', $alt);
-            }
-
-            if ($figure->parentNode !== null) {
-                $figure->parentNode->replaceChild($newImg, $figure);
-            }
-        }
-    }
-
-    private function processScreenshotLinks(\Dom\Element $article): void
-    {
-        $downloadWrappers = $article->querySelectorAll('.e-screenshot__download-wrapper');
-
-        foreach ($downloadWrappers as $wrapper) {
-            if ($wrapper instanceof \Dom\Element === false) {
-                continue;
-            }
-
-            $links = $wrapper->querySelectorAll('a.e-screenshot__download-link');
-            if (count($links) === 0) {
-                $wrapper->remove();
-                continue;
-            }
-
-            $linksHtml = '<p align="left" style="text-align: left; margin: 16px 0;">';
-            foreach ($links as $link) {
-                if ($link instanceof \Dom\Element === false) {
-                    continue;
-                }
-
-                $href = $link->getAttribute('href');
-                $text = trim($link->textContent ?? '');
-
-                if ($href === null || $href === '') {
-                    continue;
-                }
-
-                if (str_starts_with($href, '//') === true) {
-                    $href = 'https:' . $href;
-                }
-
-                $startTag = '<p align="left" style="text-align: left; margin: 16px 0;">';
-                if ($linksHtml !== $startTag) {
-                    $linksHtml .= ' | ';
-                }
-
-                $escapedHref = htmlspecialchars($href, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                $escapedText = htmlspecialchars($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-
-                $linksHtml .= '<a href="' . $escapedHref . '" target="_blank" rel="noopener">' . $escapedText . '</a>';
-            }
-            $linksHtml .= '</p>';
-
-            $emptyParagraph = '<p align="left" style="text-align: left; margin: 16px 0;"></p>';
-            $ownerDocument = $wrapper->ownerDocument;
-            if ($linksHtml !== $emptyParagraph && $wrapper->parentNode !== null && $ownerDocument !== null) {
-                $fragment = $ownerDocument->createDocumentFragment();
-                $result = $fragment->appendXml($linksHtml);
-                if ($result === true) {
-                    $wrapper->parentNode->replaceChild($fragment, $wrapper);
-                } else {
-                    $wrapper->remove();
-                }
-            } else {
-                $wrapper->remove();
-            }
         }
     }
 
     private function resolveLimit(bool $fetchFull): int
     {
         $maxLimit = $fetchFull === true ? self::LIMIT_FULL_MAX : self::LIMIT_PREVIEW_MAX;
-        $limitInput = $this->getInput('limit');
+        $limitInput = (int) ($this->getInput('limit') ?? $maxLimit);
 
-        if ($limitInput === null || (int) $limitInput <= 0) {
-            return $maxLimit;
-        }
-
-        return min((int) $limitInput, $maxLimit);
-    }
-
-    private function parseDate(string $dateString): int
-    {
-        $dateString = trim($dateString);
-
-        $months = [
-            'января' => 'January',
-            'февраля' => 'February',
-            'марта' => 'March',
-            'апреля' => 'April',
-            'мая' => 'May',
-            'июня' => 'June',
-            'июля' => 'July',
-            'августа' => 'August',
-            'сентября' => 'September',
-            'октября' => 'October',
-            'ноября' => 'November',
-            'декабря' => 'December',
-            'january' => 'January',
-            'february' => 'February',
-            'march' => 'March',
-            'april' => 'April',
-            'may' => 'May',
-            'june' => 'June',
-            'july' => 'July',
-            'august' => 'August',
-            'september' => 'September',
-            'october' => 'October',
-            'november' => 'November',
-            'december' => 'December',
-        ];
-
-        foreach ($months as $ru => $en) {
-            $dateString = str_ireplace($ru, $en, $dateString);
-        }
-
-        $timestamp = strtotime($dateString);
-
-        if ($timestamp === false || $timestamp === 0) {
-            return time();
-        }
-
-        return $timestamp;
+        return $limitInput > 0 ? min($limitInput, $maxLimit) : $maxLimit;
     }
 
     /**
-     * @return list<array{link: ?string, title: string, description: string, date: int, image: string}>
+     * @return list<array{link: string, title: string, description: string, date: int, image: string}>
      */
     private function fetchNewsList(string $language, int $limit): array
     {
@@ -352,11 +143,7 @@ final class WarThunderBridge extends BridgeAbstract
         $pagesNeeded = (int) ceil($limit / self::ITEMS_PER_PAGE);
 
         for ($page = 1; $page <= $pagesNeeded; $page++) {
-            if ($page > 1) {
-                usleep(self::REQUEST_DELAY_MS * 1000);
-            }
-
-            $url = "https://warthunder.com/{$language}/news" . ($page > 1 ? "?page={$page}" : '');
+            $url = self::URI . $language . '/news' . ($page > 1 ? '?page=' . $page : '');
             $html = getContents($url);
 
             if ($html === '') {
@@ -365,50 +152,43 @@ final class WarThunderBridge extends BridgeAbstract
 
             $dom = parseHtmlDocument($html);
 
-            $items = $dom->querySelectorAll('.showcase__item.widget');
-
-            foreach ($items as $item) {
-                if ($item instanceof \Dom\Element === false) {
-                    continue;
-                }
-
+            foreach ($dom->querySelectorAll('.showcase__item.widget') as $item) {
                 if (count($news) >= $limit) {
                     break 2;
                 }
 
                 $linkEl = $item->querySelector('.widget__link');
                 $titleEl = $item->querySelector('.widget__title');
-                $descEl = $item->querySelector('.widget__comment');
-                $dateEl = $item->querySelector('.widget-meta__item--right');
-                $imgEl = $item->querySelector('.widget__poster-media');
 
                 if ($linkEl === null || $titleEl === null) {
                     continue;
                 }
 
-                $href = $linkEl->getAttribute('href');
                 $title = trim($titleEl->textContent ?? '');
-                $description = $descEl !== null ? trim($descEl->textContent ?? '') : '';
-                $dateText = $dateEl !== null ? trim($dateEl->textContent ?? '') : '';
+                if ($title === '') {
+                    continue;
+                }
+
+                $descEl = $item->querySelector('.widget__comment');
+                $dateEl = $item->querySelector('.widget-meta__item--right');
+                $imgEl = $item->querySelector('.widget__poster-media');
+
+                $href = trim($linkEl->getAttribute('href') ?? '');
                 $imageUrl = '';
 
                 if ($imgEl !== null) {
-                    $imageUrl = $imgEl->getAttribute('data-src') ?? $imgEl->getAttribute('src') ?? '';
-                    if (str_starts_with($imageUrl, '//') === true) {
-                        $imageUrl = 'https:' . $imageUrl;
+                    $imageUrl = trim($imgEl->getAttribute('data-src') ?? '');
+                    if ($imageUrl === '') {
+                        $imageUrl = trim($imgEl->getAttribute('src') ?? '');
                     }
                 }
 
-                if ($href !== null && str_starts_with($href, 'http') === false) {
-                    $href = 'https://warthunder.com' . $href;
-                }
-
                 $news[] = [
-                    'link' => $href,
+                    'link' => $href !== '' ? urljoin(self::URI, $href) : '',
                     'title' => $title,
-                    'description' => $description,
-                    'date' => $this->parseDate($dateText),
-                    'image' => $imageUrl,
+                    'description' => $descEl !== null ? trim($descEl->textContent ?? '') : '',
+                    'date' => $this->parseDate($dateEl !== null ? trim($dateEl->textContent ?? '') : ''),
+                    'image' => $imageUrl !== '' ? urljoin(self::URI, $imageUrl) : '',
                 ];
             }
         }
@@ -416,110 +196,241 @@ final class WarThunderBridge extends BridgeAbstract
         return $news;
     }
 
-    private function fetchFullContent(string $link, int $count): string
+    private function parseDate(string $dateString): int
     {
-        if ($count > 0) {
-            usleep(self::REQUEST_DELAY_MS * 1000);
+        $dateString = trim($dateString);
+
+        if ($dateString === '') {
+            return time();
+        }
+
+        if (preg_match('/(\d{4})\s*[년年]\s*(\d{1,2})\s*[월月]\s*(\d{1,2})/u', $dateString, $matches) === 1) {
+            return $this->makeTimestamp((int) $matches[3], (int) $matches[2], (int) $matches[1]);
+        }
+
+        if (preg_match('/(\d{1,2})\.?\s+([\p{L}]+)\s+(\d{4})/u', $dateString, $matches) === 1) {
+            $month = self::MONTHS[mb_strtolower($matches[2], 'UTF-8')] ?? null;
+            if ($month !== null) {
+                return $this->makeTimestamp((int) $matches[1], $month, (int) $matches[3]);
+            }
+        }
+
+        $timestamp = strtotime($dateString);
+
+        return $timestamp !== false && $timestamp !== 0 ? $timestamp : time();
+    }
+
+    private function makeTimestamp(int $day, int $month, int $year): int
+    {
+        if (checkdate($month, $day, $year) === false) {
+            return time();
+        }
+
+        $timestamp = mktime(0, 0, 0, $month, $day, $year);
+
+        return $timestamp !== false ? $timestamp : time();
+    }
+
+    private function fetchFullContent(string $link): string
+    {
+        $cacheKey = 'article_' . md5($link);
+        $cached = $this->loadCacheValue($cacheKey);
+
+        if (is_string($cached) === true && $cached !== '') {
+            return $cached;
         }
 
         try {
             $html = getContents($link);
-
-            if ($html === '') {
-                return '';
-            }
-
-            $dom = parseHtmlDocument($html);
-
-            $article = $dom->querySelector('.section--narrow.article');
-
-            if ($article === null) {
-                return '';
-            }
-
-            $this->removeGarbage($article);
-            $this->processImageContainers($article);
-            $this->processScreenshotLinks($article);
-
-            $contentParts = [];
-            $grids = $article->querySelectorAll('.g-grid');
-
-            foreach ($grids as $grid) {
-                if ($grid instanceof \Dom\Element === false) {
-                    continue;
-                }
-
-                $col = $grid->querySelector('.g-col');
-                if ($col !== null) {
-                    $contentParts[] = $col->innerHTML;
-                }
-            }
-
-            return implode("\n", $contentParts);
-        } catch (\Exception $e) {
+        } catch (\HttpException $e) {
+            $this->logger?->warning('War Thunder article fetch failed: ' . $e->getMessage());
             return '';
         }
-    }
 
-    private function processContent(string $content): string
-    {
-        $content = $this->processYouTubeIframes($content);
-        $content = $this->processHtmlContent($content);
+        if ($html === '') {
+            return '';
+        }
+
+        $article = parseHtmlDocument($html)->querySelector('.section--narrow.article');
+
+        if ($article === null) {
+            return '';
+        }
+
+        $this->removeGarbage($article);
+        $this->processImageContainers($article);
+        $this->processScreenshotLinks($article);
+        $this->styleContent($article);
+        $this->styleVideoBlocks($article);
+
+        $contentParts = [];
+        foreach ($article->querySelectorAll('.g-col') as $col) {
+            $contentParts[] = $col->innerHTML;
+        }
+
+        $content = implode("\n", $contentParts);
+
+        if ($content !== '') {
+            $this->saveCacheValue($cacheKey, $content, self::ARTICLE_CACHE_TTL);
+        }
+
         return $content;
     }
 
-    public function collectData(): void
+    private function removeGarbage(\Dom\Element $article): void
     {
-        $languageInput = $this->getInput('language');
-        $language = $languageInput !== null ? (string) $languageInput : 'en';
+        $selector = implode(', ', array_merge(self::DROP_TAGS, self::DROP_SELECTORS));
 
-        $fetchFull = (bool) $this->getInput('fetch_full');
-        $limit = $this->resolveLimit($fetchFull);
+        foreach ($article->querySelectorAll($selector) as $element) {
+            $element->remove();
+        }
+    }
 
-        $newsList = $this->fetchNewsList($language, $limit);
+    private function processImageContainers(\Dom\Element $article): void
+    {
+        foreach ($article->querySelectorAll('.e-figure') as $figure) {
+            $img = $figure->querySelector('img');
+            if ($img === null) {
+                continue;
+            }
 
-        if (count($newsList) === 0) {
-            throwServerException('Failed to fetch news from War Thunder.');
+            $src = trim($img->getAttribute('src') ?? '');
+            if ($src === '') {
+                $src = trim($img->getAttribute('data-src') ?? '');
+            }
+
+            $document = $figure->ownerDocument;
+            if ($src === '' || $document === null) {
+                continue;
+            }
+
+            $newImg = $document->createElement('img');
+            $newImg->setAttribute('src', urljoin(self::URI, $src));
+            $newImg->setAttribute('style', self::CSS['img']);
+
+            $alt = trim($img->getAttribute('alt') ?? '');
+            if ($alt !== '') {
+                $newImg->setAttribute('alt', $alt);
+            }
+
+            $figure->replaceWith($newImg);
+        }
+    }
+
+    private function processScreenshotLinks(\Dom\Element $article): void
+    {
+        foreach ($article->querySelectorAll('.e-screenshot__download-wrapper') as $wrapper) {
+            $document = $wrapper->ownerDocument;
+            $links = $wrapper->querySelectorAll('a.e-screenshot__download-link');
+
+            if ($document === null || $links->length === 0) {
+                $wrapper->remove();
+                continue;
+            }
+
+            $paragraph = $document->createElement('p');
+            $paragraph->setAttribute('style', self::CSS['links']);
+            $added = 0;
+
+            foreach ($links as $link) {
+                $href = trim($link->getAttribute('href') ?? '');
+                if ($href === '') {
+                    continue;
+                }
+
+                if ($added > 0) {
+                    $paragraph->append(' | ');
+                }
+
+                $anchor = $document->createElement('a');
+                $anchor->setAttribute('href', urljoin(self::URI, $href));
+                $anchor->setAttribute('target', '_blank');
+                $anchor->setAttribute('rel', 'noopener');
+                $anchor->textContent = trim($link->textContent ?? '');
+                $paragraph->append($anchor);
+                $added++;
+            }
+
+            if ($added === 0) {
+                $wrapper->remove();
+                continue;
+            }
+
+            $wrapper->replaceWith($paragraph);
+        }
+    }
+
+    private function styleContent(\Dom\Element $article): void
+    {
+        foreach ($article->querySelectorAll('img') as $img) {
+            $src = trim($img->getAttribute('src') ?? '');
+            if ($src === '') {
+                $src = trim($img->getAttribute('data-src') ?? '');
+            }
+
+            if ($src !== '') {
+                $img->setAttribute('src', urljoin(self::URI, $src));
+            }
+
+            foreach (self::IMG_DROP_ATTRIBUTES as $attribute) {
+                $img->removeAttribute($attribute);
+            }
+
+            $img->setAttribute('style', self::CSS['img']);
+            $img->setAttribute('loading', 'lazy');
         }
 
-        $count = 0;
+        foreach ($article->querySelectorAll('ul') as $list) {
+            $list->setAttribute('style', self::CSS['list']);
+        }
 
-        foreach ($newsList as $news) {
-            if ($count >= $limit) {
-                break;
+        foreach ($article->querySelectorAll('li') as $item) {
+            $item->setAttribute('style', self::CSS['li']);
+        }
+
+        foreach ($article->querySelectorAll('p, div, h1, h2, h3, h4, h5, h6') as $block) {
+            $block->setAttribute('style', self::CSS['block']);
+        }
+
+        foreach ($article->querySelectorAll('a[href]') as $anchor) {
+            $href = trim($anchor->getAttribute('href') ?? '');
+            if ($href !== '') {
+                $anchor->setAttribute('href', urljoin(self::URI, $href));
             }
 
-            $title = $news['title'];
-            $link = $news['link'] ?? '';
-            $description = $news['description'];
-            $timestamp = $news['date'];
-            $imageUrl = $news['image'];
+            $anchor->setAttribute('rel', 'noopener');
 
-            $content = $description;
+            if ($anchor->querySelector('img') !== null && trim($anchor->textContent ?? '') === '') {
+                $anchor->setAttribute('style', self::CSS['imglink']);
+            }
+        }
+    }
 
-            if ($imageUrl !== '') {
-                $escapedImageUrl = htmlspecialchars($imageUrl, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                $content = '<img src="' . $escapedImageUrl . '" style="' . self::IMG_STYLE . '" align="left" />' . "\n" . $content;
+    private function styleVideoBlocks(\Dom\Element $article): void
+    {
+        foreach ($article->querySelectorAll('video') as $video) {
+            $src = trim($video->getAttribute('src') ?? '');
+            if ($src !== '') {
+                $video->setAttribute('src', urljoin(self::URI, $src));
             }
 
-            if ($fetchFull === true && $link !== '') {
-                $fullContent = $this->fetchFullContent($link, $count);
-                if ($fullContent !== '') {
-                    $content = $fullContent;
-                }
+            foreach (self::MEDIA_DROP_ATTRIBUTES as $attribute) {
+                $video->removeAttribute($attribute);
             }
 
-            $content = $this->processContent($content);
+            $video->setAttribute('style', self::CSS['video']);
+        }
 
-            $this->items[] = [
-                'title' => $title,
-                'uri' => $link,
-                'content' => $content,
-                'timestamp' => $timestamp,
-                'uid' => hash('sha256', $link),
-            ];
+        foreach ($article->querySelectorAll('.e-video') as $box) {
+            $box->setAttribute('style', self::CSS['videobox']);
 
-            $count++;
+            foreach ($box->querySelectorAll('img, video') as $media) {
+                $media->setAttribute('style', self::CSS['video']);
+            }
+
+            foreach ($box->querySelectorAll('a') as $anchor) {
+                $anchor->setAttribute('style', self::CSS['imglink']);
+            }
         }
     }
 }

@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace RSSBridge\Bridges;
 
+use function e;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
+
 final class Rule34Bridge extends GelbooruBase
 {
     public const NAME = 'Rule34';
@@ -13,31 +17,13 @@ final class Rule34Bridge extends GelbooruBase
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 1800;
 
-    private const EMBED_CACHE_TTL = 604800;
-
     public const CONFIGURATION = [
-        'api_key' => [
-            'required' => false,
-        ],
-        'user_id' => [
-            'required' => false,
-        ],
+        'api_key' => ['required' => true],
+        'user_id' => ['required' => true],
     ];
 
     public const PARAMETERS = [
         'global' => [
-            'api_key' => [
-                'name' => 'API Key',
-                'type' => 'text',
-                'required' => false,
-                'title' => 'Your Rule34 API key. Leave empty to use server default',
-            ],
-            'user_id' => [
-                'name' => 'User ID',
-                'type' => 'number',
-                'required' => false,
-                'title' => 'Your Rule34 user ID. Leave empty to use server default',
-            ],
             'q' => [
                 'name' => 'Query (Tags)',
                 'type' => 'text',
@@ -54,161 +40,183 @@ final class Rule34Bridge extends GelbooruBase
             'embed_images' => [
                 'name' => 'Embed images',
                 'type' => 'checkbox',
-                'required' => false,
+                'defaultValue' => false,
                 'title' => 'Download images and embed them as data URIs in the feed (larger feed size)',
             ],
             'exclude_ai' => [
                 'name' => 'Exclude AI-generated content',
                 'type' => 'checkbox',
-                'required' => false,
-                'defaultValue' => 'checked',
+                'defaultValue' => true,
             ],
             'hide_edited' => [
                 'name' => 'Hide edited content',
                 'type' => 'checkbox',
-                'required' => false,
-                'defaultValue' => 'checked',
+                'defaultValue' => true,
             ],
             'hide_details' => [
                 'name' => 'Hide tags and source',
                 'type' => 'checkbox',
-                'required' => false,
-                'defaultValue' => 'checked',
+                'defaultValue' => true,
             ],
         ],
-        0 => [],
+        '' => [],
     ];
 
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
+    private const string CREDENTIALS_HINT = 'Set api_key and user_id in the [Rule34Bridge] section of /config/.bridges and restart the container. Get the values from your account options at https://api.rule34.xxx/';
+
     private string $apiKey = '';
-
     private string $userId = '';
-
-    private function resolveCredential(string $name): string
-    {
-        $input = $this->getInput($name);
-        if ($input !== null && $input !== '') {
-            return (string) $input;
-        }
-
-        $option = $this->getOption($name);
-        if ($option !== null && $option !== '') {
-            return (string) $option;
-        }
-
-        return '';
-    }
 
     public function collectData(): void
     {
-        $apiKey = $this->resolveCredential('api_key');
-        $userId = $this->resolveCredential('user_id');
+        $this->apiKey = $this->credential('api_key');
+        $this->userId = $this->credential('user_id');
 
-        if ($apiKey === '' || $userId === '') {
-            throw new \Exception('API key and user ID are required. Provide them in the bridge parameters or in config.ini.php under the [Rule34Bridge] section.');
+        $missing = [];
+        if ($this->apiKey === '') {
+            $missing[] = 'api_key';
+        }
+        if ($this->userId === '') {
+            $missing[] = 'user_id';
         }
 
-        $this->apiKey = $apiKey;
-        $this->userId = $userId;
+        if ($missing !== []) {
+            throwServerException('Rule34 API credentials are empty: ' . implode(', ', $missing) . '. ' . self::CREDENTIALS_HINT);
+        }
 
         parent::collectData();
     }
 
     public function getName(): string
     {
-        $query = $this->normalizeQuery((string) ($this->getInput('q') ?? ''));
+        $query = $this->normalizeQuery(self::str($this->getInput('q')));
 
         return $query !== '' ? $query : parent::getName();
     }
 
-    protected function getFullURI(): string
+    protected function searchTags(): string
     {
-        $query = $this->normalizeQuery((string) ($this->getInput('q') ?? ''));
+        $query = $this->normalizeQuery(self::str($this->getInput('q')));
 
-        if ($this->getInput('exclude_ai') === true) {
+        if ((bool) $this->getInput('exclude_ai') === true) {
             $query = trim($query . ' -ai_generated');
         }
 
-        if ($this->getInput('hide_edited') === true) {
+        if ((bool) $this->getInput('hide_edited') === true) {
             $query = trim($query . ' -edited -third-party_edit -edited_art');
         }
 
-        $params = [
-            'page' => 'dapi',
-            's' => 'post',
-            'q' => 'index',
-            'json' => 1,
-            'pid' => 0,
-            'limit' => (int) ($this->getInput('l') ?? 10),
-            'tags' => $query,
+        return $query;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function apiParams(): array
+    {
+        return [
             'api_key' => $this->apiKey,
             'user_id' => $this->userId,
         ];
-
-        return $this->getURI() . 'index.php?' . http_build_query($params);
     }
 
     /**
-     * @return list<\stdClass>|\stdClass
+     * @return list<\stdClass>
      */
-    protected function extractPosts(mixed $data): array|\stdClass
+    protected function extractPosts(mixed $data): array
     {
         if ($data instanceof \stdClass && ($data->success ?? null) === false) {
-            throw new \Exception('API error: ' . ($data->message ?? 'Unknown error'));
+            $message = self::str($data->message ?? null);
+            throwServerException('API error: ' . ($message !== '' ? $message : 'Unknown error'));
         }
 
-        return $data instanceof \stdClass ? ($data->post ?? []) : $data;
+        return parent::extractPosts($data);
     }
 
     /**
-     * @return array{uri: string, postid: int, author: string, timestamp: string, tags: string, title: string, content: string}
+     * @return array<string, mixed>
      */
     protected function getItemFromElement(\stdClass $element): array
     {
-        $postId = (int) ($element->id ?? 0);
-        $pageUrl = self::VIEW_URI . 'index.php?page=post&s=view&id=' . $postId;
-        $thumbnailUrl = (string) ($element->preview_url ?? $this->buildThumbnailURI($element));
+        $postId = self::int($element->id ?? null, 0);
+        if ($postId <= 0) {
+            return [];
+        }
 
-        if ($this->getInput('embed_images') === true) {
-            $thumbnailUrl = \media_embed_url_to_data_uri(
-                url: $thumbnailUrl,
-                cache: $this->cache,
-                cacheTtl: self::EMBED_CACHE_TTL,
-                logger: $this->logger,
-                retries: 2
+        $pageUrl = self::VIEW_URI . 'index.php?page=post&s=view&id=' . $postId;
+        $hideDetails = (bool) $this->getInput('hide_details');
+        $tags = self::str($element->tags ?? null);
+        $author = self::str($element->owner ?? null);
+
+        $imageUrl = self::str($element->preview_url ?? null);
+        if ($imageUrl === '') {
+            $imageUrl = $this->buildThumbnailURI($element);
+        }
+
+        if ($imageUrl !== '' && (bool) $this->getInput('embed_images') === true) {
+            $imageUrl = media_embed_url_to_data_uri(
+                $imageUrl,
+                $this->cache,
+                self::EMBED_CACHE_TTL,
+                media_embed_parse_size(self::EMBED_MAX_SIZE),
+                null,
+                $this->logger,
+                2
             );
         }
 
-        $content = sprintf(
-            '<a href="%s"><img src="%s" /></a><br><br><b>Dimensions:</b> %d x %d',
-            htmlspecialchars($pageUrl, ENT_QUOTES),
-            htmlspecialchars($thumbnailUrl, ENT_QUOTES),
-            (int) ($element->width ?? 0),
-            (int) ($element->height ?? 0)
-        );
+        $title = sprintf('Image %d', $postId);
+        $meta = [];
 
-        if ($this->getInput('hide_details') === false) {
-            $content .= sprintf(
-                '<br><br><b>Tags:</b> %s',
-                htmlspecialchars((string) ($element->tags ?? ''), ENT_QUOTES)
-            );
+        $width = self::int($element->width ?? null, 0);
+        $height = self::int($element->height ?? null, 0);
+        if ($width > 0 && $height > 0) {
+            $meta[] = '<strong>Dimensions:</strong> ' . $width . '&times;' . $height;
+        }
 
-            $source = (string) ($element->source ?? '');
+        if ($hideDetails === false) {
+            if ($tags !== '') {
+                $meta[] = '<strong>Tags:</strong> ' . e($tags);
+            }
+
+            $source = self::sourceLine(self::str($element->source ?? null));
             if ($source !== '') {
-                $content .= sprintf(
-                    '<br><br><b>Source:</b> <a href="%1$s">%1$s</a>',
-                    htmlspecialchars($source, ENT_QUOTES)
-                );
+                $meta[] = $source;
             }
         }
 
-        return [
+        $item = [
             'uri' => $pageUrl,
-            'postid' => $postId,
-            'author' => (string) ($element->owner ?? 'unknown'),
-            'timestamp' => $this->getTimestamp($element),
-            'tags' => (string) ($element->tags ?? ''),
-            'title' => sprintf('Image %d', $postId),
-            'content' => $content,
+            'title' => $title,
+            'content' => self::imageLink($imageUrl, $pageUrl, $title) . self::metaBlock($meta),
+            'author' => $author !== '' ? $author : 'unknown',
         ];
+
+        $timestamp = $this->getTimestamp($element);
+        if ($timestamp !== null) {
+            $item['timestamp'] = $timestamp;
+        }
+
+        if ($hideDetails === false) {
+            $categories = self::tagList($tags);
+            if ($categories !== []) {
+                $item['categories'] = $categories;
+            }
+        }
+
+        return $item;
+    }
+
+    private function credential(string $name): string
+    {
+        $value = $this->getOption($name);
+
+        if (is_int($value) === true) {
+            return (string) $value;
+        }
+
+        return trim(self::str($value));
     }
 }

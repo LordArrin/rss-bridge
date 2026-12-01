@@ -6,578 +6,673 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function e;
+use function urljoin;
+
 final class WikipediaBridge extends BridgeAbstract
 {
     public const NAME = 'Wikipedia today';
     public const URI = 'https://www.wikipedia.org/';
     public const DESCRIPTION = 'Returns articles for a language of your choice';
-    public const MAINTAINER = 'No maintainer';
+    public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 10800;
 
-    private const SUBJECT_TFA = 0;
-    private const SUBJECT_DYK = 1;
-    private const SUBJECT_ITD = 2;
+    private const string CONTEXT_TFA = 'Today\'s featured article';
+    private const string CONTEXT_DYK = 'Did you know…';
+    private const string CONTEXT_ITD = 'In this day';
 
-    private const STOP_SECTIONS = [
-        'См. также', 'See also', 'Voir aussi', 'Siehe auch', 'Zie ook',
-        'Примечания', 'Notes', 'Notes et références', 'Einzelnachweise', 'Noten',
-        'Литература', 'References', 'Bibliographie', 'Literatur', 'Literatuur',
-        'Ссылки', 'External links', 'Liens externes', 'Weblinks', 'Externe links',
-        'Навигационные шаблоны', 'Navigation',
+    private const array LANGUAGE_PARAMETER = [
+        'name' => 'Language',
+        'type' => 'list',
+        'title' => 'Select your language',
+        'values' => [
+            'English' => 'en',
+            'Русский' => 'ru',
+            'Deutsch' => 'de',
+            'Français' => 'fr',
+            'Nederlands' => 'nl',
+            'Esperanto' => 'eo',
+        ],
+        'defaultValue' => 'en',
+    ];
+
+    private const array FULL_PARAMETER = [
+        'name' => 'Load full article',
+        'type' => 'checkbox',
+        'title' => 'Activate to always load the full article',
+        'defaultValue' => false,
     ];
 
     public const PARAMETERS = [
-        '' => [
-            'language' => [
-                'name' => 'Language',
-                'type' => 'list',
-                'title' => 'Select your language',
-                'exampleValue' => 'English',
-                'values' => [
-                    'English' => 'en',
-                    'Русский' => 'ru',
-                    'Dutch' => 'nl',
-                    'Esperanto' => 'eo',
-                    'French' => 'fr',
-                    'German' => 'de',
-                ],
-            ],
-            'subject' => [
-                'name' => 'Subject',
-                'type' => 'list',
-                'title' => 'What subject are you interested in?',
-                'exampleValue' => 'Today\'s featured article',
-                'values' => [
-                    'Today\'s featured article' => 'tfa',
-                    'Did you know…' => 'dyk',
-                    'In this day' => 'itd',
-                ],
-            ],
-            'fullarticle' => [
-                'name' => 'Load full article',
-                'type' => 'checkbox',
-                'title' => 'Activate to always load the full article',
-                'defaultValue' => false,
-            ],
+        self::CONTEXT_TFA => [
+            'language' => self::LANGUAGE_PARAMETER,
+            'fullarticle' => self::FULL_PARAMETER,
         ],
+        self::CONTEXT_DYK => [
+            'language' => self::LANGUAGE_PARAMETER,
+            'fullarticle' => self::FULL_PARAMETER,
+        ],
+        self::CONTEXT_ITD => [
+            'language' => self::LANGUAGE_PARAMETER,
+        ],
+    ];
+
+    private const int ARTICLE_CACHE_TTL = 86400;
+
+    private const array MAIN_PAGES = [
+        'en' => 'Main_Page',
+        'ru' => 'Заглавная_страница',
+        'de' => 'Wikipedia:Hauptseite',
+        'fr' => 'Wikipédia:Accueil_principal',
+        'nl' => 'Hoofdpagina',
+        'eo' => 'Vikipedio:Ĉefpaĝo',
+    ];
+
+    private const array FRENCH_HEADINGS = [
+        'tfa' => 'article labellisé',
+        'dyk' => 'le saviez-vous',
+        'itd' => 'éphéméride',
+    ];
+
+    private const array KEEP_ATTRIBUTES = ['href', 'src', 'alt', 'title', 'colspan', 'rowspan', 'style', 'loading'];
+
+    private const array SIZE_ATTRIBUTES = ['width', 'height', 'srcset', 'sizes', 'align', 'valign', 'bgcolor'];
+
+    private const array DROP_SELECTORS = [
+        'script', 'style', 'link', 'meta',
+        '.mw-indicators', '.mw-indicator', '.mw-editsection', 'sup.reference',
+        '.noprint', '.nomobile', '.printfooter', '.catlinks',
+        '.navbox', '.navbox-container', '.vertical-navbox', '.sidebar', '.metadata', '.ambox', '.sistersitebox',
+        '.hatnote', '.shortdescription', '.mw-empty-elt', '.mw-jump-link', '.authority-control',
+        '.reflist', '.references', '.mw-references-wrap', '#toc', '.toc', '.infobox',
+        '.hlist', '.liste-horizontale', '.accueil_2017_pied', '.main-footer',
+        '.hauptseite-mehr', '.breadcrumb-nav-container',
+        '.tfa-recent', '.tfa-footer', '.dyk-footer', '.itn-footer', '.otd-footer',
+    ];
+
+    private const array MEDIA_SELECTORS = ['figure', 'picture', 'img', 'figcaption', '.thumb', '.thumbcaption'];
+
+    private const array SPACER_TAGS = ['p', 'div', 'span', 'li', 'dd', 'dt', 'a'];
+
+    private const array STOP_SECTIONS = [
+        'См. также', 'See also', 'Voir aussi', 'Siehe auch', 'Zie ook', 'Vidu ankaŭ',
+        'Примечания', 'Notes', 'Notes et références', 'Einzelnachweise', 'Noten', 'Referenties', 'Notoj',
+        'Литература', 'References', 'Bibliographie', 'Literatur', 'Literatuur', 'Bibliografio',
+        'Ссылки', 'External links', 'Liens externes', 'Weblinks', 'Externe links', 'Eksteraj ligiloj',
+        'Навигационные шаблоны', 'Navigation',
+    ];
+
+    private const array CSS = [
+        'img' => 'display:block; float:none; clear:both; width:auto; max-width:100%; height:auto; margin:12px 0;',
+        'imglink' => 'display:block; float:none; clear:both;',
+        'figure' => 'display:block; float:none; clear:both; width:auto; max-width:100%; margin:12px 0; text-align:left;',
+        'caption' => 'display:block; float:none; clear:both; font-size:12px; color:#888; margin:4px 0; text-align:left;',
+        'ul' => 'display:block; float:none; clear:both; list-style-type:disc; margin:12px 0; padding-left:24px;',
+        'ol' => 'display:block; float:none; clear:both; list-style-type:decimal; margin:12px 0; padding-left:24px;',
+        'li' => 'display:list-item; margin:4px 0; text-align:left;',
+        'p' => 'margin:8px 0; text-align:left;',
+        'plain' => 'display:block; float:none; clear:both; margin:0; text-align:left;',
+        'quote' => 'display:block; float:none; clear:both; width:auto; max-width:100%; background:none; color:inherit; border-left:4px solid #ccc; margin:12px 0; padding:4px 12px;',
+        'table' => 'border-collapse:collapse; width:auto; max-width:100%; font-size:95%; margin:12px 0;',
+        'cell' => 'border:1px solid #ccc; padding:4px 6px; vertical-align:top;',
+        'heading' => 'margin:16px 0 8px 0; text-align:left;',
     ];
 
     public function getName(): string
     {
-        $language = (string)$this->getInput('language');
-        $subject = (string)$this->getInput('subject');
+        $label = match ($this->subject()) {
+            'dyk' => 'Did you know?',
+            'itd' => 'In this day',
+            default => 'Today\'s featured article',
+        };
 
-        if ($subject === 'tfa') {
-            return "Today's featured article from {$language}.wikipedia.org";
-        }
-
-        if ($subject === 'dyk') {
-            return "Did you know? - articles from {$language}.wikipedia.org";
-        }
-
-        if ($subject === 'itd') {
-            return "In this day from {$language}.wikipedia.org";
-        }
-
-        return parent::getName();
+        return $label . ' — ' . $this->language() . '.wikipedia.org';
     }
 
     public function getURI(): string
     {
-        $language = $this->getInput('language');
-        if ($language !== null && is_string($language) === true && $language !== '') {
-            return 'https://' . strtolower($language) . '.wikipedia.org';
-        }
-
-        return parent::getURI();
+        return 'https://' . $this->language() . '.wikipedia.org/';
     }
 
     public function collectData(): void
     {
-        $language = (string)$this->getInput('language');
-        $subject = (string)$this->getInput('subject');
-        $fullArticle = (bool)$this->getInput('fullarticle');
+        $language = $this->language();
+        $dom = getSimpleHTMLDOM($this->mainPageUrl());
 
-        $subjectId = match ($subject) {
-            'tfa' => self::SUBJECT_TFA,
-            'dyk' => self::SUBJECT_DYK,
-            'itd' => self::SUBJECT_ITD,
-            default => self::SUBJECT_TFA,
+        match ($this->subject()) {
+            'dyk' => $this->collectDidYouKnow($dom, $language),
+            'itd' => $this->collectOnThisDay($dom, $language),
+            default => $this->collectFeatured($dom, $language),
         };
 
-        $baseUri = $this->getURI();
-        $html = getSimpleHTMLDOM($baseUri . '/wiki');
+        if ($this->items === []) {
+            throwServerException('No content found on the main page. The layout may have changed.');
+        }
+    }
 
-        match ($language) {
-            'en' => $this->getContentsEn($html, $subjectId, $fullArticle),
-            'de' => $this->getContentsDe($html, $subjectId, $fullArticle),
-            'fr' => $this->getContentsFr($html, $subjectId, $fullArticle),
-            'ru' => $this->getContentsRu($html, $subjectId, $fullArticle),
-            'eo' => $this->getContentsEo($html, $subjectId, $fullArticle),
-            'nl' => $this->getContentsNl($html, $subjectId, $fullArticle),
-            default => throwServerException("A function to get the contents for your language is missing ('getContents" . ucfirst(strtolower($language)) . "')!"),
+    private function language(): string
+    {
+        $language = (string) ($this->getInput('language') ?? 'en');
+
+        return isset(self::MAIN_PAGES[$language]) === true ? $language : 'en';
+    }
+
+    private function subject(): string
+    {
+        return match ($this->queriedContext) {
+            self::CONTEXT_DYK => 'dyk',
+            self::CONTEXT_ITD => 'itd',
+            default => 'tfa',
         };
     }
 
-    private function isInComplexStructure(\Dom\Element $element): bool
+    private function mainPageUrl(): string
     {
-        $current = $element;
-        while ($current !== null) {
-            $class = $current->getAttribute('class') ?? '';
-            if (
-                str_contains($class, 'infobox') === true ||
-                str_contains($class, 'clade') === true ||
-                str_contains($class, 'cladogram') === true
-            ) {
-                return true;
-            }
-            $current = $current->parentElement;
-        }
-        return false;
+        return $this->getURI() . 'wiki/' . rawurlencode(self::MAIN_PAGES[$this->language()]);
     }
 
-    private function cleanHtmlNode(\Dom\Element $node): void
+    private function loadFull(): bool
     {
-        $selectorsToRemove = [
-            'style',
-            'script',
-            '.mw-editsection',
-            'sup.reference',
-            '.noprint',
-            'link',
-            '[href*="Проект:Избранные_статьи/Кандидаты"]',
-            '[href*="Шаблон:Текущая_избранная_статья"]',
-            '[src*="OOjs_UI_icon_ellipsis.svg"]',
-            '.item-content div div div',
-        ];
-
-        foreach ($node->querySelectorAll(implode(', ', $selectorsToRemove)) as $service) {
-            $service->remove();
-        }
-
-        foreach ($node->querySelectorAll('*') as $el) {
-            if ($this->isInComplexStructure($el) === false) {
-                $el->removeAttribute('style');
-            }
-            $el->removeAttribute('typeof');
-            $el->removeAttribute('about');
-            $el->removeAttribute('data-mw');
-            $el->removeAttribute('data-mw-section-id');
-            $el->removeAttribute('id');
-            $el->removeAttribute('class');
-        }
+        return (bool) $this->getInput('fullarticle');
     }
 
-    private function processQuotesAndFloats(\Dom\Element $content): void
+    private function timestamp(): int
     {
-        foreach ($content->querySelectorAll('.ts-Начало_цитаты-quote, .quote, blockquote') as $quote) {
-            $quote->setAttribute('style', 'border-left: 4px solid #ccc; margin: 1em 0; padding: 0.5em 1em; background: #f9f9f9;');
-            $quote->removeAttribute('class');
-        }
+        $today = strtotime('today');
 
-        foreach ($content->querySelectorAll('.floatright') as $float) {
-            $float->setAttribute('style', 'float: right; margin: 0 0 1em 1em;');
-            $float->removeAttribute('class');
-        }
+        return $today !== false ? $today : time();
     }
 
-    private function replaceUriInHtmlElement(string $html): string
+    private function collectFeatured(\Dom\HTMLDocument $dom, string $language): void
     {
-        $baseUri = $this->getURI();
-        $html = preg_replace('/href="\/wiki\//', 'href="' . $baseUri . '/wiki/', $html) ?? $html;
-        $html = preg_replace('/href="\//', 'href="' . $baseUri . '/', $html) ?? $html;
-        $html = preg_replace('/src="\/\//', 'src="https://', $html) ?? $html;
-        return $html;
-    }
-
-    private function addTodaysFeaturedArticleGeneric(
-        \Dom\Element $element,
-        bool $fullArticle,
-        string $anchorText = '...',
-        int $anchorFallbackIndex = 0
-    ): void {
-        $element = clone $element;
-
-        $lastUl = $element->querySelector('ul:last-of-type');
-        if ($lastUl !== null) {
-            $lastUl->remove();
-        } else {
-            $lastDiv = $element->querySelector('div:last-of-type');
-            if ($lastDiv !== null) {
-                $lastDiv->remove();
-            }
-        }
-
-        $target = null;
-        $anchors = $element->querySelectorAll('p a');
-
-        foreach ($anchors as $anchor) {
-            $anchorTextContent = trim($anchor->textContent ?? '');
-            if ($anchorTextContent === $anchorText || str_ends_with($anchorTextContent, $anchorText) === true) {
-                $target = $anchor;
-                break;
-            }
-        }
-
-        if ($target === null && count($anchors) > abs($anchorFallbackIndex)) {
-            $index = $anchorFallbackIndex < 0 ? count($anchors) + $anchorFallbackIndex : $anchorFallbackIndex;
-            $target = $anchors[$index];
-        }
-
-        if ($target === null) {
+        $block = $this->findBlock($dom, $language, 'tfa');
+        if ($block === null) {
             return;
         }
 
-        $href = $target->getAttribute('href');
-        if ($href === null) {
+        $link = $this->articleLink($block);
+        if ($link === null) {
             return;
         }
 
-        $item = [];
-        $item['uri'] = urljoin($this->getURI(), $href);
+        $uri = urljoin($this->getURI(), trim($link->getAttribute('href') ?? ''));
+        $title = $this->linkTitle($link);
 
-        $linkTitle = $target->getAttribute('title');
-        if ($linkTitle !== null && $linkTitle !== '') {
-            $item['title'] = $linkTitle;
-        } else {
-            $item['title'] = trim($target->textContent ?? 'Untitled');
-        }
+        $this->cleanElement($block);
+        $content = break_annoying_html_tags($block->innerHTML);
 
-        if ($fullArticle === false) {
-            $this->cleanHtmlNode($element);
-            $html = $this->replaceUriInHtmlElement($element->innerHTML);
-            $item['content'] = strip_tags($html, '<a><p><br><img><b><i><em><strong>');
-        } else {
-            $item['content'] = $this->loadFullArticle($item['uri']);
-        }
-
-        $this->items[] = $item;
-    }
-
-    private function addDidYouKnowGeneric(\Dom\Element $element, bool $fullArticle): void
-    {
-        $ul = $element->querySelector('ul');
-        if ($ul === null) {
-            return;
-        }
-
-        foreach ($ul->querySelectorAll('li') as $entry) {
-            $firstAnchor = $entry->querySelector('a');
-            if ($firstAnchor === null) {
-                continue;
-            }
-
-            $href = $firstAnchor->getAttribute('href');
-            if ($href === null) {
-                continue;
-            }
-
-            $item = [];
-            $item['uri'] = urljoin($this->getURI(), $href);
-            $item['title'] = trim($entry->textContent ?? '');
-
-            if ($fullArticle === false) {
-                $this->cleanHtmlNode($entry);
-                $item['content'] = $this->replaceUriInHtmlElement($entry->innerHTML);
-            } else {
-                $item['content'] = $this->loadFullArticle($item['uri']);
-            }
-
-            $this->items[] = $item;
-        }
-    }
-
-    private function addInThisDayGeneric(\Dom\Element $element): void
-    {
-        $element = clone $element;
-
-        $title = 'In this day';
-        $heading = $element->querySelector('h2, h3, .mp-h2, .mp-h3');
-        if ($heading !== null) {
-            $title = trim($heading->textContent ?? 'In this day');
-            $heading->remove();
-        }
-
-        $firstP = $element->querySelector('p');
-        if ($firstP !== null) {
-            $text = trim($firstP->textContent ?? '');
-            if (preg_match('/^(В этот день|On this day|En ce jour|Heute|Op deze dag)/i', $text) === 1) {
-                $firstP->remove();
+        if ($this->loadFull() === true) {
+            $full = $this->loadFullArticle($uri);
+            if ($full !== '') {
+                $content = $full;
             }
         }
-
-        $uri = $this->getURI();
-        $dateLink = $element->querySelector('a[href*="/wiki/"]');
-        if ($dateLink !== null) {
-            $href = $dateLink->getAttribute('href');
-            if ($href !== null) {
-                $uri = urljoin($this->getURI(), $href);
-            }
-        }
-
-        $this->cleanHtmlNode($element);
-        $this->processQuotesAndFloats($element);
-
-        $html = $this->replaceUriInHtmlElement($element->innerHTML);
 
         $this->items[] = [
             'title' => $title,
             'uri' => $uri,
-            'content' => $html,
-            'timestamp' => time(),
+            'content' => $content !== '' ? $content : e($title),
+            'timestamp' => $this->timestamp(),
+            'uid' => $uri,
         ];
+    }
+
+    private function collectDidYouKnow(\Dom\HTMLDocument $dom, string $language): void
+    {
+        $block = $this->findBlock($dom, $language, 'dyk');
+        if ($block === null) {
+            return;
+        }
+
+        $this->removeService($block);
+        $timestamp = $this->timestamp();
+
+        if ($this->loadFull() === false) {
+            $this->removeMedia($block);
+            $this->cleanElement($block);
+            $content = break_annoying_html_tags($block->innerHTML);
+            if ($content === '') {
+                return;
+            }
+
+            $title = $this->blockTitle($dom, $block, $language, 'dyk');
+
+            $this->items[] = [
+                'title' => $title !== '' ? $title : 'Did you know?',
+                'uri' => $this->mainPageUrl(),
+                'content' => $content,
+                'timestamp' => $timestamp,
+                'uid' => $this->getURI() . '#dyk-' . gmdate('Y-m-d', $timestamp),
+            ];
+
+            return;
+        }
+
+        foreach ($block->querySelectorAll('ul') as $list) {
+            foreach ($list->querySelectorAll('li') as $entry) {
+                $link = $this->articleLink($entry);
+                if ($link === null) {
+                    continue;
+                }
+
+                $uri = urljoin($this->getURI(), trim($link->getAttribute('href') ?? ''));
+                $title = $this->text($entry);
+                if ($title === '') {
+                    $title = $this->linkTitle($link);
+                }
+
+                $this->cleanElement($entry);
+                $content = break_annoying_html_tags($entry->innerHTML);
+
+                $full = $this->loadFullArticle($uri);
+                if ($full !== '') {
+                    $content = $full;
+                }
+
+                $this->items[] = [
+                    'title' => $title,
+                    'uri' => $uri,
+                    'content' => $content !== '' ? $content : e($title),
+                    'timestamp' => $timestamp,
+                    'uid' => $uri,
+                ];
+            }
+        }
+    }
+
+    private function collectOnThisDay(\Dom\HTMLDocument $dom, string $language): void
+    {
+        $block = $this->findBlock($dom, $language, 'itd');
+        if ($block === null) {
+            throwClientException('The "In this day" section is not available for this language.');
+        }
+
+        $title = $this->blockTitle($dom, $block, $language, 'itd');
+        $link = $this->articleLink($block);
+        $uri = $link !== null ? urljoin($this->getURI(), trim($link->getAttribute('href') ?? '')) : $this->getURI();
+        $timestamp = $this->timestamp();
+
+        $this->cleanElement($block);
+        $content = break_annoying_html_tags($block->innerHTML);
+
+        $this->items[] = [
+            'title' => $title !== '' ? $title : 'In this day',
+            'uri' => $uri,
+            'content' => $content !== '' ? $content : e($title),
+            'timestamp' => $timestamp,
+            'uid' => $uri . '#' . gmdate('Y-m-d', $timestamp),
+        ];
+    }
+
+    private function findBlock(\Dom\HTMLDocument $dom, string $language, string $subject): ?\Dom\Element
+    {
+        if ($language === 'fr') {
+            return $this->frenchBlock($dom, self::FRENCH_HEADINGS[$subject]);
+        }
+
+        if ($language === 'nl' && $subject === 'itd') {
+            $anchor = $dom->querySelector('[id="segment-In_de_geschiedenis"]');
+
+            return $anchor?->parentElement?->nextElementSibling?->querySelector('td');
+        }
+
+        if ($language === 'eo' && $subject === 'itd') {
+            return null;
+        }
+
+        $selector = match ($language) {
+            'en' => match ($subject) {
+                'dyk' => '#mp-dyk',
+                'itd' => '#mp-otd',
+                default => '#mp-tfa',
+            },
+            'ru' => match ($subject) {
+                'dyk' => '#main-dyk .main-box-content',
+                'itd' => '#main-itd .main-box-content',
+                default => '#main-tfa .main-box-content',
+            },
+            'de' => match ($subject) {
+                'dyk' => '#wissenswertes .hauptseite-box-content',
+                'itd' => '#ereignisse .hauptseite-box-content',
+                default => '#artikel .hauptseite-box-content',
+            },
+            'nl' => match ($subject) {
+                'dyk' => '[id="segment-Wist_je_dat"] .hp-segment-content',
+                default => '[id="segment-Uitgelicht"] .hp-segment-content',
+            },
+            'eo' => match ($subject) {
+                'dyk' => '[id="segment-Ĉu_vi_scias_ke...?"] .hp-segment-content',
+                default => '[id="segment-Artikolo_de_la_Monato"] .hp-segment-content',
+            },
+            default => '',
+        };
+
+        return $selector !== '' ? $dom->querySelector($selector) : null;
+    }
+
+    private function frenchBlock(\Dom\HTMLDocument $dom, string $needle): ?\Dom\Element
+    {
+        foreach ($dom->querySelectorAll('div.accueil_2017_cadre') as $cadre) {
+            $heading = $cadre->querySelector('h2');
+            if ($heading === null) {
+                continue;
+            }
+
+            $text = mb_strtolower($this->text($heading), 'UTF-8');
+            if ($text !== '' && str_starts_with($text, $needle) === true) {
+                return $cadre;
+            }
+        }
+
+        return null;
+    }
+
+    private function blockTitle(\Dom\HTMLDocument $dom, \Dom\Element $block, string $language, string $subject): string
+    {
+        if ($language === 'fr') {
+            $heading = $block->querySelector('h2');
+
+            return $heading !== null ? $this->text($heading) : '';
+        }
+
+        $selector = match ($language) {
+            'en' => $subject === 'dyk' ? '#mp-dyk-h2' : '#mp-otd-h2',
+            'ru' => $subject === 'dyk' ? '#main-dyk .main-header' : '#main-itd .main-header',
+            'de' => $subject === 'dyk' ? '#wissenswertes .hauptseite-box-title' : '#ereignisse .hauptseite-box-title',
+            'nl' => $subject === 'dyk' ? '[id="segment-Wist_je_dat"] .hp-segment-title' : '[id="segment-In_de_geschiedenis"] .hp-segment-title',
+            'eo' => '[id="segment-Ĉu_vi_scias_ke...?"] .hp-segment-title',
+            default => '',
+        };
+
+        $heading = $selector !== '' ? $dom->querySelector($selector) : null;
+
+        return $heading !== null ? $this->text($heading) : '';
+    }
+
+    private function articleLink(\Dom\Element $scope): ?\Dom\Element
+    {
+        foreach ($scope->querySelectorAll('b a[href], strong a[href]') as $anchor) {
+            if ($this->isArticleHref(trim($anchor->getAttribute('href') ?? '')) === true) {
+                return $anchor;
+            }
+        }
+
+        foreach ($scope->querySelectorAll('a[href]') as $anchor) {
+            if ($anchor->querySelector('img') !== null) {
+                continue;
+            }
+
+            if ($this->isArticleHref(trim($anchor->getAttribute('href') ?? '')) === true) {
+                return $anchor;
+            }
+        }
+
+        return null;
+    }
+
+    private function isArticleHref(string $href): bool
+    {
+        $position = strpos($href, '/wiki/');
+        if ($position === false) {
+            return false;
+        }
+
+        $target = rawurldecode(substr($href, $position + 6));
+
+        return $target !== '' && str_contains($target, ':') === false && str_contains($target, '#') === false;
+    }
+
+    private function linkTitle(\Dom\Element $link): string
+    {
+        $title = trim($link->getAttribute('title') ?? '');
+
+        return $title !== '' ? $title : $this->text($link);
+    }
+
+    private function text(\Dom\Element $element): string
+    {
+        $text = $element->textContent ?? '';
+        $collapsed = preg_replace('/[\s\x{00A0}\x{200B}\x{FEFF}]+/u', ' ', $text);
+
+        return trim(is_string($collapsed) === true ? $collapsed : $text);
+    }
+
+    private function cleanElement(\Dom\Element $element): void
+    {
+        $this->removeService($element);
+        $this->prepare($element);
+    }
+
+    private function removeService(\Dom\Element $element): void
+    {
+        foreach ($element->querySelectorAll(implode(', ', self::DROP_SELECTORS)) as $node) {
+            $node->remove();
+        }
+    }
+
+    private function removeMedia(\Dom\Element $element): void
+    {
+        foreach ($element->querySelectorAll(implode(', ', self::MEDIA_SELECTORS)) as $node) {
+            $node->remove();
+        }
+    }
+
+    private function prepare(\Dom\Element $element): void
+    {
+        $this->resetStyles($element);
+        $this->absolutize($element);
+        $this->applyStyles($element);
+        $this->stripAttributes($element);
+        $this->collapseSpacers($element);
+    }
+
+    private function resetStyles(\Dom\Element $element): void
+    {
+        $element->removeAttribute('style');
+
+        foreach ($element->querySelectorAll('*') as $node) {
+            $node->removeAttribute('style');
+        }
+    }
+
+    private function absolutize(\Dom\Element $element): void
+    {
+        $base = $this->getURI();
+
+        foreach ($element->querySelectorAll('a[href]') as $anchor) {
+            $href = trim($anchor->getAttribute('href') ?? '');
+            if ($href !== '') {
+                $anchor->setAttribute('href', urljoin($base, $href));
+            }
+        }
+
+        foreach ($element->querySelectorAll('img') as $img) {
+            $src = trim($img->getAttribute('src') ?? '');
+            if ($src === '') {
+                $src = trim($img->getAttribute('data-src') ?? '');
+            }
+            if ($src !== '') {
+                $img->setAttribute('src', urljoin($base, $src));
+            }
+
+            foreach (self::SIZE_ATTRIBUTES as $attribute) {
+                $img->removeAttribute($attribute);
+            }
+
+            $img->setAttribute('loading', 'lazy');
+        }
+
+        foreach ($element->querySelectorAll('table, tr, td, th') as $node) {
+            foreach (self::SIZE_ATTRIBUTES as $attribute) {
+                $node->removeAttribute($attribute);
+            }
+        }
+    }
+
+    private function applyStyles(\Dom\Element $element): void
+    {
+        $map = [
+            'img' => self::CSS['img'],
+            'figure' => self::CSS['figure'],
+            'picture' => self::CSS['figure'],
+            'ul' => self::CSS['ul'],
+            'ol' => self::CSS['ol'],
+            'li' => self::CSS['li'],
+            'p' => self::CSS['p'],
+            'blockquote' => self::CSS['quote'],
+            'table' => self::CSS['table'],
+            'td' => self::CSS['cell'],
+            'th' => self::CSS['cell'],
+            'h2' => self::CSS['heading'],
+            'h3' => self::CSS['heading'],
+            'h4' => self::CSS['heading'],
+        ];
+
+        foreach ($element->querySelectorAll('*') as $node) {
+            $style = $map[$node->localName] ?? '';
+            if ($style !== '') {
+                $node->setAttribute('style', $style);
+            }
+        }
+
+        foreach ($element->querySelectorAll('.thumb, .thumbinner, .floatright, .floatleft, .tright, .tleft') as $node) {
+            $node->setAttribute('style', self::CSS['figure']);
+        }
+
+        foreach ($element->querySelectorAll('figcaption, .thumbcaption, .ts-Врезка-подпись') as $node) {
+            $node->setAttribute('style', self::CSS['caption']);
+        }
+
+        foreach ($element->querySelectorAll('.quote, .ts-Врезка, .ts-Начало_цитаты-quote') as $node) {
+            $node->setAttribute('style', self::CSS['quote']);
+        }
+
+        foreach ($element->querySelectorAll('.poem, .ts-Врезка-содержание') as $node) {
+            $node->setAttribute('style', self::CSS['plain']);
+        }
+
+        foreach ($element->querySelectorAll('a') as $anchor) {
+            if ($anchor->querySelector('img') !== null && $this->text($anchor) === '') {
+                $anchor->setAttribute('style', self::CSS['imglink']);
+            }
+        }
+    }
+
+    private function stripAttributes(\Dom\Element $element): void
+    {
+        foreach ($element->querySelectorAll('*') as $node) {
+            $remove = [];
+            foreach ($node->attributes as $attribute) {
+                if (in_array($attribute->name, self::KEEP_ATTRIBUTES, true) === false) {
+                    $remove[] = $attribute->name;
+                }
+            }
+
+            foreach ($remove as $name) {
+                $node->removeAttribute($name);
+            }
+        }
+    }
+
+    private function collapseSpacers(\Dom\Element $element): void
+    {
+        foreach ($element->querySelectorAll('br') as $br) {
+            $next = $br->nextSibling;
+            while ($next instanceof \Dom\Text === true && trim($next->textContent ?? '') === '') {
+                $next = $next->nextSibling;
+            }
+
+            if ($next instanceof \Dom\Element === true && $next->localName === 'br') {
+                $br->remove();
+            }
+        }
+
+        foreach ($element->querySelectorAll(implode(', ', self::SPACER_TAGS)) as $node) {
+            if ($node->querySelector('img, picture, table, ul, ol, dl, figure, video, audio, iframe, hr') !== null) {
+                continue;
+            }
+
+            if ($this->text($node) === '') {
+                $node->remove();
+            }
+        }
     }
 
     private function loadFullArticle(string $uri): string
     {
-        $contentHtml = getSimpleHTMLDOM($uri);
+        $cacheKey = 'article_' . md5($uri);
+        $cached = $this->loadCacheValue($cacheKey);
 
-        $content = $contentHtml->querySelector('#mw-content-text .mw-parser-output');
+        if (is_string($cached) === true && $cached !== '') {
+            return $cached;
+        }
+
+        try {
+            $dom = getSimpleHTMLDOM($uri);
+        } catch (\HttpException $e) {
+            $this->logger?->warning('Wikipedia article fetch failed: ' . $e->getMessage());
+
+            return '';
+        }
+
+        $content = $dom->querySelector('#mw-content-text .mw-parser-output');
+        if ($content === null) {
+            $content = $dom->querySelector('.mw-body-content .mw-parser-output');
+        }
 
         if ($content === null) {
-            throwServerException('Could not find content in page: ' . $uri . '!');
+            $this->logger?->warning('Wikipedia article body not found: ' . $uri);
+
+            return '';
         }
 
-        $content = clone $content;
+        $this->removeService($content);
+        $this->cutAtStopSections($content);
+        $this->prepare($content);
 
-        $infoboxHtml = '';
-        $infoboxes = $content->querySelectorAll('table.infobox');
-        foreach ($infoboxes as $infobox) {
-            $infoboxClone = clone $infobox;
-
-            foreach ($infoboxClone->querySelectorAll('.mw-editsection, sup.reference, .noprint') as $service) {
-                $service->remove();
-            }
-
-            foreach ($infoboxClone->querySelectorAll('*') as $el) {
-                $el->removeAttribute('typeof');
-                $el->removeAttribute('about');
-                $el->removeAttribute('data-mw');
-                $el->removeAttribute('id');
-                $class = $el->getAttribute('class');
-                if ($class !== null && str_contains($class, 'infobox') === false) {
-                    $el->removeAttribute('class');
-                }
-            }
-
-            $tableStyles = 'border-collapse: collapse; border: 1px solid #ccc; font-size: 90%; max-width: 300px;';
-            $infoboxClone->setAttribute('style', $tableStyles);
-
-            $infoboxHtml .= $infoboxClone->outerHTML;
-            $infobox->remove();
+        $html = break_annoying_html_tags($content->innerHTML);
+        if ($html !== '') {
+            $this->saveCacheValue($cacheKey, $html, self::ARTICLE_CACHE_TTL);
         }
-
-        $toc = $content->querySelector('#toc');
-        if ($toc !== null) {
-            $toc->remove();
-        }
-
-        $sections = $content->querySelectorAll('section');
-        if (count($sections) > 0) {
-            foreach ($sections as $section) {
-                $heading = $section->querySelector('h2, h3');
-                if ($heading !== null) {
-                    $headingText = trim($heading->textContent ?? '');
-
-                    $isStopSection = false;
-                    foreach (self::STOP_SECTIONS as $stopSection) {
-                        if (mb_strpos($headingText, $stopSection) !== false) {
-                            $isStopSection = true;
-                            break;
-                        }
-                    }
-
-                    if ($isStopSection === true) {
-                        $section->remove();
-                    }
-                }
-            }
-        } else {
-            $this->trimArticleAtStopSections($content);
-        }
-
-        foreach ($content->querySelectorAll('.navbox, .navbox-container, .vertical-navbox, .sidebar, table.metadata, .sistersitebox, .catlinks, .printfooter') as $nav) {
-            $nav->remove();
-        }
-
-        $this->processQuotesAndFloats($content);
-
-        $this->cleanHtmlNode($content);
-
-        $html = '';
-
-        if ($infoboxHtml !== '') {
-            $html .= '<div style="float:right; margin-left:1em; margin-bottom:1em; max-width:300px;">' . $infoboxHtml . '</div>';
-        }
-
-        $html .= $this->replaceUriInHtmlElement($content->innerHTML);
 
         return $html;
     }
 
-    private function trimArticleAtStopSections(\Dom\Element $content): void
+    private function cutAtStopSections(\Dom\Element $content): void
     {
-        $foundStop = false;
-        $elementsToRemove = [];
+        $children = [];
+        foreach ($content->children as $child) {
+            $children[] = $child;
+        }
 
-        foreach ($content->childNodes as $child) {
-            if ($child instanceof \Dom\Element === false) {
-                continue;
-            }
-
-            // FIX: Use localName instead of tagName, as tagName is UPPERCASE in PHP 8.4+ HTML documents.
-            if (in_array($child->localName, ['h2', 'h3'], true) === true) {
-                $headingText = trim($child->textContent ?? '');
-
-                foreach (self::STOP_SECTIONS as $stopSection) {
-                    if (mb_strpos($headingText, $stopSection) !== false) {
-                        $foundStop = true;
-                        break;
-                    }
+        $cut = false;
+        foreach ($children as $child) {
+            if ($cut === false) {
+                $heading = in_array($child->localName, ['h2', 'h3'], true) === true ? $child : $child->querySelector('h2, h3');
+                if ($heading !== null && $this->isStopHeading($this->text($heading)) === true) {
+                    $cut = true;
                 }
             }
 
-            if ($foundStop === true) {
-                $elementsToRemove[] = $child;
-            }
-        }
-
-        foreach ($elementsToRemove as $element) {
-            $element->remove();
-        }
-    }
-
-    private function getContentsDe(\Dom\HTMLDocument $html, int $subject, bool $fullArticle): void
-    {
-        if ($subject === self::SUBJECT_TFA) {
-            $element = $html->querySelector('div#artikel div.hauptseite-box-content');
-            if ($element !== null) {
-                $this->addTodaysFeaturedArticleGeneric($element, $fullArticle);
-            }
-        } elseif ($subject === self::SUBJECT_DYK) {
-            $element = $html->querySelector('div#wissenswertes');
-            if ($element !== null) {
-                $this->addDidYouKnowGeneric($element, $fullArticle);
-            }
-        } elseif ($subject === self::SUBJECT_ITD) {
-            $element = $html->querySelector('div#geschichtlich');
-            if ($element !== null) {
-                $this->addInThisDayGeneric($element);
+            if ($cut === true) {
+                $child->remove();
             }
         }
     }
 
-    private function getContentsFr(\Dom\HTMLDocument $html, int $subject, bool $fullArticle): void
+    private function isStopHeading(string $heading): bool
     {
-        if ($subject === self::SUBJECT_TFA) {
-            $element = $html->querySelector('div.accueil_2017_cadre');
-            if ($element !== null) {
-                $this->addTodaysFeaturedArticleGeneric($element, $fullArticle, 'Lire la suite');
-            }
-        } elseif ($subject === self::SUBJECT_DYK) {
-            $elements = $html->querySelectorAll('div.accueil_2017_cadre');
-            if (count($elements) > 2) {
-                $this->addDidYouKnowGeneric($elements[2], $fullArticle);
-            }
-        } elseif ($subject === self::SUBJECT_ITD) {
-            $element = $html->querySelector('div#actualites');
-            if ($element !== null) {
-                $this->addInThisDayGeneric($element);
-            }
+        if ($heading === '') {
+            return false;
         }
-    }
 
-    private function getContentsEn(\Dom\HTMLDocument $html, int $subject, bool $fullArticle): void
-    {
-        if ($subject === self::SUBJECT_TFA) {
-            $element = $html->querySelector('div#mp-tfa');
-            if ($element !== null) {
-                $this->addTodaysFeaturedArticleGeneric($element, $fullArticle, '...', -1);
-            }
-        } elseif ($subject === self::SUBJECT_DYK) {
-            $element = $html->querySelector('div#mp-dyk');
-            if ($element !== null) {
-                $this->addDidYouKnowGeneric($element, $fullArticle);
-            }
-        } elseif ($subject === self::SUBJECT_ITD) {
-            $element = $html->querySelector('div#mp-itn');
-            if ($element !== null) {
-                $this->addInThisDayGeneric($element);
+        foreach (self::STOP_SECTIONS as $stop) {
+            if (mb_strpos($heading, $stop) !== false) {
+                return true;
             }
         }
-    }
 
-    private function getContentsRu(\Dom\HTMLDocument $html, int $subject, bool $fullArticle): void
-    {
-        if ($subject === self::SUBJECT_TFA) {
-            $element = $html->querySelector('div#main-tfa');
-            if ($element !== null) {
-                $this->addTodaysFeaturedArticleGeneric($element, $fullArticle, '...', -1);
-            }
-        } elseif ($subject === self::SUBJECT_DYK) {
-            $element = $html->querySelector('div#main-dyk');
-            if ($element !== null) {
-                $this->addDidYouKnowGeneric($element, $fullArticle);
-            }
-        } elseif ($subject === self::SUBJECT_ITD) {
-            $element = $html->querySelector('div#main-itd');
-            if ($element !== null) {
-                $this->addInThisDayGeneric($element);
-            }
-        }
-    }
-
-    private function getContentsEo(\Dom\HTMLDocument $html, int $subject, bool $fullArticle): void
-    {
-        if ($subject === self::SUBJECT_TFA) {
-            $element = $html->querySelector('div#mf-artikolo-de-la-monato');
-            if ($element !== null) {
-                $divs = $element->querySelectorAll('div');
-                if (count($divs) > 1) {
-                    $divs[count($divs) - 2]->remove();
-                }
-                $this->addTodaysFeaturedArticleGeneric($element, $fullArticle);
-            }
-        } elseif ($subject === self::SUBJECT_DYK) {
-            $hpDivs = $html->querySelectorAll('div.hp');
-            if (count($hpDivs) > 1) {
-                $tables = $hpDivs[1]->querySelectorAll('table');
-                if (count($tables) > 4) {
-                    $tds = $tables[4]->querySelectorAll('td');
-                    if (count($tds) > 0) {
-                        $this->addDidYouKnowGeneric($tds[count($tds) - 1], $fullArticle);
-                    }
-                }
-            }
-        } elseif ($subject === self::SUBJECT_ITD) {
-            $element = $html->querySelector('div#eventoj');
-            if ($element !== null) {
-                $this->addInThisDayGeneric($element);
-            }
-        }
-    }
-
-    private function getContentsNl(\Dom\HTMLDocument $html, int $subject, bool $fullArticle): void
-    {
-        if ($subject === self::SUBJECT_TFA) {
-            $segment = $html->querySelector('td#segment-Uitgelicht div');
-            if ($segment !== null) {
-                $paragraphs = $segment->querySelectorAll('p');
-                if (count($paragraphs) > 1) {
-                    $paragraphs[1]->remove();
-                }
-                $this->addTodaysFeaturedArticleGeneric($segment, $fullArticle, 'Lees verder');
-            }
-        } elseif ($subject === self::SUBJECT_DYK) {
-            $element = $html->querySelector('td#segment-Wist_je_dat div');
-            if ($element !== null) {
-                $this->addDidYouKnowGeneric($element, $fullArticle);
-            }
-        } elseif ($subject === self::SUBJECT_ITD) {
-            $element = $html->querySelector('td#segment-In_het_nieuws div');
-            if ($element !== null) {
-                $this->addInThisDayGeneric($element);
-            }
-        }
+        return false;
     }
 }

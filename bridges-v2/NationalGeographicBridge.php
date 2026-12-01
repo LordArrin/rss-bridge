@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
+use RSSBridge\Utils\Json;
+
+use function break_annoying_html_tags;
+use function e;
+use function extractFromDelimiters;
 
 final class NationalGeographicBridge extends BridgeAbstract
 {
@@ -14,22 +19,34 @@ final class NationalGeographicBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 7200;
 
-    private const API_CONTEXT = 'eyJjb250ZW50VHlwZSI6IlVuaXNvbkh1YiIsInZhcmlhYmxlcyI6eyJsb2NhdG9yIjoiL3BhZ2VzL3RvcGljL2xhdGVzdC1zdG9yaWVzIiwicG9ydGZvbGlvIjoibmF0Z2VvIiwicXVlcnlUeXBlIjoiTE9DQVRPUiJ9LCJtb2R1bGVJZCI6bnVsbH0';
-
-    private const LATEST_STORIES_IDS = [
-        '1df278bb-0e3d-4a67-a0ce-8fae48392822-f2-m1',
+    public const CONFIGURATION = [
+        'api_context' => ['required' => true],
+        'latest_stories_ids' => ['required' => true],
     ];
 
-    private const LATEST_STORIES_PATH = 'latest-stories';
-
     public const PARAMETERS = [
-        [
+        '' => [
             'full' => [
                 'name' => 'Full Article',
                 'type' => 'checkbox',
                 'title' => 'Enable to load full articles',
+                'defaultValue' => false,
             ],
         ],
+    ];
+
+    private const string HUB_ENDPOINT = 'https://www.nationalgeographic.com/proxy/hub';
+    private const string LATEST_STORIES_PATH = 'pages/topic/latest-stories';
+    private const string STATE_START = "window['__natgeo__']=";
+    private const string STATE_END = ';</script>';
+    private const string ARTICLE_FRAME_ID = 'natgeo-template1-frame-1';
+    private const string ARTICLE_MODULE_ID = 'natgeo-template1-frame-1-module-1';
+    private const int ARTICLE_CACHE_TTL = 86400;
+
+    private const array CSS = [
+        'figure' => 'margin:8px 0; text-align:left;',
+        'img' => 'display:block; max-width:100%; height:auto; margin:8px 0;',
+        'figcaption' => 'font-size:12px; color:#888; margin:4px 0;',
     ];
 
     public function getURI(): string
@@ -39,20 +56,24 @@ final class NationalGeographicBridge extends BridgeAbstract
 
     public function collectData(): void
     {
-        $stories = [];
-
-        foreach (self::LATEST_STORIES_IDS as $id) {
-            $tiles = $this->fetchTiles($id);
-            $stories = array_merge($stories, $tiles);
+        $context = trim((string) $this->getOption('api_context'));
+        if ($context === '') {
+            throwServerException('Configuration option api_context is empty');
         }
 
-        $loadFull = $this->isFullArticleEnabled();
+        $moduleIds = $this->moduleIds();
+        if ($moduleIds === []) {
+            throwServerException('Configuration option latest_stories_ids is empty');
+        }
+
+        $stories = [];
+        foreach ($moduleIds as $moduleId) {
+            $stories = array_merge($stories, $this->fetchTiles($moduleId, $context));
+        }
+
+        $loadFull = (bool) $this->getInput('full');
 
         foreach ($stories as $story) {
-            if (is_array($story) === false) {
-                continue;
-            }
-
             $item = $this->buildStoryItem($story, $loadFull);
             if ($item !== null) {
                 $this->items[] = $item;
@@ -65,42 +86,45 @@ final class NationalGeographicBridge extends BridgeAbstract
     }
 
     /**
+     * @return list<string>
+     */
+    private function moduleIds(): array
+    {
+        $raw = (string) $this->getOption('latest_stories_ids');
+
+        return array_values(array_filter(array_map(trim(...), explode(',', $raw)), static fn(string $id): bool => $id !== ''));
+    }
+
+    /**
      * @return list<array<string, mixed>>
      */
-    private function fetchTiles(string $moduleId): array
+    private function fetchTiles(string $moduleId, string $context): array
     {
-        $url = 'https://www.nationalgeographic.com/proxy/hub?context='
-            . self::API_CONTEXT
-            . '&id=' . $moduleId
+        $url = self::HUB_ENDPOINT
+            . '?context=' . rawurlencode($context)
+            . '&id=' . rawurlencode($moduleId)
             . '&moduleType=InfiniteFeedModule&_xhr=pageContent';
 
         $response = getContents($url);
-
         if ($response === '') {
             return [];
         }
 
-        $data = json_decode($response, true);
+        try {
+            $data = Json::decode($response);
+        } catch (\JsonException $e) {
+            $this->logger?->warning('National Geographic hub returned invalid JSON: ' . $e->getMessage());
+            return [];
+        }
 
         if (is_array($data) === false || isset($data['tiles']) === false || is_array($data['tiles']) === false) {
             return [];
         }
 
-        return array_values(array_filter($data['tiles'], fn($v) => is_array($v)));
-    }
+        $tiles = array_values(array_filter($data['tiles'], is_array(...)));
 
-    private function isFullArticleEnabled(): bool
-    {
-        $input = $this->getInput('full');
-
-        if ($input === true) {
-            return true;
-        }
-        if ($input === 'on') {
-            return true;
-        }
-
-        return false;
+        /** @var list<array<string, mixed>> $tiles */
+        return $tiles;
     }
 
     /**
@@ -109,24 +133,29 @@ final class NationalGeographicBridge extends BridgeAbstract
      */
     private function buildStoryItem(array $story, bool $loadFull): ?array
     {
-        $title = $story['title'] ?? null;
-        if ($title === null || is_string($title) === false || $title === '') {
+        $title = trim(self::stringValue($story['title'] ?? null));
+        if ($title === '') {
             return null;
         }
 
         $uri = '';
         $storyType = '';
-        $ctas = $story['ctas'] ?? [];
+        $ctas = $story['ctas'] ?? null;
+
         if (is_array($ctas) === true) {
             foreach ($ctas as $component) {
                 if (is_array($component) === false) {
                     continue;
                 }
-                if (isset($component['url']) === true && is_string($component['url']) === true) {
-                    $uri = $component['url'];
+
+                $ctaUrl = self::stringValue($component['url'] ?? null);
+                if ($ctaUrl !== '') {
+                    $uri = $ctaUrl;
                 }
-                if (isset($component['icon']) === true && is_string($component['icon']) === true) {
-                    $storyType = $component['icon'];
+
+                $ctaIcon = self::stringValue($component['icon'] ?? null);
+                if ($ctaIcon !== '') {
+                    $storyType = $ctaIcon;
                 }
             }
         }
@@ -135,26 +164,22 @@ final class NationalGeographicBridge extends BridgeAbstract
             return null;
         }
 
-        $description = $story['description'] ?? null;
-        $content = '';
-        if ($description !== null && is_string($description) === true && $description !== '') {
-            $content = '<p>' . htmlspecialchars($description, ENT_QUOTES, 'UTF-8') . '</p>';
-        }
+        $description = trim(self::stringValue($story['description'] ?? null));
+        $content = $description !== '' ? '<p>' . e($description) . '</p>' : '';
 
         $imageSrc = $this->extractStoryImage($story);
         if ($imageSrc !== '') {
-            $content = '<img src="' . htmlspecialchars($imageSrc, ENT_QUOTES, 'UTF-8') . '">' . $content;
+            $content = '<img src="' . e($imageSrc) . '" style="' . self::CSS['img'] . '">' . $content;
         }
-
-        $categories = $this->extractStoryCategories($story);
 
         $item = [
             'uri' => $uri,
             'title' => $title,
             'content' => $content,
-            'uid' => md5($uri),
+            'uid' => $uri,
         ];
 
+        $categories = $this->extractStoryCategories($story);
         if ($categories !== []) {
             $item['categories'] = $categories;
         }
@@ -162,9 +187,13 @@ final class NationalGeographicBridge extends BridgeAbstract
         if ($loadFull === true && $storyType !== 'interactive') {
             $articleData = $this->fetchFullArticle($uri);
             if ($articleData !== null) {
-                $item['timestamp'] = $articleData['published_date'];
-                $item['author'] = $articleData['authors'];
                 $item['content'] = $content . $articleData['content'];
+                if ($articleData['published_date'] !== null) {
+                    $item['timestamp'] = $articleData['published_date'];
+                }
+                if ($articleData['authors'] !== '') {
+                    $item['author'] = $articleData['authors'];
+                }
             }
         }
 
@@ -181,12 +210,9 @@ final class NationalGeographicBridge extends BridgeAbstract
             return '';
         }
 
-        $src = $img['src'] ?? null;
-        if ($src === null || is_string($src) === false || $src === '') {
-            return '';
-        }
+        $src = trim(self::stringValue($img['src'] ?? null));
 
-        return str_replace(' ', '%20', $src);
+        return $src !== '' ? str_replace(' ', '%20', $src) : '';
     }
 
     /**
@@ -195,18 +221,16 @@ final class NationalGeographicBridge extends BridgeAbstract
      */
     private function extractStoryCategories(array $story): array
     {
-        $categories = [];
-        $tags = $story['tags'] ?? [];
-
+        $tags = $story['tags'] ?? null;
         if (is_array($tags) === false) {
             return [];
         }
 
+        $categories = [];
         foreach ($tags as $tag) {
-            if (is_array($tag) === true && isset($tag['name']) === true && is_string($tag['name']) === true) {
-                $categories[] = $tag['name'];
-            } elseif (is_string($tag) === true && $tag !== '') {
-                $categories[] = $tag;
+            $name = is_array($tag) === true ? trim(self::stringValue($tag['name'] ?? null)) : trim(self::stringValue($tag));
+            if ($name !== '') {
+                $categories[] = $name;
             }
         }
 
@@ -214,46 +238,54 @@ final class NationalGeographicBridge extends BridgeAbstract
     }
 
     /**
-     * @return array{content: string, published_date: int, authors: string}|null
+     * @return array{content: string, published_date: int|null, authors: string}|null
      */
     private function fetchFullArticle(string $uri): ?array
     {
-        $html = getContents($uri);
+        $cacheKey = 'article_' . md5($uri);
+        $cached = $this->loadArticle($cacheKey);
+        if ($cached !== null) {
+            return $cached;
+        }
+
+        try {
+            $html = getContents($uri);
+        } catch (\HttpException $e) {
+            $this->logger?->warning('National Geographic article fetch failed: ' . $e->getMessage());
+            return null;
+        }
 
         if ($html === '') {
             return null;
         }
 
-        $scriptRegex = '/window\[\'__natgeo__\'\]=(.*);<\/script>/';
-        $matchResult = preg_match($scriptRegex, $html, $matches);
-
-        if ($matchResult === 0 || $matchResult === false) {
+        $raw = extractFromDelimiters($html, self::STATE_START, self::STATE_END);
+        if ($raw === false || $raw === '') {
             return null;
         }
 
-        $json = json_decode($matches[1], true);
+        try {
+            $json = Json::decode($raw);
+        } catch (\JsonException $e) {
+            $this->logger?->warning('National Geographic article state is not valid JSON: ' . $e->getMessage());
+            return null;
+        }
 
         if (is_array($json) === false) {
             return null;
         }
 
-        $frms = null;
-        if (isset($json['page']['content']['article']['frms']) === true && is_array($json['page']['content']['article']['frms']) === true) {
-            $frms = $json['page']['content']['article']['frms'];
-        } elseif (isset($json['page']['content']['prismarticle']['frms']) === true && is_array($json['page']['content']['prismarticle']['frms']) === true) {
-            $frms = $json['page']['content']['prismarticle']['frms'];
-        }
-
-        if ($frms === null) {
+        $frames = $this->articleFrames($json);
+        if ($frames === null) {
             return null;
         }
 
-        $filteredData = $this->filterArticleData(array_values(array_filter($frms, fn($v) => is_array($v))));
-        if ($filteredData === null) {
+        $module = $this->filterArticleData($frames);
+        if ($module === null) {
             return null;
         }
 
-        $edgs = $filteredData['edgs'] ?? [];
+        $edgs = $module['edgs'] ?? null;
         if (is_array($edgs) === false || $edgs === []) {
             return null;
         }
@@ -263,53 +295,108 @@ final class NationalGeographicBridge extends BridgeAbstract
             return null;
         }
 
-        $authors = $this->extractAuthors($article);
-        $publishedDate = $article['pbDt'] ?? ($article['dt'] ?? null);
+        $publishedDate = self::stringValue($article['pbDt'] ?? null);
+        if ($publishedDate === '') {
+            $publishedDate = self::stringValue($article['dt'] ?? null);
+        }
 
-        $timestamp = time();
-        if ($publishedDate !== null && is_string($publishedDate) === true) {
+        $timestamp = null;
+        if ($publishedDate !== '') {
             $parsed = strtotime($publishedDate);
             if ($parsed !== false) {
                 $timestamp = $parsed;
             }
         }
 
-        $body = $article['bdy'] ?? [];
-        $content = '';
-        if (is_array($body) === true) {
-            $content = $this->renderArticleBody(array_values(array_filter($body, fn($v) => is_array($v))));
+        $body = $article['bdy'] ?? null;
+
+        $result = [
+            'content' => is_array($body) === true ? $this->renderArticleBody($body) : '',
+            'published_date' => $timestamp,
+            'authors' => $this->extractAuthors($article),
+        ];
+
+        if ($result['content'] !== '') {
+            $this->saveCacheValue($cacheKey, $result, self::ARTICLE_CACHE_TTL);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return array{content: string, published_date: int|null, authors: string}|null
+     */
+    private function loadArticle(string $cacheKey): ?array
+    {
+        $cached = $this->loadCacheValue($cacheKey);
+        if (is_array($cached) === false) {
+            return null;
+        }
+
+        $content = $cached['content'] ?? null;
+        $authors = $cached['authors'] ?? null;
+        $published = $cached['published_date'] ?? null;
+
+        if (is_string($content) === false || $content === '' || is_string($authors) === false) {
+            return null;
+        }
+
+        if ($published !== null && is_int($published) === false) {
+            return null;
         }
 
         return [
             'content' => $content,
-            'published_date' => $timestamp,
+            'published_date' => $published,
             'authors' => $authors,
         ];
     }
 
     /**
-     * @param list<array<string, mixed>> $data
+     * @param array<string, mixed> $json
+     * @return array<mixed>|null
+     */
+    private function articleFrames(array $json): ?array
+    {
+        $page = $json['page'] ?? null;
+        if (is_array($page) === false) {
+            return null;
+        }
+
+        $content = $page['content'] ?? null;
+        if (is_array($content) === false) {
+            return null;
+        }
+
+        foreach (['article', 'prismarticle'] as $key) {
+            $node = $content[$key] ?? null;
+            if (is_array($node) === true && isset($node['frms']) === true && is_array($node['frms']) === true) {
+                return $node['frms'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<mixed> $frames
      * @return array<string, mixed>|null
      */
-    private function filterArticleData(array $data): ?array
+    private function filterArticleData(array $frames): ?array
     {
-        foreach ($data as $item) {
-            if (is_array($item) === false) {
+        foreach ($frames as $frame) {
+            if (is_array($frame) === false || ($frame['id'] ?? null) !== self::ARTICLE_FRAME_ID) {
                 continue;
             }
 
-            $id = $item['id'] ?? null;
-            if ($id !== 'natgeo-template1-frame-1') {
-                continue;
-            }
-
-            $mods = $item['mods'] ?? [];
+            $mods = $frame['mods'] ?? null;
             if (is_array($mods) === false) {
                 return null;
             }
 
             foreach ($mods as $mod) {
-                if (is_array($mod) === true && ($mod['id'] ?? '') === 'natgeo-template1-frame-1-module-1') {
+                if (is_array($mod) === true && ($mod['id'] ?? null) === self::ARTICLE_MODULE_ID) {
+                    /** @var array<string, mixed> $mod */
                     return $mod;
                 }
             }
@@ -319,11 +406,11 @@ final class NationalGeographicBridge extends BridgeAbstract
     }
 
     /**
-     * @param array<string, mixed> $article
+     * @param array<mixed> $article
      */
     private function extractAuthors(array $article): string
     {
-        $contributors = $article['cntrbGrp'] ?? [];
+        $contributors = $article['cntrbGrp'] ?? null;
         if (is_array($contributors) === false || $contributors === []) {
             return '';
         }
@@ -333,15 +420,20 @@ final class NationalGeographicBridge extends BridgeAbstract
             return '';
         }
 
-        $authorList = $firstGroup['contributors'] ?? [];
-        if (is_array($authorList) === false || $authorList === []) {
+        $authorList = $firstGroup['contributors'] ?? null;
+        if (is_array($authorList) === false) {
             return '';
         }
 
         $names = [];
         foreach ($authorList as $author) {
-            if (is_array($author) === true && isset($author['displayName']) === true && is_string($author['displayName']) === true) {
-                $names[] = $author['displayName'];
+            if (is_array($author) === false) {
+                continue;
+            }
+
+            $name = trim(self::stringValue($author['displayName'] ?? null));
+            if ($name !== '') {
+                $names[] = $name;
             }
         }
 
@@ -349,7 +441,7 @@ final class NationalGeographicBridge extends BridgeAbstract
     }
 
     /**
-     * @param list<array<string, mixed>> $body
+     * @param array<mixed> $body
      */
     private function renderArticleBody(array $body): string
     {
@@ -360,127 +452,99 @@ final class NationalGeographicBridge extends BridgeAbstract
                 continue;
             }
 
-            $type = $block['type'] ?? '';
+            $type = self::stringValue($block['type'] ?? null);
             $cntnt = $block['cntnt'] ?? null;
 
-            if ($type === 'p') {
-                $markup = $cntnt['mrkup'] ?? '';
-                if (is_string($markup) === true && $markup !== '') {
-                    $content .= '<p>' . $markup . '</p>';
+            if ($type === 'inline') {
+                if (is_array($cntnt) === true) {
+                    $content .= $this->renderInlineModule($cntnt);
                 }
-            } elseif ($type === 'h2') {
-                $markup = $cntnt['mrkup'] ?? '';
-                if (is_string($markup) === true && $markup !== '') {
-                    $content .= '<h2>' . $markup . '</h2>';
-                }
-            } elseif ($type === 'ul') {
-                $markup = $cntnt['mrkup'] ?? '';
-                if (is_string($markup) === true && $markup !== '') {
-                    $content .= $markup . '<hr>';
-                }
-            } elseif ($type === 'inline') {
-                if (is_array($cntnt) === false || $cntnt === []) {
-                    continue;
-                }
-                $content .= $this->renderInlineModule($cntnt);
+                continue;
             }
+
+            $markup = is_array($cntnt) === true ? self::stringValue($cntnt['mrkup'] ?? null) : '';
+            if ($markup === '') {
+                continue;
+            }
+
+            $content .= match ($type) {
+                'p' => '<p>' . $markup . '</p>',
+                'h2' => '<h2>' . $markup . '</h2>',
+                'ul' => $markup . '<hr>',
+                default => '',
+            };
         }
 
-        return $content;
+        return $content !== '' ? break_annoying_html_tags($content) : '';
     }
 
     /**
-     * @param array<string, mixed> $module
+     * @param array<mixed> $module
      */
     private function renderInlineModule(array $module): string
     {
-        $cmsType = $module['cmsType'] ?? '';
-
-        switch ($cmsType) {
-            case 'image':
-                return $this->renderImage($module, 'image');
-            case 'imagegroup':
-                return $this->renderImageGroup($module);
-            case 'editorsNote':
-                $note = $module['note'] ?? '';
-                if (is_string($note) === true) {
-                    return $note;
-                }
-                return '';
-            case 'listicle':
-                return $this->renderListicle($module);
-            case 'photogallery':
-                return $this->renderPhotoGallery($module);
-            case 'video':
-                return $this->renderImage($module, 'video');
-            case 'pullquote':
-                return $this->renderPullQuote($module);
-            default:
-                return '';
-        }
+        return match (self::stringValue($module['cmsType'] ?? null)) {
+            'image' => $this->renderImage($module, 'image'),
+            'imagegroup' => $this->renderImageGroup($module),
+            'editorsNote' => $this->renderEditorsNote($module),
+            'listicle' => $this->renderListicle($module),
+            'photogallery' => $this->renderPhotoGallery($module),
+            'video' => $this->renderImage($module, 'video'),
+            'pullquote' => $this->renderPullQuote($module),
+            default => '',
+        };
     }
 
     /**
-     * @param array<string, mixed> $module
+     * @param array<mixed> $module
+     */
+    private function renderEditorsNote(array $module): string
+    {
+        $note = trim(self::stringValue($module['note'] ?? null));
+
+        return $note !== '' ? '<p><em>' . $note . '</em></p>' : '';
+    }
+
+    /**
+     * @param array<mixed> $module
      */
     private function renderImage(array $module, string $imageType): string
     {
-        $imageSrc = '';
-        $imageAlt = '';
-        $imageCredit = '';
-        $caption = '';
-
-        if ($imageType === 'image' || $imageType === 'imagegroup') {
-            $image = $module['image'] ?? null;
-            if (is_array($image) === false) {
-                return '';
-            }
-
-            $imageSrc = $image['src'] ?? '';
-            $imageAlt = $module['alt'] ?? ($image['altText'] ?? '');
-            $imageCredit = $image['crdt'] ?? '';
-            $caption = $module['caption'] ?? '';
-        } elseif ($imageType === 'video') {
-            $imageCredit = $module['credit'] ?? '';
-            $description = $module['description'] ?? '';
-            $caption = $description . " Video can be watched on the article's page";
-
-            $image = $module['image'] ?? null;
-            if (is_array($image) === false) {
-                return '';
-            }
-
-            $imageAlt = $image['altText'] ?? '';
-            $imageSrc = $image['src'] ?? '';
-        }
-
-        if ($imageSrc === '' || is_string($imageSrc) === false) {
+        $image = $module['image'] ?? null;
+        if (is_array($image) === false) {
             return '';
         }
 
-        $fullCaption = trim($caption . ' ' . $imageCredit);
-        if ($fullCaption !== '') {
-            $fullCaption .= '. Notes: Some image may have copyrighted on it.';
+        $imageSrc = self::stringValue($image['src'] ?? null);
+        if ($imageSrc === '') {
+            return '';
         }
 
-        $safeSrc = htmlspecialchars($imageSrc, ENT_QUOTES, 'UTF-8');
-        $safeAlt = htmlspecialchars((string) $imageAlt, ENT_QUOTES, 'UTF-8');
-        $safeCaption = htmlspecialchars($fullCaption, ENT_QUOTES, 'UTF-8');
+        if ($imageType === 'video') {
+            $imageAlt = self::stringValue($image['altText'] ?? null);
+            $credit = self::stringValue($module['credit'] ?? null);
+            $caption = trim(self::stringValue($module['description'] ?? null) . ' Video can be watched on the article page.');
+        } else {
+            $imageAlt = self::stringValue($module['alt'] ?? null);
+            if ($imageAlt === '') {
+                $imageAlt = self::stringValue($image['altText'] ?? null);
+            }
+            $credit = self::stringValue($image['crdt'] ?? null);
+            $caption = self::stringValue($module['caption'] ?? null);
+            if ($caption === '') {
+                $caption = self::stringValue($image['dsc'] ?? null);
+            }
+        }
 
-        $html = '<figure>';
-        $html .= '<img src="' . $safeSrc . '" alt="' . $safeAlt . '">';
-        $html .= '<figcaption>' . $safeCaption . '</figcaption>';
-        $html .= '</figure>';
-
-        return $html;
+        return self::figure($imageSrc, $imageAlt, trim($caption . ' ' . $credit));
     }
 
     /**
-     * @param array<string, mixed> $module
+     * @param array<mixed> $module
      */
     private function renderImageGroup(array $module): string
     {
-        $images = $module['images'] ?? [];
+        $images = $module['images'] ?? null;
         if (is_array($images) === false) {
             return '';
         }
@@ -496,86 +560,87 @@ final class NationalGeographicBridge extends BridgeAbstract
     }
 
     /**
-     * @param array<string, mixed> $module
+     * @param array<mixed> $module
      */
     private function renderListicle(array $module): string
     {
-        $title = $module['title'] ?? '(no title)';
-        $html = '<h2>' . htmlspecialchars((string) $title, ENT_QUOTES, 'UTF-8') . '</h2>';
+        $html = '';
+
+        $title = trim(self::stringValue($module['title'] ?? null));
+        if ($title !== '') {
+            $html .= '<h2>' . e($title) . '</h2>';
+        }
 
         $image = $module['image'] ?? null;
         if (is_array($image) === true) {
-            $cmsType = $image['cmsType'] ?? 'image';
-            $html .= $this->renderImage($image, (string) $cmsType);
+            $cmsType = self::stringValue($image['cmsType'] ?? null);
+            $html .= $this->renderImage($image, $cmsType !== '' ? $cmsType : 'image');
         }
 
-        $text = $module['text'] ?? '';
-        if (is_string($text) === true && $text !== '') {
-            $html .= '<p>' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</p>';
+        $text = trim(self::stringValue($module['text'] ?? null));
+        if ($text !== '') {
+            $html .= '<p>' . $text . '</p>';
         }
 
         return $html;
     }
 
     /**
-     * @param array<string, mixed> $module
+     * @param array<mixed> $module
      */
     private function renderPhotoGallery(array $module): string
     {
-        $media = $module['media'] ?? [];
+        $media = $module['media'] ?? null;
         if (is_array($media) === false) {
             return '';
         }
 
         $html = '';
         foreach ($media as $image) {
-            if (is_array($image) === true) {
-                $imageSrc = $image['img']['src'] ?? '';
-                $imageAlt = $image['img']['altText'] ?? '';
-                $imageCredit = $image['caption']['credit'] ?? '';
-                $captionText = $image['caption']['text'] ?? '';
-
-                if ($imageSrc === '' || is_string($imageSrc) === false) {
-                    continue;
-                }
-
-                $fullCaption = trim($captionText . ' ' . $imageCredit);
-
-                $safeSrc = htmlspecialchars($imageSrc, ENT_QUOTES, 'UTF-8');
-                $safeAlt = htmlspecialchars((string) $imageAlt, ENT_QUOTES, 'UTF-8');
-                $safeCaption = htmlspecialchars($fullCaption, ENT_QUOTES, 'UTF-8');
-
-                $html .= '<figure>';
-                $html .= '<img src="' . $safeSrc . '" alt="' . $safeAlt . '">';
-                $html .= '<figcaption>' . $safeCaption . '</figcaption>';
-                $html .= '</figure>';
+            if (is_array($image) === false) {
+                continue;
             }
+
+            $img = $image['img'] ?? null;
+            if (is_array($img) === false) {
+                continue;
+            }
+
+            $imageSrc = self::stringValue($img['src'] ?? null);
+            if ($imageSrc === '') {
+                continue;
+            }
+
+            $captionData = $image['caption'] ?? null;
+            $caption = is_array($captionData) === true ? self::stringValue($captionData['text'] ?? null) : '';
+            $credit = is_array($captionData) === true ? self::stringValue($captionData['credit'] ?? null) : '';
+
+            $html .= self::figure($imageSrc, self::stringValue($img['altText'] ?? null), trim($caption . ' ' . $credit));
         }
 
         return $html;
     }
 
     /**
-     * @param array<string, mixed> $module
+     * @param array<mixed> $module
      */
     private function renderPullQuote(array $module): string
     {
-        $quote = $module['quote'] ?? '';
-        if (is_string($quote) === false || $quote === '') {
+        $quote = self::stringValue($module['quote'] ?? null);
+        if ($quote === '') {
             return '';
         }
 
         $authorName = '';
-        $authors = $module['byLineProps']['authors'] ?? [];
+        $authors = $module['byLineProps']['authors'] ?? null;
         if (is_array($authors) === true) {
             $nameParts = [];
             foreach ($authors as $author) {
                 if (is_array($author) === false) {
                     continue;
                 }
-                $displayName = $author['displayName'] ?? '';
-                $authorDesc = $author['authorDesc'] ?? '';
-                $part = trim($displayName . ', ' . $authorDesc, ', ');
+
+                $part = trim(self::stringValue($author['displayName'] ?? null) . ', ' . self::stringValue($author['authorDesc'] ?? null), ', ');
                 if ($part !== '') {
                     $nameParts[] = $part;
                 }
@@ -583,16 +648,26 @@ final class NationalGeographicBridge extends BridgeAbstract
             $authorName = implode(', ', $nameParts);
         }
 
-        $safeQuote = htmlspecialchars($quote, ENT_QUOTES, 'UTF-8');
-        $safeAuthor = htmlspecialchars($authorName, ENT_QUOTES, 'UTF-8');
-
-        $html = '<figure>';
-        $html .= '<blockquote><p>' . $safeQuote . '</p></blockquote>';
-        if ($safeAuthor !== '') {
-            $html .= '<figcaption>' . $safeAuthor . '</figcaption>';
+        $html = '<figure style="' . self::CSS['figure'] . '"><blockquote><p>' . e($quote) . '</p></blockquote>';
+        if ($authorName !== '') {
+            $html .= '<figcaption style="' . self::CSS['figcaption'] . '">' . e($authorName) . '</figcaption>';
         }
-        $html .= '</figure>';
 
-        return $html;
+        return $html . '</figure>';
+    }
+
+    private static function figure(string $src, string $alt, string $caption): string
+    {
+        $html = '<figure style="' . self::CSS['figure'] . '"><img src="' . e($src) . '" alt="' . e($alt) . '" style="' . self::CSS['img'] . '">';
+        if ($caption !== '') {
+            $html .= '<figcaption style="' . self::CSS['figcaption'] . '">' . e($caption) . '</figcaption>';
+        }
+
+        return $html . '</figure>';
+    }
+
+    private static function stringValue(mixed $value): string
+    {
+        return is_string($value) === true ? $value : '';
     }
 }

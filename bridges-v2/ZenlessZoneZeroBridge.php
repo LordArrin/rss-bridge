@@ -34,28 +34,4 @@ final class ZenlessZoneZeroBridge extends HoyoBase
     {
         $this->alignTextLeft($wrapper);
     }
-
-    protected function alignTextLeft(\Dom\Element $node): void
-    {
-        foreach ($node->querySelectorAll('p, div, h1, h2, h3, h4, h5, h6') as $element) {
-            if ($element instanceof \Dom\Element === false) {
-                continue;
-            }
-
-            $style = $element->getAttribute('style') ?? '';
-            if ($style !== '') {
-                $newStyle = preg_replace('/text-align\s*:\s*center\s*;?/i', '', $style);
-                if (is_string($newStyle) === true && $newStyle !== $style) {
-                    $newStyle = trim($newStyle);
-                    if ($newStyle === '') {
-                        $element->removeAttribute('style');
-                    } else {
-                        $element->setAttribute('style', $newStyle);
-                    }
-                }
-            }
-
-            $element->setAttribute('align', 'left');
-        }
-    }
 }

@@ -11,9 +11,9 @@ use function e;
 use function urljoin;
 use function video_embed_provider;
 
-final class IxbtGamesBridge extends FeedExpander
+final class IXBTGamesBridge extends FeedExpander
 {
-    public const NAME = 'iXBT.games';
+    public const NAME = 'IXBT games';
     public const URI = 'https://ixbt.games/';
     public const DESCRIPTION = 'Latest iXBT.games news or articles';
     public const MAINTAINER = 'LordArrin';
@@ -25,11 +25,6 @@ final class IxbtGamesBridge extends FeedExpander
     private const array FEEDS = [
         'news' => 'https://ixbt.games/export/news/rss.xml',
         'articles' => 'https://ixbt.games/export/articles/rss.xml',
-    ];
-
-    private const array FEED_LABELS = [
-        'news' => 'iXBT.games: News',
-        'articles' => 'iXBT.games: Articles',
     ];
 
     private const array FEED_PARAMETER = [
@@ -78,11 +73,6 @@ final class IxbtGamesBridge extends FeedExpander
             'hide_images' => self::HIDE_IMAGES_PARAMETER,
         ],
     ];
-
-    public function getName(): string
-    {
-        return self::FEED_LABELS[$this->feed()] ?? parent::getName();
-    }
 
     public function collectData(): void
     {
