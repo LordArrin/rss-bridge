@@ -16,7 +16,7 @@ final class Telegram2Bridge extends BridgeAbstract
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 1200;
 
-    private const PROXY_PROFILE = 'tgws';
+    private const string DEFAULT_PROXY_PROFILE = 'tgws';
 
     /**
      * Telegram CDN objects are immutable, so embedded media is cached far
@@ -42,7 +42,17 @@ final class Telegram2Bridge extends BridgeAbstract
             'name' => 'Use proxy',
             'type' => 'checkbox',
             'defaultValue' => 'checked',
-            'title' => 'Route requests through the TgWSProxy profile configured on the server',
+            'title' => 'Route requests through the selected proxy profile configured on the server',
+        ],
+        'proxy_profile' => [
+            'name' => 'Proxy profile',
+            'type' => 'list',
+            'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+            'values' => [
+                'TgWS (Telegram tunnel)' => 'tgws',
+                'Cloudflare WARP' => 'cf',
+            ],
+            'title' => 'Used when "Use proxy" is enabled. Configure PROXY_PROFILE_TGWS_SOCKS_URL or PROXY_PROFILE_CF_PROXY_URL on the server first',
         ],
         'embed_media' => [
             'name' => 'Embed media',
@@ -250,6 +260,13 @@ CSS,
         return $this->cachedNormalizedUsername;
     }
 
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy_profile');
+
+        return in_array($profile, ['tgws', 'cf'], true) === true ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
     public function collectData(): void
     {
         $this->validateUsername();
@@ -419,10 +436,11 @@ CSS,
     private function fetchPage(string $url): ?\Dom\HTMLDocument
     {
         if ((bool) $this->getInput('use_proxy') === true) {
+            $profile = $this->getProfile();
             try {
-                return parseHtmlDocument(getProtectedContents($url, self::PROXY_PROFILE));
+                return parseHtmlDocument(getProtectedContents($url, $profile));
             } catch (\Throwable $e) {
-                $this->logger?->warning(sprintf('TgWSProxy failed for %s: %s, falling back to direct', $url, $e->getMessage()));
+                $this->logger?->warning(sprintf('Proxy profile "%s" failed for %s: %s, falling back to direct', $profile, $url, $e->getMessage()));
             }
         }
 
@@ -1266,10 +1284,10 @@ CSS,
             cache: $this->cache,
             cacheTtl: self::MEDIA_CACHE_TTL,
             maxSize: $maxSize,
-            proxyProfile: $useProxy === true ? self::PROXY_PROFILE : null,
+            proxyProfile: $useProxy === true ? $this->getProfile() : null,
             logger: $this->logger,
             retries: 1,
-            options: ['timeout' => 60]
+            options: ['timeout' => 60000]
         );
     }
 

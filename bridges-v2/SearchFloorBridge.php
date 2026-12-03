@@ -27,6 +27,7 @@ final class SearchFloorBridge extends BridgeAbstract
     private const int COVER_CACHE_TTL = 604800;
     private const int MAX_BOOSTY_PAGES = 10;
     private const int MAX_BOOSTY_LIMIT = 50;
+    private const int PROXY_TIMEOUT_MS = 120000;
     private const string SITE_TIMEZONE = 'Europe/Moscow';
 
     public const PARAMETERS = [
@@ -73,6 +74,19 @@ final class SearchFloorBridge extends BridgeAbstract
                 'type' => 'text',
                 'exampleValue' => 'Нальфейн*, -*Восход*',
                 'title' => 'Comma-separated rules: * is a wildcard, a leading - excludes, + joins parts with AND, \\ escapes special characters. Without * a part matches as a substring, case-insensitive',
+            ],
+        ],
+        'global' => [
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'defaultValue' => 'trawl',
+                'values' => [
+                    'FlareSolverr' => 'flaresolverr',
+                    'Trawl' => 'trawl',
+                    'Direct (no proxy)' => 'direct',
+                ],
+                'title' => 'Server-side profile used to bypass Cloudflare. Configure PROXY_PROFILE_FLARESOLVERR_URL or PROXY_PROFILE_TRAWL_URL first',
             ],
         ],
     ];
@@ -146,12 +160,35 @@ final class SearchFloorBridge extends BridgeAbstract
         };
     }
 
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return in_array($profile, ['flaresolverr', 'trawl', 'direct'], true) === true ? $profile : 'direct';
+    }
+
+    private function fetchDom(string $url, int $cacheTtl = self::CACHE_TIMEOUT): \Dom\HTMLDocument
+    {
+        return getProtectedSimpleHTMLDOM($url, $this->getProfile(), [
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
+    }
+
+    private function fetchHtml(string $url, int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        return getProtectedContents($url, $this->getProfile(), [
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
+    }
+
     private function collectAuthor(): void
     {
         $author = trim((string) $this->getInput('author'));
         $limit = max(1, (int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT));
 
-        $books = $this->extractBooks(getSimpleHTMLDOM($this->getURI()));
+        $books = $this->extractBooks($this->fetchDom($this->getURI()));
         if ($books === []) {
             throwServerException('No books found on the author page.');
         }
@@ -170,7 +207,7 @@ final class SearchFloorBridge extends BridgeAbstract
             throwClientException('Invalid book ID.');
         }
 
-        $book = $this->extractBookFromPage(getSimpleHTMLDOM(self::URI . '/b/' . $bookId), $bookId);
+        $book = $this->extractBookFromPage($this->fetchDom(self::URI . '/b/' . $bookId), $bookId);
         if ($book === null) {
             throwServerException('Failed to extract book data from the book page.');
         }
@@ -191,7 +228,7 @@ final class SearchFloorBridge extends BridgeAbstract
         $filter = trim((string) $this->getInput('filter'));
 
         $baseUri = self::URI . '/boosty/' . rawurlencode($slug);
-        $dom = getSimpleHTMLDOM($baseUri);
+        $dom = $this->fetchDom($baseUri);
         $authorName = $this->extractBoostyAuthorName($dom, $slug);
 
         $posts = $this->paginateBoostyPosts($dom, $baseUri, $limit, $filter);
@@ -302,7 +339,7 @@ final class SearchFloorBridge extends BridgeAbstract
     private function fetchBoostyPageFragment(string $baseUri, int $page): ?\Dom\HTMLDocument
     {
         try {
-            $html = (string) getContents($baseUri . '?page=' . $page);
+            $html = $this->fetchHtml($baseUri . '?page=' . $page);
         } catch (\HttpException) {
             return null;
         }
@@ -389,7 +426,7 @@ final class SearchFloorBridge extends BridgeAbstract
         }
 
         try {
-            $html = (string) getContents($postUri);
+            $html = $this->fetchHtml($postUri, self::BOOSTY_CACHE_TTL);
         } catch (\HttpException) {
             return '';
         }
@@ -511,9 +548,10 @@ final class SearchFloorBridge extends BridgeAbstract
             $this->cache,
             self::COVER_CACHE_TTL,
             media_embed_parse_size('2m'),
-            null,
+            $this->getProfile(),
             $this->logger,
-            1
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS, 'cache_ttl' => self::COVER_CACHE_TTL]
         );
 
         $item = [
@@ -543,7 +581,7 @@ final class SearchFloorBridge extends BridgeAbstract
         $empty = ['description' => '', 'chapter' => ''];
 
         try {
-            $html = (string) getContents(self::URI . '/b/' . $bookId);
+            $html = $this->fetchHtml(self::URI . '/b/' . $bookId);
         } catch (\HttpException) {
             return $empty;
         }

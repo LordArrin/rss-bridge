@@ -20,12 +20,14 @@ final class ProxyFactory
         'tgws' => 'TgWSProxy',
         'flaresolverr' => 'FlareSolverrProxy',
         'trawl' => 'TrawlProxy',
+        'cf' => 'CFProxy',
     ];
 
     private const REQUIRED_CONFIG_KEYS = [
         'tgws' => 'socks_url',
         'flaresolverr' => 'url',
         'trawl' => 'url',
+        'cf' => 'proxy_url',
     ];
 
     public static function fromProfile(string $profileName): ProxyInterface

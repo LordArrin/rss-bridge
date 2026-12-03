@@ -317,6 +317,15 @@ $normalizationRules = [
     'PROXY_PROFILE_TGWS_RETRIES' => ['type' => 'int', 'fallback' => '1', 'min' => 0, 'max' => 10],
     'PROXY_PROFILE_TGWS_BUDGET_SECONDS' => ['type' => 'int', 'fallback' => '45', 'min' => 5, 'max' => 300],
     'PROXY_PROFILE_TGWS_FALLBACK_DIRECT' => ['type' => 'bool', 'fallback' => 'true'],
+
+    'PROXY_PROFILE_CF_PROXY_URL' => [
+        'type' => 'string',
+        'fallback' => '',
+        'sanitize' => false,
+    ],
+    'PROXY_PROFILE_CF_CONNECT_TIMEOUT' => ['type' => 'int', 'fallback' => '5', 'min' => 1, 'max' => 60],
+    'PROXY_PROFILE_CF_REQUEST_TIMEOUT' => ['type' => 'int', 'fallback' => '30', 'min' => 1, 'max' => 300],
+    'PROXY_PROFILE_CF_FALLBACK_DIRECT' => ['type' => 'bool', 'fallback' => 'false'],
 ];
 
 // ============================================================================

@@ -56,7 +56,7 @@ final class FicbookBridge extends BridgeAbstract
             'proxy' => [
                 'name' => 'Proxy profile',
                 'type' => 'list',
-                'defaultValue' => 'flaresolverr',
+                'defaultValue' => 'trawl',
                 'values' => [
                     'FlareSolverr' => 'flaresolverr',
                     'Trawl' => 'trawl',
