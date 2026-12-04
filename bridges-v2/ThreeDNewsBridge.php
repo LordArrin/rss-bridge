@@ -75,6 +75,11 @@ final class ThreeDNewsBridge extends FeedExpander
 
     private const string COLOR_STYLE_PATTERN = '/(?<![-\w])(?:color|background|background-color)\s*:[^;"\']*(?:;|$)/i';
 
+    private const string CREDIT_TAIL_PATTERN = '/Источники?[\s\x{00A0}]+изображени(?:я|й|ям|ями)[\s\x{00A0}]*:[\s\S]*$/iu';
+    private const string CREDIT_BLOCK_PATTERN = '/^Источники?[\s\x{00A0}]+изображени(?:я|й|ям|ями)[\s\x{00A0}]*:/iu';
+    private const string CREDIT_TAGS = 'p, div, span, i, em, b, strong, small, figcaption';
+    private const string MEDIA_SELECTOR = 'img, picture, video, iframe';
+
     public const PARAMETERS = [
         self::CONTEXT_LATEST => [
             'category' => self::CATEGORY_PARAMETER,
@@ -293,6 +298,8 @@ final class ThreeDNewsBridge extends FeedExpander
             return '';
         }
 
+        $this->removeImageCredits($body);
+
         if ($this->hideImages() === true) {
             $this->removeImages($body);
         } else {
@@ -343,6 +350,55 @@ final class ThreeDNewsBridge extends FeedExpander
         foreach ($body->querySelectorAll('video[poster]') as $video) {
             $video->removeAttribute('poster');
         }
+    }
+
+    private function removeImageCredits(\Dom\Element $body): void
+    {
+        foreach ($body->querySelectorAll(self::CREDIT_TAGS) as $node) {
+            if ($node->isConnected === false || $node->querySelector(self::MEDIA_SELECTOR) !== null) {
+                continue;
+            }
+
+            if (preg_match(self::CREDIT_BLOCK_PATTERN, trim($node->textContent ?? '')) !== 1) {
+                continue;
+            }
+
+            $parent = $node->parentElement;
+            $node->remove();
+
+            if ($parent !== null && $parent->isSameNode($body) === false && $parent->firstElementChild === null && trim($parent->textContent ?? '') === '') {
+                $parent->remove();
+            }
+        }
+
+        foreach ($this->creditTextNodes($body) as $node) {
+            $text = $node->textContent ?? '';
+            $cleaned = preg_replace(self::CREDIT_TAIL_PATTERN, '', $text);
+
+            if (is_string($cleaned) === true && $cleaned !== $text) {
+                $node->textContent = rtrim($cleaned);
+            }
+        }
+    }
+
+    /**
+     * @return list<\Dom\Text>
+     */
+    private function creditTextNodes(\Dom\Element $root): array
+    {
+        $nodes = [];
+
+        foreach ($root->childNodes as $child) {
+            if ($child instanceof \Dom\Text === true) {
+                $nodes[] = $child;
+            } elseif ($child instanceof \Dom\Element === true) {
+                foreach ($this->creditTextNodes($child) as $nested) {
+                    $nodes[] = $nested;
+                }
+            }
+        }
+
+        return $nodes;
     }
 
     private function dropJunk(\Dom\Element $body): void
