@@ -76,11 +76,12 @@ jobs:
 
           collect('documentation/pages/specific-bridges', '_site/specific-bridges.json')
           collect('documentation/pages/proxies', '_site/proxies.json')
+          collect('documentation/pages/notes', '_site/notes.json')
           PYTHON_SCRIPT
 
       - name: Verify site
         run: |
-          for file in index.html style.css bridges.json specific-bridges.json proxies.json; do
+          for file in index.html style.css bridges.json specific-bridges.json proxies.json notes.json; do
             if [ ! -f "_site/$file" ]; then
               echo "_site/$file is missing"
               exit 1
@@ -89,7 +90,7 @@ jobs:
           done
           test -f _site/static/not_boring_logo.png
           test -f _site/documentation/pages/setup/basics.html
-          test -f _site/documentation/pages/notes/proxy-timeouts.html
+          test -f "_site/documentation/pages/notes/Timeouts and heavy feeds.html"
           if grep -q "__RSSBRIDGE_IMAGE_VERSION__" _site/index.html; then
             echo "version placeholder was not substituted"
             exit 1

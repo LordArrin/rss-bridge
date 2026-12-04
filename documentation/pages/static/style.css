@@ -1056,25 +1056,15 @@ body {
 /* ============================================================
    15. NOTES SECTION
    ============================================================ */
-#notes-content h4 {
-    font-size: 1.125rem;
-    font-weight: 500;
-    margin: 24px 0 12px;
-    color: var(--md-on-surface);
+#notes-loading.empty-state {
+    padding: 40px 20px;
+    text-align: center;
+    color: var(--md-on-surface-variant);
+    background: var(--md-surface-container-low);
+    border-radius: var(--md-shape-lg);
+    border: 2px dashed var(--md-outline-variant);
 }
 
-#notes-content .note {
-    background: var(--md-warning-container);
-    color: var(--md-on-warning-container);
-    padding: 14px 18px;
-    border-radius: var(--md-shape-md);
-    margin: 16px 0;
-    font-weight: 500;
-    font-size: 0.875rem;
-    line-height: 1.6;
-}
-
-#notes-content .note.info {
-    background: var(--md-primary-container);
-    color: var(--md-on-primary-container);
+.notes-item {
+    border-left-color: var(--md-primary);
 }
