@@ -21,6 +21,8 @@ final class VkVideoBridge extends BridgeAbstract
     public const CACHE_TIMEOUT = 3600;
 
     private const string USER_AGENT = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
+    private const string CHANNEL_REGEX = '#vkvideo\.ru/(@[\w.]+)#';
+    private const string PLAYLIST_REGEX = '#vkvideo\.ru/playlist/([\d_-]+)#';
     private const int MAX_IMAGE_WIDTH = 1600;
     private const int API_DENIAL_TTL = 3600;
 
@@ -120,7 +122,7 @@ final class VkVideoBridge extends BridgeAbstract
     }
 
     /**
-     * @return list<array{uri: string, uid: string, title: string, description: string, thumbnail: string, timestamp: int|null}>
+     * @return list<array{uri: string, uid: string, title: string, description: string, thumbnail: string, timestamp: int|null, author: string, duration: int|null, views: int|null}>
      */
     private function collectViaApi(): array
     {
@@ -170,7 +172,7 @@ final class VkVideoBridge extends BridgeAbstract
 
     /**
      * @param array<string, mixed> $video
-     * @return array{uri: string, uid: string, title: string, description: string, thumbnail: string, timestamp: int|null}|null
+     * @return array{uri: string, uid: string, title: string, description: string, thumbnail: string, timestamp: int|null, author: string, duration: int|null, views: int|null}|null
      */
     private function normalizeApiVideo(array $video): ?array
     {
@@ -197,11 +199,14 @@ final class VkVideoBridge extends BridgeAbstract
             'description' => $this->str($video, 'description'),
             'thumbnail' => $this->largestImage(is_array($images) === true ? $images : []),
             'timestamp' => is_int($date) === true && $date > 0 ? $date : null,
+            'author' => '',
+            'duration' => $this->nonNegativeInt($video, 'duration'),
+            'views' => $this->nonNegativeInt($video, 'views'),
         ];
     }
 
     /**
-     * @return list<array{uri: string, uid: string, title: string, description: string, thumbnail: string, timestamp: int|null}>
+     * @return list<array{uri: string, uid: string, title: string, description: string, thumbnail: string, timestamp: int|null, author: string, duration: int|null, views: int|null}>
      */
     private function collectViaHtml(): array
     {
@@ -214,7 +219,7 @@ final class VkVideoBridge extends BridgeAbstract
 
         $isChannel = trim((string) $this->getInput('u')) !== '';
         if ($isChannel === true) {
-            $this->feedName = $this->str($gallery, 'name');
+            $this->feedName = $this->decodeEntities($this->str($gallery, 'name'));
         } else {
             $heading = $dom->querySelector('h1');
             $this->feedName = $heading !== null ? trim($heading->textContent ?? '') : '';
@@ -236,7 +241,7 @@ final class VkVideoBridge extends BridgeAbstract
     /**
      * @param array<string, mixed> $entry
      * @param list<string> $hrefs
-     * @return array{uri: string, uid: string, title: string, description: string, thumbnail: string, timestamp: int|null}|null
+     * @return array{uri: string, uid: string, title: string, description: string, thumbnail: string, timestamp: int|null, author: string, duration: int|null, views: int|null}|null
      */
     private function normalizeHtmlVideo(array $entry, array $hrefs, int $index): ?array
     {
@@ -255,16 +260,23 @@ final class VkVideoBridge extends BridgeAbstract
 
         $id = $this->videoId($uri);
         $description = preg_replace('/<br\s*\/?>/i', "\n", $this->str($entry, 'description')) ?? '';
-        $uploadDate = $this->str($entry, 'uploadDate');
+
+        $uploadDate = $this->str($entry, 'datePublished');
+        if ($uploadDate === '') {
+            $uploadDate = $this->str($entry, 'uploadDate');
+        }
         $timestamp = $uploadDate !== '' ? strtotime($uploadDate) : false;
 
         return [
             'uri' => $uri,
             'uid' => $id !== null ? 'vk:video' . $id : $uri,
-            'title' => $this->str($entry, 'name'),
+            'title' => $this->decodeEntities($this->str($entry, 'name')),
             'description' => $description,
             'thumbnail' => $this->str($entry, 'thumbnailUrl'),
             'timestamp' => $timestamp !== false && $timestamp > 0 ? $timestamp : null,
+            'author' => $this->htmlAuthor($entry),
+            'duration' => $this->parseIsoDuration($this->str($entry, 'duration')),
+            'views' => $this->extractViewCount($entry),
         ];
     }
 
@@ -319,7 +331,7 @@ final class VkVideoBridge extends BridgeAbstract
     }
 
     /**
-     * @param array{uri: string, uid: string, title: string, description: string, thumbnail: string, timestamp: int|null} $video
+     * @param array{uri: string, uid: string, title: string, description: string, thumbnail: string, timestamp: int|null, author: string, duration: int|null, views: int|null} $video
      * @return array<string, mixed>
      */
     private function renderItem(array $video, bool $skipDescription): array
@@ -340,6 +352,17 @@ final class VkVideoBridge extends BridgeAbstract
             );
         }
 
+        $stats = [];
+        if ($video['duration'] !== null) {
+            $stats[] = 'Duration: ' . $this->formatDuration($video['duration']);
+        }
+        if ($video['views'] !== null) {
+            $stats[] = 'Views: ' . number_format($video['views'], 0, '.', ' ');
+        }
+        if ($stats !== []) {
+            $content .= '<p>' . e(implode(' | ', $stats)) . '</p>';
+        }
+
         if ($skipDescription === false && $description !== '') {
             $content .= '<p>' . $this->formatDescription($description) . '</p>';
         }
@@ -350,6 +373,10 @@ final class VkVideoBridge extends BridgeAbstract
             'content' => $content !== '' ? $content : e($title),
             'uid' => $video['uid'],
         ];
+
+        if ($video['author'] !== '') {
+            $item['author'] = strip_invisible_unicode($video['author']);
+        }
 
         if ($categories !== []) {
             $item['categories'] = $categories;
@@ -379,6 +406,91 @@ final class VkVideoBridge extends BridgeAbstract
         }
 
         return $result;
+    }
+
+    /**
+     * Converts an ISO 8601 duration like PT1H17M47S into seconds.
+     */
+    private function parseIsoDuration(string $duration): ?int
+    {
+        if ($duration === '' || $duration === 'PT') {
+            return null;
+        }
+
+        if (preg_match('#^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$#', $duration, $matches) !== 1) {
+            return null;
+        }
+
+        $hours = (int) ($matches[1] ?? '');
+        $minutes = (int) ($matches[2] ?? '');
+        $seconds = (int) ($matches[3] ?? '');
+
+        return $hours * 3600 + $minutes * 60 + $seconds;
+    }
+
+    private function formatDuration(int $seconds): string
+    {
+        $hours = intdiv($seconds, 3600);
+        $minutes = intdiv($seconds % 3600, 60);
+        $rest = $seconds % 60;
+
+        return $hours > 0 ? sprintf('%d:%02d:%02d', $hours, $minutes, $rest) : sprintf('%d:%02d', $minutes, $rest);
+    }
+
+    /**
+     * @param array<string, mixed> $video
+     */
+    private function extractViewCount(array $video): ?int
+    {
+        $statistics = $video['interactionStatistic'] ?? null;
+        if (is_array($statistics) === false) {
+            return null;
+        }
+
+        if (isset($statistics['@type']) === true) {
+            $statistics = [$statistics];
+        }
+
+        foreach ($statistics as $statistic) {
+            if (is_array($statistic) === false) {
+                continue;
+            }
+
+            $type = $statistic['interactionType'] ?? null;
+            if (is_string($type) === false || str_ends_with($type, 'WatchAction') === false) {
+                continue;
+            }
+
+            $count = $statistic['userInteractionCount'] ?? null;
+            if (is_int($count) === true) {
+                return $count;
+            }
+            if (is_string($count) === true && is_numeric($count) === true) {
+                return (int) $count;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $entry
+     */
+    private function htmlAuthor(array $entry): string
+    {
+        $author = $entry['author'] ?? null;
+        if (is_array($author) === false) {
+            return '';
+        }
+
+        $name = $author['name'] ?? null;
+
+        return is_string($name) === true ? $this->decodeEntities(trim($name)) : '';
+    }
+
+    private function decodeEntities(string $value): string
+    {
+        return html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     }
 
     /**
@@ -439,7 +551,7 @@ final class VkVideoBridge extends BridgeAbstract
 
     private function extractChannelHandle(string $input): string
     {
-        if (preg_match('#vkvideo\.ru/(@[\w.]+)#', $input, $matches) === 1) {
+        if (preg_match(self::CHANNEL_REGEX, $input, $matches) === 1) {
             return $matches[1];
         }
 
@@ -450,7 +562,7 @@ final class VkVideoBridge extends BridgeAbstract
 
     private function extractPlaylistId(string $input): string
     {
-        if (preg_match('#vkvideo\.ru/playlist/([\d_-]+)#', $input, $matches) === 1) {
+        if (preg_match(self::PLAYLIST_REGEX, $input, $matches) === 1) {
             return $matches[1];
         }
 
@@ -465,6 +577,16 @@ final class VkVideoBridge extends BridgeAbstract
         $value = $data[$key] ?? null;
 
         return is_string($value) === true ? trim($value) : '';
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function nonNegativeInt(array $data, string $key): ?int
+    {
+        $value = $data[$key] ?? null;
+
+        return is_int($value) === true && $value >= 0 ? $value : null;
     }
 
     /**

@@ -24,6 +24,8 @@ final class PawchiveBridge extends BridgeAbstract
     private const int DEFAULT_POST_LIMIT = 10;
     private const int MIN_QUERY_LENGTH = 3;
     private const int THUMBNAILS_NEGATIVE_TTL = 300;
+    private const int THUMBNAIL_PROBE_TIMEOUT_MS = 5000;
+    private const int THUMBNAIL_PROBE_MAX_SIZE = 2097152;
 
     public const PARAMETERS = ['' => [
         'service' => [
@@ -45,6 +47,16 @@ final class PawchiveBridge extends BridgeAbstract
             'title' => 'Search query, at least 3 characters long'
         ],
         'limit' => self::LIMIT,
+        'proxy' => [
+            'name' => 'Proxy profile',
+            'type' => 'list',
+            'defaultValue' => '',
+            'values' => [
+                'No proxy' => '',
+                'Cloudflare WARP' => 'cf',
+            ],
+            'title' => 'Route API requests and thumbnail checks through a server-side profile. Configure PROXY_PROFILE_CF_PROXY_URL first; "No proxy" uses the built-in HTTP client',
+        ],
         'hide_videos' => [
             'name' => 'Hide videos & attachments',
             'type' => 'checkbox',
@@ -698,6 +710,13 @@ TXT,
         return $html . '</div>';
     }
 
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return in_array($profile, ['cf'], true) === true ? $profile : '';
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -712,13 +731,19 @@ TXT,
             $headers[] = 'Cookie: session=' . trim($session);
         }
 
-        $curlOptions = [
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_MAXREDIRS => 0,
-        ];
+        $profile = $this->getProfile();
 
         try {
-            $data = Json::decode(getContents($url, $headers, $curlOptions));
+            if ($profile !== '') {
+                $body = getProtectedContents($url, $profile, ['headers' => $headers]);
+            } else {
+                $curlOptions = [
+                    CURLOPT_FOLLOWLOCATION => false,
+                    CURLOPT_MAXREDIRS => 0,
+                ];
+                $body = getContents($url, $headers, $curlOptions);
+            }
+            $data = Json::decode($body);
         } catch (\JsonException $e) {
             throwServerException(sprintf('Invalid JSON response from Pawchive: %s', $e->getMessage()));
         } catch (\Exception $e) {
@@ -781,7 +806,8 @@ TXT,
      */
     private function thumbnailsAvailable(array $files): bool
     {
-        $cacheKey = self::CACHE_KEY_THUMBNAILS_AVAILABLE . '_' . $this->thumbnailBase();
+        $profile = $this->getProfile();
+        $cacheKey = self::CACHE_KEY_THUMBNAILS_AVAILABLE . '_' . $this->thumbnailBase() . ($profile !== '' ? '_' . $profile : '');
 
         $cached = $this->loadCacheValue($cacheKey);
         if (is_bool($cached) === true) {
@@ -798,6 +824,18 @@ TXT,
             }
 
             $thumbnailUrl = $this->getThumbnailUrl((string) $file['path']);
+
+            if ($profile !== '') {
+                $binary = getProtectedBinary($thumbnailUrl, $profile, [
+                    'timeout' => self::THUMBNAIL_PROBE_TIMEOUT_MS,
+                    'max_size' => self::THUMBNAIL_PROBE_MAX_SIZE,
+                ]);
+                if ($binary !== null) {
+                    $available = true;
+                    break;
+                }
+                continue;
+            }
 
             try {
                 $curlOptions = [

@@ -6,27 +6,20 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function sanitize_dom_element_attributes;
+use function strip_invisible_unicode;
+use function urljoin;
+use function video_embed_provider;
+use function video_embed_youtube_id;
+
 final class PikabuBridge extends BridgeAbstract
 {
     public const NAME = 'Pikabu';
     public const URI = 'https://pikabu.ru';
-    public const DESCRIPTION = 'Displays posts by tag, community, or user';
+    public const DESCRIPTION = 'Displays posts by tag, community, user, or theme';
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
-
-    private const PARAMETERS_FILTER = [
-        'name' => 'Filter',
-        'type' => 'list',
-        'values' => [
-            'Hot' => 'hot',
-            'Fresh' => 'new',
-        ],
-        'defaultValue' => 'hot',
-    ];
-
-    private const CSS = [
-        'image' => 'display: block; max-width: 500px; height: auto; margin: 10px 0;',
-    ];
 
     public const PARAMETERS = [
         'По тегу' => [
@@ -35,7 +28,15 @@ final class PikabuBridge extends BridgeAbstract
                 'exampleValue' => 'it',
                 'required' => true,
             ],
-            'filter' => self::PARAMETERS_FILTER,
+            'filter' => [
+                'name' => 'Sort order',
+                'type' => 'list',
+                'values' => [
+                    'Fresh' => 'new',
+                    'Best' => 'best',
+                ],
+                'defaultValue' => 'new',
+            ],
         ],
         'По сообществу' => [
             'community' => [
@@ -43,38 +44,143 @@ final class PikabuBridge extends BridgeAbstract
                 'exampleValue' => 'linux',
                 'required' => true,
             ],
-            'filter' => self::PARAMETERS_FILTER,
+            'filter' => [
+                'name' => 'Sort order',
+                'type' => 'list',
+                'values' => [
+                    'All posts' => 'new',
+                    'Hot' => 'hot',
+                    'Best' => 'best',
+                ],
+                'defaultValue' => 'new',
+            ],
         ],
         'By user' => [
             'user' => [
                 'name' => 'User',
-                'exampleValue' => 'admin',
+                'exampleValue' => 'balisangre',
                 'required' => true,
+            ],
+            'user_filter' => [
+                'name' => 'Sort order',
+                'type' => 'list',
+                'values' => [
+                    'By time' => 'time',
+                    'By rating' => 'rating',
+                    '[Mine]' => 'mine',
+                ],
+                'defaultValue' => 'time',
+            ],
+        ],
+        'By theme' => [
+            'theme' => [
+                'name' => 'Theme',
+                'exampleValue' => 'animals',
+                'required' => true,
+            ],
+            'theme_filter' => [
+                'name' => 'Sort order',
+                'type' => 'list',
+                'values' => [
+                    'Hot' => 'hot',
+                    'Fresh' => 'new',
+                    'Best' => 'best',
+                ],
+                'defaultValue' => 'hot',
             ],
         ],
     ];
 
-    private ?string $feedTitle = null;
+    private const array SELECTORS_TO_REMOVE = [
+        '.story__read-more',
+        'a[hidden]',
+    ];
+
+    private const array TAGS_TO_DROP = [
+        'script',
+        'style',
+        'iframe',
+        'object',
+        'embed',
+        'svg',
+        'math',
+        'noscript',
+        'template',
+        'link',
+        'meta',
+        'base',
+        'form',
+        'input',
+        'button',
+        'canvas',
+        'video',
+        'audio',
+        'source',
+    ];
+
+    private const array ALLOWED_TAGS = [
+        'a',
+        'b',
+        'blockquote',
+        'br',
+        'figure',
+        'h2',
+        'h3',
+        'i',
+        'img',
+        'li',
+        'ol',
+        'p',
+        's',
+        'ul',
+    ];
+
+    private const array ALLOWED_ATTRIBUTES = [
+        'a' => ['href'],
+        'img' => ['src', 'alt', 'style'],
+    ];
+
+    private const array CSS = [
+        'image' => 'display: block; max-width: 500px; height: auto; margin: 10px 0;',
+    ];
 
     public function getURI(): string
     {
-        $tag = $this->getInput('tag');
-        $user = $this->getInput('user');
-        $community = $this->getInput('community');
-        $filter = $this->getInput('filter');
-
-        if ($tag !== null && $tag !== '') {
-            return self::URI . '/tag/' . rawurlencode((string)$tag) . '/' . rawurlencode((string)$filter);
+        $tag = trim((string) $this->getInput('tag'));
+        if ($tag !== '') {
+            $uri = self::URI . '/tag/' . rawurlencode($tag);
+            if ((string) $this->getInput('filter') === 'best') {
+                $uri .= '/best';
+            }
+            return $uri;
         }
 
-        if ($user !== null && $user !== '') {
-            return self::URI . '/@' . rawurlencode((string)$user);
+        $community = trim((string) $this->getInput('community'));
+        if ($community !== '') {
+            $uri = self::URI . '/community/' . rawurlencode($community);
+            $filter = (string) $this->getInput('filter');
+            if ($filter !== 'new' && $filter !== '') {
+                $uri .= '/' . rawurlencode($filter);
+            }
+            return $uri;
         }
 
-        if ($community !== null && $community !== '') {
-            $uri = self::URI . '/community/' . rawurlencode((string)$community);
-            if ($filter !== 'hot') {
-                $uri .= '/' . rawurlencode((string)$filter);
+        $user = trim((string) $this->getInput('user'));
+        if ($user !== '') {
+            $uri = self::URI . '/@' . rawurlencode($user);
+            $filter = (string) $this->getInput('user_filter');
+            if ($filter !== 'time' && $filter !== '') {
+                $uri .= '/' . rawurlencode($filter);
+            }
+            return $uri;
+        }
+
+        $theme = trim((string) $this->getInput('theme'));
+        if ($theme !== '') {
+            $uri = self::URI . '/themes/' . rawurlencode($theme);
+            $filter = (string) $this->getInput('theme_filter');
+            if ($filter !== 'hot' && $filter !== '') {
+                $uri .= '?feed=' . rawurlencode($filter);
             }
             return $uri;
         }
@@ -84,175 +190,290 @@ final class PikabuBridge extends BridgeAbstract
 
     public function getIcon(): string
     {
-        return 'https://cs.pikabu.ru/assets/favicon.ico';
+        return 'https://cs.pikabu.ru/assets/images/apple-touch-icon-152x152.png';
     }
 
     public function getName(): string
     {
-        if ($this->feedTitle === null) {
-            return parent::getName();
+        $tag = trim((string) $this->getInput('tag'));
+        if ($tag !== '') {
+            return parent::getName() . ' - Tag ' . $tag . ' (' . ($this->getKey('filter') ?? 'Fresh') . ')';
         }
 
-        return $this->feedTitle . ' - ' . parent::getName();
+        $community = trim((string) $this->getInput('community'));
+        if ($community !== '') {
+            return parent::getName() . ' - Community ' . $community . ' (' . ($this->getKey('filter') ?? 'All posts') . ')';
+        }
+
+        $user = trim((string) $this->getInput('user'));
+        if ($user !== '') {
+            return parent::getName() . ' - User ' . $user . ' (' . ($this->getKey('user_filter') ?? 'By time') . ')';
+        }
+
+        $theme = trim((string) $this->getInput('theme'));
+        if ($theme !== '') {
+            return parent::getName() . ' - Theme ' . $theme . ' (' . ($this->getKey('theme_filter') ?? 'Hot') . ')';
+        }
+
+        return parent::getName();
     }
 
     public function collectData(): void
     {
-        $link = $this->getURI();
-        $rawHtml = (string) getContents($link);
+        $dom = getSimpleHTMLDOM($this->getURI());
 
-        $dom = parseHtmlDocument($rawHtml);
+        foreach ($dom->querySelectorAll('article.story') as $post) {
+            $time = $post->querySelector('time.story__datetime') ?? $post->querySelector('time');
+            $titleElement = $post->querySelector('.story__title-link') ?? $post->querySelector('.story__title a');
+            $content = $post->querySelector('.story__content-inner') ?? $post->querySelector('.story__content');
 
-        $titleEl = $dom->querySelector('title');
-        if ($titleEl !== null) {
-            $this->feedTitle = trim($titleEl->textContent ?? '');
-        }
-
-        $posts = $dom->querySelectorAll('article.story');
-        foreach ($posts as $post) {
-            $time = $post->querySelector('time.story__datetime');
-            if ($time === null) {
-                $time = $post->querySelector('time');
-            }
-            if ($time === null) {
+            if ($time === null || $titleElement === null || $content === null) {
                 continue;
             }
 
-            $titleEl = $post->querySelector('.story__title-link');
-            if ($titleEl === null) {
-                $titleEl = $post->querySelector('.story__title a');
-            }
-            if ($titleEl === null) {
-                $titleEl = $post->querySelector('a.story__title-link');
-            }
-            if ($titleEl === null) {
+            $titleHref = $titleElement->getAttribute('href') ?? '';
+            if ($titleHref === '' || str_contains($titleHref, 'from=cpm') === true) {
                 continue;
             }
 
-            $titleHref = $titleEl->getAttribute('href') ?? '';
-            if (str_contains($titleHref, 'from=cpm') === true) {
-                continue;
-            }
-
-            $this->removeUnwantedElements($post);
-            $this->replaceGifxWithImg($post);
-            $this->replaceLazyImages($post);
-            $this->fixImages($post);
-
-            $categories = $this->extractCategories($post);
-
-            $title = trim($titleEl->textContent ?? '');
-
-            $communityLink = $post->querySelector('.story__community-link');
-            if ($communityLink !== null && $communityLink->getAttribute('href') === '/community/maybenews') {
-                $communityTitle = trim($communityLink->textContent ?? '');
-                if ($communityTitle !== '') {
-                    $title = '[' . $communityTitle . '] ' . $title;
-                }
-            }
-
-            $authorEl = $post->querySelector('.user__nick');
-            $author = $authorEl !== null ? trim($authorEl->textContent ?? '') : null;
-
-            $contentInner = $post->querySelector('.story__content-inner');
-            if ($contentInner === null) {
-                $contentInner = $post->querySelector('.story__content');
-            }
-
-            $contentHtml = '';
-            if ($contentInner !== null) {
-                $contentHtml = $contentInner->innerHTML ?? '';
-                $contentHtml = strip_tags($contentHtml, '<br><p><img><a><s>');
-            }
-
-            $datetime = $time->getAttribute('datetime') ?? '';
-            $timestamp = null;
-            if ($datetime !== '') {
-                $parsed = strtotime($datetime);
-                if ($parsed !== false) {
-                    $timestamp = $parsed;
-                }
-            }
-
-            $uri = $titleHref;
-            if ($uri !== '' && str_starts_with($uri, '/') === true) {
-                $uri = self::URI . $uri;
-            }
+            $this->cleanContent($content, $titleHref);
 
             $item = [
-                'categories' => $categories,
-                'author' => ($author !== null && $author !== '') ? $author : null,
-                'title' => $title,
-                'content' => $contentHtml,
-                'uri' => $uri,
-                'timestamp' => $timestamp,
+                'title' => strip_invisible_unicode(trim($titleElement->textContent ?? '')),
+                'uri' => urljoin(self::URI . '/', $titleHref),
+                'content' => trim(break_annoying_html_tags($content->innerHTML)),
+                'categories' => $this->extractCategories($post),
             ];
+
+            $author = strip_invisible_unicode(trim($post->getAttribute('data-author-name') ?? ''));
+            if ($author !== '') {
+                $item['author'] = $author;
+            }
+
+            $timestamp = strtotime($time->getAttribute('datetime') ?? '');
+            if ($timestamp !== false) {
+                $item['timestamp'] = $timestamp;
+            }
 
             $this->items[] = $item;
         }
     }
 
-    private function removeUnwantedElements(\Dom\Element $post): void
+    private function cleanContent(\Dom\Element $content, string $titleHref): void
     {
-        $selectors = [
-            '.story__read-more',
-            'script',
-            'svg.story-image__stretch',
-        ];
+        $this->removeJunk($content);
+        $this->replaceGifx($content);
+        $this->replaceVideoPlayers($content);
+        $this->unwrapRedirectLinks($content);
+        $this->normalizeImages($content, $titleHref);
+        $this->unwrapDisallowedTags($content);
+        $this->finalizeAttributes($content);
+        $this->collapseWhitespace($content);
+    }
 
-        foreach ($selectors as $selector) {
-            $elements = iterator_to_array($post->querySelectorAll($selector));
-            foreach ($elements as $el) {
-                if ($el->parentNode !== null) {
-                    $el->parentNode->removeChild($el);
+    private function removeJunk(\Dom\Element $content): void
+    {
+        $selectors = array_merge(self::SELECTORS_TO_REMOVE, self::TAGS_TO_DROP);
+
+        foreach ($content->querySelectorAll(implode(', ', $selectors)) as $element) {
+            $element->remove();
+        }
+    }
+
+    private function replaceGifx(\Dom\Element $content): void
+    {
+        foreach ($content->querySelectorAll('[data-type="gifx"]') as $element) {
+            $src = $element->getAttribute('data-source') ?? '';
+            $document = $element->ownerDocument;
+            if ($src === '' || $document === null) {
+                $element->remove();
+                continue;
+            }
+
+            $img = $document->createElement('img');
+            $img->setAttribute('src', $src);
+            $element->replaceWith($img);
+        }
+    }
+
+    private function replaceVideoPlayers(\Dom\Element $content): void
+    {
+        foreach ($content->querySelectorAll('[data-type="video"]') as $element) {
+            $src = $element->getAttribute('data-source') ?? '';
+            if (video_embed_provider($src) === 'youtube') {
+                $id = video_embed_youtube_id($src);
+                if ($id !== null) {
+                    $src = 'https://www.youtube.com/watch?v=' . $id;
                 }
             }
+
+            $this->replaceWithVideoLink($element, $src, $element->getAttribute('data-thumbnail-url') ?? '');
+        }
+
+        foreach ($content->querySelectorAll('[data-type="video-file"]') as $element) {
+            $source = $element->querySelector('source');
+            $src = $source !== null ? ($source->getAttribute('src') ?? '') : ($element->getAttribute('data-video-url') ?? '');
+            $this->replaceWithVideoLink($element, $src, $element->getAttribute('data-poster') ?? '');
         }
     }
 
-    private function replaceGifxWithImg(\Dom\Element $post): void
+    private function replaceWithVideoLink(\Dom\Element $element, string $src, string $thumbnail): void
     {
-        $gifxes = iterator_to_array($post->querySelectorAll('[data-type=gifx]'));
-        foreach ($gifxes as $el) {
-            $src = $el->getAttribute('data-source');
-            $ownerDocument = $el->ownerDocument;
-            if ($src !== null && $src !== '' && $el->parentNode !== null && $ownerDocument !== null) {
-                $img = $ownerDocument->createElement('img');
-                $img->setAttribute('src', $src);
-                $el->parentNode->replaceChild($img, $el);
+        $document = $element->ownerDocument;
+        if ($src === '' || $document === null) {
+            $element->remove();
+            return;
+        }
+
+        $link = $document->createElement('a');
+        $link->setAttribute('href', $src);
+
+        if ($thumbnail !== '') {
+            $img = $document->createElement('img');
+            $img->setAttribute('src', $thumbnail);
+            $link->append($img);
+        } else {
+            $link->textContent = 'Video';
+        }
+
+        $paragraph = $document->createElement('p');
+        $paragraph->append($link);
+        $element->replaceWith($paragraph);
+    }
+
+    private function unwrapRedirectLinks(\Dom\Element $content): void
+    {
+        foreach ($content->querySelectorAll('a[href]') as $link) {
+            $href = $link->getAttribute('href') ?? '';
+            if ($href === '') {
+                continue;
+            }
+
+            $absolute = urljoin(self::URI . '/', $href);
+            if (str_starts_with($absolute, self::URI . '/') === false) {
+                continue;
+            }
+
+            $queryString = parse_url($absolute, PHP_URL_QUERY);
+            if (is_string($queryString) === false || $queryString === '') {
+                continue;
+            }
+
+            $query = [];
+            parse_str($queryString, $query);
+            $target = $query['u'] ?? null;
+            if (is_string($target) === true && preg_match('#^https?://#i', $target) === 1) {
+                $link->setAttribute('href', $target);
             }
         }
     }
 
-    private function replaceLazyImages(\Dom\Element $post): void
+    private function normalizeImages(\Dom\Element $content, string $titleHref): void
     {
-        $images = iterator_to_array($post->querySelectorAll('img'));
-        foreach ($images as $img) {
-            $src = $img->getAttribute('src');
-            if ($src === null || $src === '') {
-                $src = $img->getAttribute('data-src');
-                if ($src === null || $src === '') {
+        $postUri = urljoin(self::URI . '/', $titleHref);
+
+        foreach ($content->querySelectorAll('img') as $img) {
+            $src = $img->getAttribute('data-large-image') ?? '';
+            if ($src === '') {
+                $src = $img->getAttribute('data-src') ?? '';
+            }
+            if ($src === '') {
+                $src = $img->getAttribute('src') ?? '';
+            }
+            if ($src === '') {
+                continue;
+            }
+
+            $alt = $img->getAttribute('alt') ?? '';
+            $this->removeAllAttributes($img);
+            $img->setAttribute('src', $src);
+            if ($alt !== '') {
+                $img->setAttribute('alt', $alt);
+            }
+            $img->setAttribute('style', self::CSS['image']);
+
+            $parent = $img->parentElement;
+            if ($parent === null || $parent->localName !== 'a') {
+                continue;
+            }
+
+            $parentHref = $parent->getAttribute('href') ?? '';
+            if ($parentHref !== '' && urljoin(self::URI . '/', $parentHref) === $postUri) {
+                $parent->replaceWith($img);
+            }
+        }
+    }
+
+    private function unwrapDisallowedTags(\Dom\Element $content): void
+    {
+        foreach ($content->querySelectorAll('*') as $element) {
+            if (in_array($element->localName, self::ALLOWED_TAGS, true) === true) {
+                continue;
+            }
+
+            if ($element->parentElement === null) {
+                continue;
+            }
+
+            $child = $element->firstChild;
+            while ($child !== null) {
+                $element->before($child);
+                $child = $element->firstChild;
+            }
+
+            $element->remove();
+        }
+    }
+
+    private function finalizeAttributes(\Dom\Element $content): void
+    {
+        foreach ($content->querySelectorAll('*') as $element) {
+            $localName = $element->localName;
+            if ($localName !== 'a' && $localName !== 'img') {
+                $this->removeAllAttributes($element);
+                continue;
+            }
+
+            $attribute = $localName === 'a' ? 'href' : 'src';
+            $value = $element->getAttribute($attribute) ?? '';
+            if ($value !== '') {
+                $element->setAttribute($attribute, urljoin(self::URI . '/', $value));
+            }
+
+            sanitize_dom_element_attributes($element, self::ALLOWED_ATTRIBUTES);
+        }
+    }
+
+    private function removeAllAttributes(\Dom\Element $element): void
+    {
+        $names = [];
+        foreach ($element->attributes as $attribute) {
+            $names[] = $attribute->name;
+        }
+
+        foreach ($names as $name) {
+            $element->removeAttribute($name);
+        }
+    }
+
+    private function collapseWhitespace(\Dom\Element $content): void
+    {
+        $elements = [$content];
+        foreach ($content->querySelectorAll('*') as $element) {
+            $elements[] = $element;
+        }
+
+        foreach ($elements as $element) {
+            foreach (iterator_to_array($element->childNodes) as $child) {
+                if ($child instanceof \Dom\Text === false) {
                     continue;
                 }
-            }
 
-            $img->setAttribute('src', $src);
-
-            $parent = $img->parentNode;
-            if ($parent !== null && $parent instanceof \Dom\Element && $parent->localName === 'a') {
-                if ($parent->parentNode !== null) {
-                    $parent->parentNode->replaceChild($img, $parent);
+                $text = $child->textContent ?? '';
+                $collapsed = preg_replace('/\s+/u', ' ', $text);
+                if (is_string($collapsed) === true && $collapsed !== $text) {
+                    $child->textContent = $collapsed;
                 }
-            }
-        }
-    }
-
-    private function fixImages(\Dom\Element $post): void
-    {
-        $images = iterator_to_array($post->querySelectorAll('img'));
-        foreach ($images as $img) {
-            if ($img instanceof \Dom\Element) {
-                $img->setAttribute('style', self::CSS['image']);
             }
         }
     }
@@ -263,15 +484,30 @@ final class PikabuBridge extends BridgeAbstract
     private function extractCategories(\Dom\Element $post): array
     {
         $categories = [];
-        $tags = $post->querySelectorAll('.tags__tag');
-        foreach ($tags as $tag) {
-            if ($tag->getAttribute('data-tag') !== null) {
-                $text = trim($tag->textContent ?? '');
-                if ($text !== '') {
-                    $categories[] = $text;
-                }
+
+        foreach ($post->querySelectorAll('.tags__tag') as $tag) {
+            if (($tag->getAttribute('data-tag') ?? '') === '') {
+                continue;
+            }
+
+            $text = strip_invisible_unicode(trim($tag->textContent ?? ''));
+            if ($text !== '') {
+                $categories[] = $text;
             }
         }
-        return $categories;
+
+        foreach (['.story__community-name', 'a.story__topic'] as $selector) {
+            $element = $post->querySelector($selector);
+            if ($element === null) {
+                continue;
+            }
+
+            $text = strip_invisible_unicode(trim($element->textContent ?? ''));
+            if ($text !== '') {
+                $categories[] = $text;
+            }
+        }
+
+        return array_values(array_unique($categories));
     }
 }

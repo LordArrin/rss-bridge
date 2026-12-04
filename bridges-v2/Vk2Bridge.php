@@ -358,17 +358,7 @@ final class Vk2Bridge extends BridgeAbstract
             return null;
         }
 
-        $tidy = new \tidy();
-        $tidy->parseString($html, [
-            'clean' => true,
-            'output-xhtml' => true,
-            'wrap' => 0,
-            'show-warnings' => false,
-            'quiet' => true,
-        ], 'utf8');
-        $tidy->cleanRepair();
-
-        $dom = parseHtmlDocument((string) $tidy->value);
+        $dom = parseHtmlDocument($html);
 
         $articleBlock = $dom->querySelector('[id^="article_view_"]');
         if ($articleBlock === null) {

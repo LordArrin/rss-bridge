@@ -92,6 +92,11 @@ abstract class MoebooruBase extends BridgeAbstract
 
     abstract protected static function getBaseCategory(): string;
 
+    protected function getProxyProfile(): string
+    {
+        return '';
+    }
+
     public function collectData(): void
     {
         $tags = trim(self::str($this->getInput('tags')));
@@ -145,7 +150,17 @@ abstract class MoebooruBase extends BridgeAbstract
             $params['tags'] = $tags;
         }
 
-        $response = getContents(static::getBaseApiUrl() . '?' . http_build_query($params), ['Accept: application/json']);
+        $url = static::getBaseApiUrl() . '?' . http_build_query($params);
+        $profile = $this->getProxyProfile();
+
+        if ($profile !== '') {
+            $response = getProtectedContents($url, $profile, [
+                'headers' => ['Accept: application/json'],
+                'cache_ttl' => static::CACHE_TIMEOUT,
+            ]);
+        } else {
+            $response = getContents($url, ['Accept: application/json']);
+        }
 
         try {
             $posts = Json::decode($response);
@@ -239,12 +254,13 @@ abstract class MoebooruBase extends BridgeAbstract
         $parts = [];
 
         if ($imageUrl !== '') {
+            $profile = $this->getProxyProfile();
             $displayUrl = $embedImages === true ? media_embed_url_to_data_uri(
                 $imageUrl,
                 $this->cache,
                 self::EMBED_CACHE_TTL,
                 media_embed_parse_size(self::EMBED_MAX_SIZE),
-                null,
+                $profile !== '' ? $profile : null,
                 $this->logger
             ) : $imageUrl;
 

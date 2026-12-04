@@ -49,7 +49,7 @@ final class Telegram2Bridge extends BridgeAbstract
             'type' => 'list',
             'defaultValue' => self::DEFAULT_PROXY_PROFILE,
             'values' => [
-                'TgWS (Telegram tunnel)' => 'tgws',
+                'TgWS' => 'tgws',
                 'Cloudflare WARP' => 'cf',
             ],
             'title' => 'Used when "Use proxy" is enabled. Configure PROXY_PROFILE_TGWS_SOCKS_URL or PROXY_PROFILE_CF_PROXY_URL on the server first',
