@@ -1,0 +1,179 @@
+<h3>Timeouts and heavy feeds</h3>
+
+<p>RSS-Bridge ships with deliberately short request budgets. This is not a limitation of the bridges — it is a compatibility contract with feed readers, primarily <strong>FreshRSS</strong>.</p>
+
+<p>FreshRSS aborts a feed request after <code>limits.timeout</code> (<strong>20 seconds</strong> by default). If RSS-Bridge kept working past that point, the reader would record a timeout error and the work would be discarded. So <code>FEED_TIMEOUT</code> defaults to <strong>18 seconds</strong>, just below the reader's window: within it RSS-Bridge either returns a freshly generated feed or falls back to the cached copy, so the reader always receives a valid feed instead of an error.</p>
+
+<table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;border:1px solid var(--md-outline-variant);margin:12px 0;width:100%">
+    <thead>
+        <tr>
+            <th style="padding:6px 13px;border:1px solid var(--md-outline-variant);text-align:left;font-weight:bold;background:var(--md-surface-container-highest)">Budget</th>
+            <th style="padding:6px 13px;border:1px solid var(--md-outline-variant);text-align:left;font-weight:bold;background:var(--md-surface-container-highest)">Variable</th>
+            <th style="padding:6px 13px;border:1px solid var(--md-outline-variant);text-align:left;font-weight:bold;background:var(--md-surface-container-highest)">Default</th>
+            <th style="padding:6px 13px;border:1px solid var(--md-outline-variant);text-align:left;font-weight:bold;background:var(--md-surface-container-highest)">What it bounds</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">Client</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)"><code>FEED_TIMEOUT</code></td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">18 s</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">Warm regeneration (a cached feed already exists) and single-flight waits. On exhaustion the stale copy is served with <code>x-feed-stale: 1</code></td>
+        </tr>
+        <tr>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">Worker (hard)</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)"><code>PHP_FPM_REQUEST_TERMINATE_TIMEOUT</code> minus a 5 s reserve</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">85 s</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">Cold generation (nothing cached yet). Runs with <code>ignore_user_abort</code>, so the cache is populated for the next poll even if the reader already disconnected</td>
+        </tr>
+    </tbody>
+</table>
+
+<h4>Why heavy feeds hit the ceiling</h4>
+
+<ul>
+    <li><strong>Proxy profiles render pages in a real browser.</strong> The first request to a protected domain can take 10–30 seconds with FlareSolverr, and longer with Trawl when it escalates tiers or solves a CAPTCHA.</li>
+    <li><strong>Full-text bridges multiply the cost.</strong> Fetching the body of every item means one extra proxied request per item, on top of the listing page.</li>
+    <li><strong>Trawl and FlareSolverr use their own cURL handles.</strong> They add 30 seconds of headroom on top of their configured <code>timeout</code> and do not consult the feed deadline, so a single slow scrape can outlive the PHP worker. Profiles that go through the standard HTTP client (<code>direct</code>, <code>cf</code>, <code>tgws</code>) are clamped by the deadline instead.</li>
+    <li><strong>A killed worker loses the whole run.</strong> The feed cache is written only after collection finishes, so a SIGTERM discards even the items that were already fetched successfully.</li>
+</ul>
+
+<p>Typical symptoms:</p>
+
+<ul>
+    <li>Items contain only a link on the first poll, then full text on the next one — the proxy cache warmed up and the second run fit inside the budget.</li>
+    <li><code>x-feed-stale: 1</code> in the response headers — the client budget was exhausted and the cached copy was served.</li>
+    <li><code>execution timed out</code> in <code>docker logs rss-bridge</code> — the worker was terminated mid-run.</li>
+</ul>
+
+<div class="note info">
+    💡 This is a tuning problem, not a broken bridge. Transient failures are never reported as 429/503 and never carry <code>Retry-After</code>, so FreshRSS will not put your entire domain into a cooldown because of one slow feed.
+</div>
+
+<h4>The timeout cascade</h4>
+
+<table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;border:1px solid var(--md-outline-variant);margin:12px 0;width:100%">
+    <thead>
+        <tr>
+            <th style="padding:6px 13px;border:1px solid var(--md-outline-variant);text-align:left;font-weight:bold;background:var(--md-surface-container-highest)">Layer</th>
+            <th style="padding:6px 13px;border:1px solid var(--md-outline-variant);text-align:left;font-weight:bold;background:var(--md-surface-container-highest)">Setting</th>
+            <th style="padding:6px 13px;border:1px solid var(--md-outline-variant);text-align:left;font-weight:bold;background:var(--md-surface-container-highest)">Default</th>
+            <th style="padding:6px 13px;border:1px solid var(--md-outline-variant);text-align:left;font-weight:bold;background:var(--md-surface-container-highest)">Where to change it</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">Upstream HTTP</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)"><code>HTTP_TIMEOUT</code></td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">60 s</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)"><code>/config/.env</code></td>
+        </tr>
+        <tr>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">Proxy scrape</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)"><code>PROXY_PROFILE_TRAWL_TIMEOUT</code> (+30 s cURL headroom)</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">180000 ms</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)"><code>/config/.env</code></td>
+        </tr>
+        <tr>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">Client budget</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)"><code>FEED_TIMEOUT</code></td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">18 s (max 120)</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)"><code>/config/.env</code></td>
+        </tr>
+        <tr>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">Worker hard limit</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)"><code>PHP_FPM_REQUEST_TERMINATE_TIMEOUT</code></td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">90 s</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)"><code>/config/.env</code></td>
+        </tr>
+        <tr>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">PHP script limit</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)"><code>PHP_MAX_EXECUTION_TIME</code></td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">175 s</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)"><code>/config/.env</code></td>
+        </tr>
+        <tr>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">Web server</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)"><code>fastcgi_read_timeout</code></td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">180 s</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">Fixed in <code>config/nginx.conf</code> (image rebuild required)</td>
+        </tr>
+        <tr>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">Feed reader</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">FreshRSS <code>limits.timeout</code> / per-feed timeout</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">20 s</td>
+            <td style="padding:6px 13px;border:1px solid var(--md-outline-variant)">FreshRSS <code>data/config.php</code> or feed settings</td>
+        </tr>
+    </tbody>
+</table>
+
+<p>Keep these four relations intact when you change anything:</p>
+
+<ul>
+    <li><code>FEED_TIMEOUT</code> &lt; the reader's HTTP timeout — otherwise the reader hangs up first and your extra work is wasted.</li>
+    <li><code>FEED_TIMEOUT</code> &lt; the worker hard budget (<code>PHP_FPM_REQUEST_TERMINATE_TIMEOUT</code> − 5 s).</li>
+    <li>Proxy <code>timeout</code> + 30 s headroom &lt; the worker hard budget — for Trawl and FlareSolverr.</li>
+    <li><code>PHP_FPM_REQUEST_TERMINATE_TIMEOUT</code> &lt; <code>PHP_MAX_EXECUTION_TIME</code> &lt; 180 s. The nginx read timeout is fixed at 180 s in the image, so going beyond roughly 170 s requires rebuilding it with a longer value.</li>
+</ul>
+
+<h4>1. Raise the budgets in RSS-Bridge</h4>
+
+<p>Add to <code>/config/.env</code> (or the <code>environment:</code> section of your compose file):</p>
+
+<div class="code-block">
+    <pre><code>FEED_TIMEOUT=60
+PHP_FPM_REQUEST_TERMINATE_TIMEOUT=120
+PROXY_PROFILE_TRAWL_TIMEOUT=80000</code></pre>
+</div>
+
+<p>Then restart the container — <code>/bin/load-env</code> validates and applies these values only at startup:</p>
+
+<div class="code-block">
+    <pre><code>docker restart rss-bridge</code></pre>
+</div>
+
+<p>With these values the worker hard budget becomes 115 s, Trawl's effective cURL timeout becomes 110 s (80 + 30) and fits inside it, and the reader-facing budget is 60 s. Raise <code>HTTP_TIMEOUT</code> as well only if the <em>upstream site itself</em> is slow — it does not affect browser-based proxy scrapes.</p>
+
+<h4>2. Raise the timeout in FreshRSS</h4>
+
+<p><strong>Per feed (recommended).</strong> Open <em>Subscription management</em>, edit the feed, expand the <strong>Advanced</strong> section and set the <strong>timeout</strong> field — for example <code>75</code>. Accepted range is 3–900 seconds. Only that feed gets the longer window; everything else keeps the safe default.</p>
+
+<p><strong>Instance-wide.</strong> Edit <code>./data/config.php</code> in your FreshRSS volume:</p>
+
+<div class="code-block">
+    <pre><code>'limits' =&gt; [
+    // ...
+    'timeout' =&gt; 75,
+],</code></pre>
+</div>
+
+<div class="note info">
+    💡 <strong>Both sides must move together.</strong> Raising only the reader timeout changes nothing: RSS-Bridge still stops warm regeneration at <code>FEED_TIMEOUT</code> and serves the stale copy. Raising only <code>FEED_TIMEOUT</code> makes the reader hang up before the feed is ready. In the example above: reader 75 s &gt; <code>FEED_TIMEOUT</code> 60 s.
+</div>
+
+<h4>3. Reduce how often the heavy path runs</h4>
+
+<ul>
+    <li><strong>Keep item limits low</strong> on full-text bridges. Every item is an extra proxied request; five items with full text are usually enough for a reading workflow.</li>
+    <li><strong>Use a longer cache TTL</strong> for expensive feeds. A bridge's <code>CACHE_TIMEOUT</code> drives both the feed <code>max-age</code> and the internal cache; a per-request <code>?_cache_timeout=</code> override works only when <code>CACHE_CUSTOM_TIMEOUT=true</code> and is clamped to 86400 s.</li>
+    <li><strong>Reuse proxy sessions.</strong> FlareSolverr and Trawl keep solved challenges in a named session, so repeat requests to the same domain are dramatically faster than the first one.</li>
+    <li><strong>Tune polling on the reader side.</strong> FreshRSS's per-feed TTL (<em>Refresh frequency</em>) and <code>limits.cache_duration</code> (800 s) decide how often a feed is requested. Leave <code>limits.cache_duration_min</code> at 60 s: that floor is what makes stale responses bring the reader back quickly instead of freezing the feed for a full TTL.</li>
+</ul>
+
+<div class="note">
+    ⚠️ <strong>Longer timeouts occupy PHP workers for longer.</strong> The pool defaults to <code>pm.max_children = 4</code>, and every busy worker can block on a slow upstream. Prefer per-feed timeouts on the reader side and modest global increases, and watch container memory after raising the budgets.
+</div>
+
+<h4>Diagnostics</h4>
+
+<div class="code-block">
+    <pre><code>curl -s -o /dev/null -D - 'http://localhost:3000/?action=display&amp;bridge=FicbookBridge&amp;format=Atom&amp;url=11296776'
+
+docker logs rss-bridge 2&gt;&amp;1 | grep -iE 'timed out|stale|budget'</code></pre>
+</div>
+
+<ul>
+    <li><code>x-feed-stale: 1</code> — the client budget ran out; the cached feed was served. Raise <code>FEED_TIMEOUT</code> and the reader timeout.</li>
+    <li><code>age</code> together with <code>cache-control: max-age=...</code> — how old the served copy is and how long it stays fresh.</li>
+    <li><code>execution timed out</code> in the logs — the worker was killed; raise <code>PHP_FPM_REQUEST_TERMINATE_TIMEOUT</code> and lower the proxy <code>timeout</code> so the scrape finishes inside the budget.</li>
+</ul>

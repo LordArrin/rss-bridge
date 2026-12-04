@@ -27,7 +27,7 @@ jobs:
           cp documentation/pages/static/index.html _site/index.html
           cp documentation/pages/static/style.css _site/style.css
           cp static/favicon.svg static/favicon.png static/not_boring_logo.png _site/static/
-          for dir in setup specific-bridges proxies; do
+          for dir in setup specific-bridges proxies notes; do
             if [ -d "documentation/pages/$dir" ]; then
               cp -r "documentation/pages/$dir" "_site/documentation/pages/$dir"
             else
@@ -89,6 +89,7 @@ jobs:
           done
           test -f _site/static/not_boring_logo.png
           test -f _site/documentation/pages/setup/basics.html
+          test -f _site/documentation/pages/notes/proxy-timeouts.html
           if grep -q "__RSSBRIDGE_IMAGE_VERSION__" _site/index.html; then
             echo "version placeholder was not substituted"
             exit 1

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
+use RSSBridge\Http\FeedDeadline;
 
 use function break_annoying_html_tags;
 use function e;
@@ -21,7 +22,12 @@ final class FicbookBridge extends BridgeAbstract
     public const CACHE_TIMEOUT = 3600;
 
     private const int CHAPTER_CACHE_TTL = 86400;
+    private const int CONTENT_CACHE_TTL = 604800;
     private const int PROXY_TIMEOUT_MS = 120000;
+    private const int PROXY_HEADROOM_SECONDS = 33;
+    private const int MIN_PROXY_TIMEOUT_MS = 5000;
+    private const float FETCH_RESERVE_SECONDS = 3.0;
+    private const string PROXY_SESSION_ID = 'ficbook';
     private const string FIC_ID_PATTERN = '(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+)';
     private const string TIMEZONE = 'Europe/Moscow';
     private const string BLOCK_TAGS = 'p|div|blockquote|h[1-6]|ul|ol|li|center|pre|hr';
@@ -60,9 +66,10 @@ final class FicbookBridge extends BridgeAbstract
                 'values' => [
                     'FlareSolverr' => 'flaresolverr',
                     'Trawl' => 'trawl',
+                    'Cloudflare WARP' => 'cf',
                     'Direct (no proxy)' => 'direct',
                 ],
-                'title' => 'Server-side profile used to bypass Cloudflare. Configure PROXY_PROFILE_FLARESOLVERR_URL or PROXY_PROFILE_TRAWL_URL first',
+                'title' => 'Server-side profile used to bypass Cloudflare. Configure PROXY_PROFILE_FLARESOLVERR_URL, PROXY_PROFILE_TRAWL_URL or PROXY_PROFILE_CF_PROXY_URL first',
             ],
             'limit' => [
                 'name' => 'Number of chapters',
@@ -121,7 +128,7 @@ final class FicbookBridge extends BridgeAbstract
         $profile = $this->getProfile();
         $this->ficUri = self::URI . 'readfic/' . $ficId;
 
-        $limit = (int) ($this->getInput('limit') ?? 10);
+        $limit = (int) ($this->getInput('limit') ?? 5);
         $limit = min(100, max(1, $limit));
         $fullContent = (bool) $this->getInput('full_content');
         $hideCategories = (bool) $this->getInput('hide_categories');
@@ -146,7 +153,7 @@ final class FicbookBridge extends BridgeAbstract
             throwServerException('No chapters found. The fanfic may be private, deleted, or the page layout has changed.');
         }
 
-        usort($chapters, static fn (array $a, array $b): int => ($b['date'] ?? 0) <=> ($a['date'] ?? 0));
+        usort($chapters, static fn(array $a, array $b): int => ($b['date'] ?? 0) <=> ($a['date'] ?? 0));
 
         $count = 0;
         foreach ($chapters as $chapter) {
@@ -215,15 +222,31 @@ final class FicbookBridge extends BridgeAbstract
     {
         $profile = (string) $this->getInput('proxy');
 
-        return in_array($profile, ['flaresolverr', 'trawl', 'direct'], true) === true ? $profile : 'flaresolverr';
+        return in_array($profile, ['flaresolverr', 'trawl', 'cf', 'direct'], true) === true ? $profile : 'trawl';
     }
 
     private function fetchPage(string $url, string $profile, int $cacheTtl): \Dom\HTMLDocument
     {
         return getProtectedSimpleHTMLDOM($url, $profile, [
-            'timeout' => self::PROXY_TIMEOUT_MS,
+            'timeout' => $this->proxyTimeoutMs(),
             'cache_ttl' => $cacheTtl,
+            'session_id' => self::PROXY_SESSION_ID,
         ]);
+    }
+
+    private function proxyTimeoutMs(): int
+    {
+        $budgetMs = (FeedDeadline::hardBudgetSeconds() - self::PROXY_HEADROOM_SECONDS) * 1000;
+
+        return max(self::MIN_PROXY_TIMEOUT_MS, min(self::PROXY_TIMEOUT_MS, $budgetMs));
+    }
+
+    private function remainingWorkerSeconds(): float
+    {
+        $start = $_SERVER['REQUEST_TIME_FLOAT'] ?? null;
+        $anchor = (is_float($start) === true || is_int($start) === true) ? (float) $start : microtime(true);
+
+        return max(0.0, $anchor + FeedDeadline::hardBudgetSeconds() - microtime(true));
     }
 
     private function extractFicTitle(\Dom\HTMLDocument $dom): string
@@ -369,14 +392,28 @@ final class FicbookBridge extends BridgeAbstract
 
     private function fetchChapterContent(string $uri, string $profile): string
     {
+        $cacheKey = 'ficbook_chapter_' . md5($uri);
+        $cached = $this->loadCacheValue($cacheKey);
+        if (is_string($cached) === true && $cached !== '') {
+            return $cached;
+        }
+
+        $required = $this->proxyTimeoutMs() / 1000.0 + self::FETCH_RESERVE_SECONDS;
+        if ($this->remainingWorkerSeconds() < $required) {
+            $this->logger?->warning(sprintf('Ficbook: worker budget exhausted, full text skipped for %s', $uri));
+            return '';
+        }
+
         try {
             $dom = $this->fetchPage($uri, $profile, self::CHAPTER_CACHE_TTL);
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            $this->logger?->warning(sprintf('Ficbook: chapter fetch via "%s" failed for %s: %s', $profile, $uri, $e->getMessage()));
             return '';
         }
 
         $node = $dom->querySelector('#content');
         if ($node === null) {
+            $this->logger?->warning(sprintf('Ficbook: #content missing on %s via "%s" (layout change or challenge page)', $uri, $profile));
             return '';
         }
 
@@ -391,7 +428,15 @@ final class FicbookBridge extends BridgeAbstract
             }
         }
 
-        return break_annoying_html_tags($this->normalizeChapterHtml($node->innerHTML), true);
+        $content = break_annoying_html_tags($this->normalizeChapterHtml($node->innerHTML), true);
+        if (trim($content) === '') {
+            $this->logger?->warning(sprintf('Ficbook: chapter content empty after normalization for %s', $uri));
+            return '';
+        }
+
+        $this->saveCacheValue($cacheKey, $content, self::CONTENT_CACHE_TTL);
+
+        return $content;
     }
 
     private function normalizeChapterHtml(string $html): string

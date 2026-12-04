@@ -25,6 +25,7 @@
             <a href="#bridges">Bridges</a>
             <a href="#bridge-specific">Specific</a>
             <a href="#proxies">Proxies</a>
+            <a href="#notes">Notes</a>
             <a href="#development">Development</a>
         </div>
     </div>
@@ -43,12 +44,12 @@
         <div class="hero-logo">
             <img src="./static/not_boring_logo.png" alt="RSS-Bridge" fetchpriority="high" decoding="async">
         </div>
-        <p class="subtitle">Modern RSS-Bridge fork with latest PHP 8.5, built-in Memcached, refined architecture and Material Design 3 interface</p>
+        <p class="subtitle">Modern RSS-Bridge fork with latest PHP 8.6, built-in Memcached, refined architecture and Material Design 3 interface</p>
         <div class="badges">
-            <span class="badge">PHP 8.5+</span>
+            <span class="badge">PHP 8.6</span>
             <span class="badge">Memcached</span>
             <span class="badge">Material Design 3</span>
-            <span class="badge">Alpine 3.24</span>
+            <span class="badge">Alpine 3.25</span>
             <span class="badge">LTO Optimized</span>
         </div>
         <div class="mt-24">
@@ -125,6 +126,14 @@
         </div>
     </section>
 
+    <section class="doc-section" id="notes">
+        <h2>Notes</h2>
+        <p class="text-center">Practical notes on running RSS-Bridge behind a feed reader: what the default limits mean and how to tune them.</p>
+        <div id="notes-content">
+            <div class="loading" id="notes-loading">Loading notes...</div>
+        </div>
+    </section>
+
     <section class="doc-section" id="development">
         <h2>Developing Custom Bridges</h2>
         <p class="text-center">Bridges live in <code>bridges-v2/</code> under the <code>RSSBridge\Bridges</code> namespace: PHP 8.5 with strict types, native <code>\Dom\HTMLDocument</code>, the <code>quirks/</code> helper library, and enforced PHPCS + PHPStan Level 8 quality gates.</p>
@@ -182,10 +191,12 @@
     let specificReady;
     let proxiesReady;
     let setupReady;
+    let notesReady;
     const bridgesReadyPromise = new Promise(r => { bridgesReady = r; });
     const specificReadyPromise = new Promise(r => { specificReady = r; });
     const proxiesReadyPromise = new Promise(r => { proxiesReady = r; });
     const setupReadyPromise = new Promise(r => { setupReady = r; });
+    const notesReadyPromise = new Promise(r => { notesReady = r; });
 
     const Utils = {
         debounce(fn, delay) {
@@ -514,6 +525,20 @@
         }
     }
 
+    async function loadNotes() {
+        const container = document.getElementById('notes-content');
+        const loading = document.getElementById('notes-loading');
+        try {
+            const response = await fetch('./documentation/pages/notes/proxy-timeouts.html');
+            if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+            const html = await response.text();
+            container.innerHTML = html;
+            initCopyButtons(container);
+        } catch (error) {
+            renderLoadError(loading, container, 'Failed to load notes', error);
+        }
+    }
+
     function findTarget(href) {
         try {
             return document.querySelector(href);
@@ -529,7 +554,7 @@
         const isBelowBridgesContainer = bridgesContainer &&
             (bridgesContainer.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING);
         if (isBelowBridgesContainer) {
-            await Promise.all([bridgesReadyPromise, specificReadyPromise, proxiesReadyPromise, setupReadyPromise]);
+            await Promise.all([bridgesReadyPromise, specificReadyPromise, proxiesReadyPromise, setupReadyPromise, notesReadyPromise]);
             await new Promise(r => requestAnimationFrame(r));
             await new Promise(r => requestAnimationFrame(r));
         }
@@ -551,9 +576,10 @@
     loadBridges().finally(bridgesReady);
     loadDocList(SPECIFIC_LIST).finally(specificReady);
     loadDocList(PROXIES_LIST).finally(proxiesReady);
+    loadNotes().finally(notesReady);
 
     if (window.location.hash) {
-        Promise.all([bridgesReadyPromise, specificReadyPromise, proxiesReadyPromise, setupReadyPromise])
+        Promise.all([bridgesReadyPromise, specificReadyPromise, proxiesReadyPromise, setupReadyPromise, notesReadyPromise])
             .then(() => new Promise(r => requestAnimationFrame(r)))
             .then(() => scrollToTarget(window.location.hash, 'auto'));
     }
