@@ -84,9 +84,10 @@ final class SearchFloorBridge extends BridgeAbstract
                 'values' => [
                     'FlareSolverr' => 'flaresolverr',
                     'Trawl' => 'trawl',
+                    'Cloudflare WARP' => 'cf',
                     'Direct (no proxy)' => 'direct',
                 ],
-                'title' => 'Server-side profile used to bypass Cloudflare. Configure PROXY_PROFILE_FLARESOLVERR_URL or PROXY_PROFILE_TRAWL_URL first',
+                'title' => 'Server-side profile used to bypass Cloudflare. To use them, you first need to set them up.',
             ],
         ],
     ];
@@ -164,7 +165,7 @@ final class SearchFloorBridge extends BridgeAbstract
     {
         $profile = (string) $this->getInput('proxy');
 
-        return in_array($profile, ['flaresolverr', 'trawl', 'direct'], true) === true ? $profile : 'direct';
+        return in_array($profile, ['flaresolverr', 'trawl', 'cf', 'direct'], true) === true ? $profile : 'direct';
     }
 
     private function fetchDom(string $url, int $cacheTtl = self::CACHE_TIMEOUT): \Dom\HTMLDocument

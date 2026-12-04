@@ -9,7 +9,7 @@ final class KonachanBridge extends MoebooruBase
     public const NAME = 'Konachan';
     public const URI = 'https://konachan.com/';
     public const DESCRIPTION = 'Returns latest posts from konachan.com';
-    public const MAINTAINER = 'No maintainer';
+    public const MAINTAINER = 'LordArrin';
 
     public const PARAMETERS = [
         '' => parent::PARAMETERS[''] + [

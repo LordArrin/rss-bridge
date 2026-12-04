@@ -50,6 +50,13 @@ final class GiteaReleasesBridge extends BridgeAbstract
                 'title' => 'Comma-separated patterns (OR). + joins with AND, * is a wildcard, -prefix excludes. Empty shows all.',
                 'exampleValue' => '*.apk, -*.zip',
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => ['No proxy' => '', 'Cloudflare WARP' => 'cf'],
+                'defaultValue' => '',
+                'title' => 'Route API requests through the cf profile when the instance blocks plain requests. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
         ],
     ];
 
@@ -264,6 +271,12 @@ final class GiteaReleasesBridge extends BridgeAbstract
         };
     }
 
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+        return in_array($profile, ['cf'], true) === true ? $profile : '';
+    }
+
     /**
      * @return list<mixed>
      */
@@ -275,8 +288,17 @@ final class GiteaReleasesBridge extends BridgeAbstract
             $headers['Authorization'] = 'token ' . $token;
         }
 
+        $profile = $this->getProfile();
+
         try {
-            $body = getContents($url, $headers);
+            if ($profile === '') {
+                $body = getContents($url, $headers);
+            } else {
+                $body = getProtectedContents($url, $profile, [
+                    'headers' => $headers,
+                    'cache_ttl' => self::CACHE_TIMEOUT,
+                ]);
+            }
         } catch (\Throwable $e) {
             $this->logger?->warning(sprintf('GiteaReleasesBridge: failed to fetch %s: %s', $url, $e->getMessage()));
             throw $e;
@@ -285,7 +307,7 @@ final class GiteaReleasesBridge extends BridgeAbstract
         $trimmed = ltrim($body);
         if ($trimmed === '' || (str_starts_with($trimmed, '[') === false && str_starts_with($trimmed, '{') === false)) {
             $this->logger?->warning(sprintf('GiteaReleasesBridge: non-JSON response from %s', $url));
-            throwServerException('Gitea API returned a non-JSON response (likely an anti-bot/Cloudflare challenge or an incorrect URL). Verify the repository URL and that the instance is reachable.');
+            throwServerException('Gitea API returned a non-JSON response (likely an anti-bot/Cloudflare challenge or an incorrect URL). Verify the repository URL, or select the Cloudflare WARP proxy profile.');
         }
 
         $data = Json::decode($body);

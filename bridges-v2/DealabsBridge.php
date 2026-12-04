@@ -9,7 +9,7 @@ final class DealabsBridge extends PepperBase
     public const NAME = 'Dealabs';
     public const URI = 'https://www.dealabs.com/';
     public const DESCRIPTION = 'Returns deals from Dealabs by keyword, group or discussion';
-    public const MAINTAINER = 'LordArrin';
+    public const MAINTAINER = 'No maintainer';
 
     protected const array LANG = [
         'bridge-uri' => self::URI,
