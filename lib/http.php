@@ -171,10 +171,11 @@ final class IpResolver
                     unset(self::$cache[$name]);
                 }
             }
-            if (count(self::$cache) > self::MAX_CACHE_ENTRIES) {
-                uasort(self::$cache, static fn (array $a, array $b): int => $a['time'] <=> $b['time']);
-                self::$cache = array_slice(self::$cache, -self::MAX_CACHE_ENTRIES, null, true);
-            }
+        }
+
+        if (count(self::$cache) > self::MAX_CACHE_ENTRIES) {
+            uasort(self::$cache, static fn (array $a, array $b): int => $a['time'] <=> $b['time']);
+            self::$cache = array_slice(self::$cache, -self::MAX_CACHE_ENTRIES, null, true);
         }
 
         return $ips;

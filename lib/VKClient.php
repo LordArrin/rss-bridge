@@ -339,10 +339,9 @@ final class VKClient
                     $this->handleError(self::ERR_INVALID_API_RESPONSE, $method);
                 }
                 $this->logger->info(sprintf(
-                    'vk: calls_1m=%d, calls_24h=%d, cooldown=off (%s)',
+                    'vk: calls_1m=%d, calls_24h=%d, cooldown=off (authenticated)',
                     $stats['minute'],
-                    $stats['day'],
-                    $this->token !== null ? 'authenticated' : 'anonymous'
+                    $stats['day']
                 ));
                 return $r;
             }
