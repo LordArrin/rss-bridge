@@ -865,12 +865,10 @@ const RssBridge = (() => {
 
     return {
         _init() {
-            Search.init();
-            CardManager.init();
-            PlaceholderHelper.init();
-            TooltipManager.init();
-            FormValidator.init();
-            FavoritesManager.init();
+            [Search, CardManager, PlaceholderHelper, TooltipManager, FormValidator, FavoritesManager].forEach(m => {
+                try { m.init(); } catch (e) { console.error(e); }
+            });
+            document.documentElement.classList.add('favorites-loaded');
         }
     };
 })();

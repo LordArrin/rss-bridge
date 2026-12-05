@@ -20,15 +20,19 @@
     <script src="static/rss-bridge.js?<?= filemtime(__DIR__ . '/../static/rss-bridge.js') ?>" defer></script>
     <script>
         // Check for saved favorites to prevent layout shift during JS initialization
-        (function() {
-            try {
-                var favorites = JSON.parse(localStorage.getItem('rssbridge_favorites') || '[]');
-                if (favorites.length > 0) {
-                    document.documentElement.classList.add('has-favorites');
-                }
-            } catch (e) {}
-        })();
+(function() {
+    try {
+        var favorites = JSON.parse(localStorage.getItem('rssbridge_favorites') || '[]');
+        if (favorites.length > 0) {
+            document.documentElement.classList.add('has-favorites');
+            setTimeout(function() {
+                document.documentElement.classList.add('favorites-loaded');
+            }, 2500);
+        }
+    } catch (e) {}
+})();
     </script>
+    <noscript><style>html.has-favorites .bridge-card{opacity:1;visibility:visible}</style></noscript>
 </head>
 
 <body>

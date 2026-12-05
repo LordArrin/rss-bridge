@@ -1,4 +1,3 @@
-<!-- meta:uri:FEED_TIMEOUT · PHP_FPM_REQUEST_TERMINATE_TIMEOUT · FreshRSS limits.timeout -->
 <p>RSS-Bridge ships with deliberately short request budgets. This is not a limitation of the bridges — it is a compatibility contract with feed readers, primarily <strong>FreshRSS</strong>.</p>
 
 <p>FreshRSS aborts a feed request after <code>limits.timeout</code> (<strong>20 seconds</strong> by default). If RSS-Bridge kept working past that point, the reader would record a timeout error and the work would be discarded. So <code>FEED_TIMEOUT</code> defaults to <strong>18 seconds</strong>, just below the reader's window: within it RSS-Bridge either returns a freshly generated feed or falls back to the cached copy, so the reader always receives a valid feed instead of an error.</p>

@@ -159,7 +159,7 @@ final class FrontpageAction implements ActionInterface
             </button>
 
             <a href="#bridge-{$shortClassNameSafe}" class="hash-link" aria-label="Toggle bridge card">
-                <h1>#</h1>
+                <span aria-hidden="true">#</span>
             </a>
 
             <h2><a href="{$uriSafe}">{$nameSafe}</a></h2>

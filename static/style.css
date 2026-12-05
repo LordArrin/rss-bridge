@@ -945,9 +945,19 @@ input:focus::placeholder { opacity: 0; }
     width: auto;
 }
 
-/* "Show more" checkbox hack */
+/* "Show more" checkbox */
 .showmore-box {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.showmore-box:focus-visible ~ .showmore,
+.showmore-box:focus-visible ~ .showless {
+    outline: 2px solid var(--md-primary);
+    outline-offset: 2px;
 }
 
 .showmore, .showless {
@@ -1046,7 +1056,9 @@ input:focus::placeholder { opacity: 0; }
     color: var(--md-on-surface);
     font-weight: 500;
     font-size: var(--md-typescale-body-size);
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: break-word;
+    max-width: 260px;
     padding: 12px 16px;
     min-height: 48px;
     background-color: var(--md-surface-container-low);
@@ -1079,6 +1091,7 @@ input:focus::placeholder { opacity: 0; }
 
 .parameters input[type="text"],
 .parameters input[type="number"],
+.parameters input[type="password"],
 .parameters select {
     width: 100%;
     color: var(--md-on-surface);
@@ -1088,6 +1101,8 @@ input:focus::placeholder { opacity: 0; }
     min-height: 48px;
     padding: 12px 16px;
 }
+
+.parameters input[type="password"],
 
 .parameters input[type="checkbox"] {
     width: 24px;
@@ -1546,7 +1561,7 @@ a.button:active::after {
     pointer-events: none;
 }
 
-.hash-link h1 {
+.hash-link span {
     margin: 0 !important;
     padding: 0;
     font-size: 1.5rem;
@@ -1566,12 +1581,12 @@ a.button:active::after {
 }
 
 .favorite-btn:hover svg,
-.hash-link:hover h1 {
+.hash-link:hover span { 
     transform: scale(1.1);
 }
 
 .favorite-btn:hover svg { fill: var(--md-warning); }
-.hash-link:hover h1 { 
+.hash-link:hover span {
     color: var(--md-primary); 
     opacity: 1; 
 }
@@ -1585,8 +1600,8 @@ a.button:active::after {
 
 .favorite-btn:active svg,
 .favorite-btn.touch-active svg,
-.hash-link:active h1,
-.hash-link.touch-active h1 {
+.hash-link:active span,
+.hash-link.touch-active span {
     transform: scale(0.9);
 }
 
@@ -1691,6 +1706,15 @@ html.has-favorites.favorites-loaded .bridge-card {
         opacity: 1;
         transform: translateY(0);
     }
+}
+
+.bridge-card.highlight-pulse {
+    animation: highlightPulse 2s var(--md-motion-easing-standard) !important;
+}
+
+@keyframes highlightPulse {
+    0%, 100% { box-shadow: var(--md-elevation-1); }
+    25%, 75% { box-shadow: 0 0 0 3px var(--md-primary); }
 }
 
 /* ============================================================
@@ -1838,8 +1862,9 @@ html.has-favorites.favorites-loaded .bridge-card {
     }
 
     .bridge-card,
+    .bridge-card.highlight-pulse,
     .favorite-btn svg,
-    .hash-link h1,
+    .hash-link span,
     .favorite-toast {
         animation: none !important;
     }
@@ -1883,6 +1908,7 @@ html.has-favorites.favorites-loaded .bridge-card {
     }
     .parameters > input[type="text"],
     .parameters > input[type="number"],
+    .parameters > input[type="password"],
     .parameters > select {
         grid-column: 1 / 3;
     }
