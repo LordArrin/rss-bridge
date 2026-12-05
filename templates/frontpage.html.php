@@ -15,6 +15,7 @@
         type="text"
         name="searchfield"
         id="searchfield"
+        aria-label="Search bridges by name or URL"
         placeholder="Insert URL or bridge name"
         value=""
         autocomplete="off"

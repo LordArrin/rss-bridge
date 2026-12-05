@@ -135,8 +135,6 @@
 
         --md-outline: #A08D86;
         --md-outline-variant: #53433D;
-
-        --md-shadow: rgba(0, 0, 0, 0.4);
     }
 
     /* Custom SVG arrow for select inputs in dark mode */
@@ -275,7 +273,6 @@ p {
 
 /* Force full-width layout for structural elements */
 .container:has(.bridge-card) > header,
-.container:has(.bridge-card) > [class^="alert-"],
 .container:has(.bridge-card) > .notifications,
 .container:has(.bridge-card) > .searchbar,
 .container:has(.bridge-card) > .footer {
@@ -286,8 +283,7 @@ p {
     order: -3;
 }
 
-/* Legacy alerts and new unified notifications share the same top position */
-.container:has(.bridge-card) > [class^="alert-"],
+/* Notifications are pinned above the bridge grid */
 .container:has(.bridge-card) > .notifications {
     order: -2;
 }
@@ -340,33 +336,13 @@ header img {
     transition: box-shadow var(--md-motion-duration-medium) var(--md-motion-easing-standard);
 }
 
+header > a {
+    display: inline-block;
+    min-height: 80px;
+}
+
 header img:hover {
     box-shadow: var(--md-elevation-3);
-}
-
-/* Legacy alert styles (to be deprecated) */
-.alert-info, .alert-warning, .alert-error {
-    margin-bottom: 16px;
-    font-weight: 500;
-    padding: 16px;
-    border-radius: var(--md-shape-md);
-    text-align: center;
-    transition: all var(--md-motion-duration-medium) var(--md-motion-easing-standard);
-}
-
-.alert-info {
-    color: var(--md-on-primary-container);
-    background-color: var(--md-primary-container);
-}
-
-.alert-warning {
-    background-color: var(--md-warning-container);
-    color: var(--md-on-warning-container);
-}
-
-.alert-error {
-    background-color: var(--md-error-container);
-    color: var(--md-on-error-container);
 }
 
 /* ==========================================================================
@@ -1084,6 +1060,7 @@ input:focus::placeholder { opacity: 0; }
 
 .parameters input[type="text"],
 .parameters input[type="number"],
+.parameters input[type="password"],
 .parameters input[type="checkbox"],
 .parameters select {
     margin: 0 !important;
@@ -1101,8 +1078,6 @@ input:focus::placeholder { opacity: 0; }
     min-height: 48px;
     padding: 12px 16px;
 }
-
-.parameters input[type="password"],
 
 .parameters input[type="checkbox"] {
     width: 24px;
@@ -1673,11 +1648,6 @@ html.has-favorites.favorites-loaded .bridge-card {
     transition: opacity 0.3s ease, visibility 0.3s ease;
 }
 
-/* Disable entry animation for cards that were re-sorted by JS */
-.bridge-card.sorted {
-    animation: none !important;
-}
-
 .bridge-card.sorted:hover {
     transform: translateZ(0) !important;
 }
@@ -1685,17 +1655,6 @@ html.has-favorites.favorites-loaded .bridge-card {
 /* ============================================================
    14. ANIMATIONS & MICRO-INTERACTIONS
    ============================================================ */
-
-@keyframes fadeInUp {
-    from {
-        opacity: 0;
-        transform: translateY(20px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
 
 @keyframes slideDown {
     from {
@@ -1897,9 +1856,6 @@ html.has-favorites.favorites-loaded .bridge-card {
     .parameters select {
         font-size: 16px;
     }
-    .bridge-card {
-        animation: none;
-    }
     .bridge-card > h2 {
         display: -webkit-box;
         -webkit-line-clamp: 2;
@@ -1912,4 +1868,10 @@ html.has-favorites.favorites-loaded .bridge-card {
     .parameters > select {
         grid-column: 1 / 3;
     }
+}
+
+.search-no-results {
+    margin: 0;
+    color: var(--md-on-surface-variant);
+    font-size: 0.95rem;
 }

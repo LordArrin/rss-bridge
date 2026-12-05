@@ -499,7 +499,9 @@ const RssBridge = (() => {
         perform() {
             const f = document.getElementById('searchfield');
             const term = f?.value.trim() ?? '';
-            sessionStorage.setItem('rssbridge_search_query', term);
+            try {
+                sessionStorage.setItem('rssbridge_search_query', term);
+            } catch (e) {}
 
             const clearBtn = document.querySelector('.search-clear-btn');
             if (clearBtn) clearBtn.classList.toggle('visible', term.length > 0);
@@ -540,6 +542,25 @@ const RssBridge = (() => {
                     setTimeout(() => firstMatchCard.classList.remove('highlight-pulse'), 2000);
                 }, 300);
             }
+
+            this.updateNoResults(matchCount, term);
+        },
+
+        updateNoResults(matchCount, term) {
+            const bar = document.querySelector('.searchbar');
+            if (!bar) return;
+            let msg = bar.querySelector('.search-no-results');
+            if (term === '' || matchCount > 0) {
+                if (msg) msg.remove();
+                return;
+            }
+            if (!msg) {
+                msg = document.createElement('p');
+                msg.className = 'search-no-results';
+                msg.setAttribute('role', 'status');
+                bar.appendChild(msg);
+            }
+            msg.textContent = `No bridges match “${term}”.`;
         },
 
         init() {
@@ -635,7 +656,9 @@ const RssBridge = (() => {
         originalOrder: [],
         cardsCache: [],
         isInitialized: false,
-        isMobile: window.matchMedia('(max-width: 767px)').matches,
+        get isMobile() {
+            return window.matchMedia('(max-width: 767px)').matches;
+        },
         lastToggleTime: 0,
         
         getFavorites() {

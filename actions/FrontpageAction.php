@@ -213,10 +213,11 @@ final class FrontpageAction implements ActionInterface
         array $parameters,
         ?string $token
     ): string {
+        $bridgeClassNameSafe = htmlspecialchars($bridgeClassName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $form = <<<EOD
     <form method="GET" action="?" class="bridge-form">
         <input type="hidden" name="action" value="display" />
-        <input type="hidden" name="bridge" value="{$bridgeClassName}" />
+        <input type="hidden" name="bridge" value="{$bridgeClassNameSafe}" />
 
     EOD;
 
@@ -323,7 +324,6 @@ final class FrontpageAction implements ActionInterface
     public static function getTextInput(array $parameter, string $id, string $name): string
     {
         $pattern = $parameter['pattern'] ?? null;
-        $checked = $parameter['defaultValue'] === 'checked';
         $required = $parameter['required'] ?? false;
 
         return html_input([
@@ -333,7 +333,6 @@ final class FrontpageAction implements ActionInterface
             'placeholder' => $parameter['exampleValue'],
             'name'        => $name,
             'pattern'     => $pattern,
-            'checked'     => $checked,
             'required'    => $required,
         ]);
     }
@@ -343,8 +342,6 @@ final class FrontpageAction implements ActionInterface
      */
     public static function getNumberInput(array $parameter, string $id, string $name): string
     {
-        $pattern = $parameter['pattern'] ?? null;
-        $checked = $parameter['defaultValue'] === 'checked';
         $required = $parameter['required'] ?? false;
 
         return html_input([
@@ -353,8 +350,6 @@ final class FrontpageAction implements ActionInterface
             'value'       => $parameter['defaultValue'],
             'placeholder' => $parameter['exampleValue'],
             'name'        => $name,
-            'pattern'     => $pattern,
-            'checked'     => $checked,
             'required'    => $required,
         ]);
     }
