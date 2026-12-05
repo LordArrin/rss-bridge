@@ -19,8 +19,10 @@
     <meta name="theme-color" content="#120D0B" media="(prefers-color-scheme: dark)">
     <title><?= e($title) ?> - RSS-Bridge</title>
     <link href="static/style.css?<?= filemtime(__DIR__ . '/../static/style.css') ?>" rel="stylesheet">
-    <link rel="icon" type="image/png" href="static/favicon.png">
-    <link rel="icon" type="image/svg+xml" href="static/favicon.svg">
+    <link rel="icon" type="image/png" sizes="48x48" href="static/favicon.png">
+    <link rel="icon" type="image/svg+xml" sizes="any" href="static/favicon.svg">
+    <link rel="apple-touch-icon" href="static/apple-touch-icon.png">
+    <link rel="manifest" href="static/site.webmanifest">
 
     <?php foreach ($formats as $format): ?>
         <link
@@ -38,7 +40,10 @@
     <div class="container">
         <header>
             <a href="./" aria-label="RSS-Bridge homepage">
-                <img width="400" src="static/not_boring_logo_compact.png" alt="RSS-Bridge">
+                <picture>
+                    <source srcset="static/logo-header.webp" type="image/webp">
+                    <img width="400" src="static/logo-header.png" alt="RSS-Bridge" fetchpriority="high" decoding="async">
+                </picture>
             </a>
         </header>
 
