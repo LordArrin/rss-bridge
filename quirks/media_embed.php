@@ -233,6 +233,9 @@ function media_embed_fetch_binary(
                 if ($data !== null) {
                     if (str_starts_with($data['type'], 'image/') === true) {
                         $sanitized = sanitize_image($data['body']);
+                        if ($sanitized === sanitize_image_placeholder()) {
+                            throw new \RuntimeException(sprintf('Image sanitization failed for %s', $url));
+                        }
                         if ($sanitized !== $data['body']) {
                             $data['body'] = $sanitized;
                             $data['type'] = 'image/webp';
@@ -275,6 +278,9 @@ function media_embed_fetch_binary(
 
             if (str_starts_with($type, 'image/') === true) {
                 $sanitized = sanitize_image($body);
+                if ($sanitized === sanitize_image_placeholder()) {
+                    throw new \RuntimeException(sprintf('Image sanitization failed for %s', $url));
+                }
                 if ($sanitized !== $body) {
                     $body = $sanitized;
                     $type = 'image/webp';
@@ -312,6 +318,7 @@ function media_embed_fetch_binary(
 
     return null;
 }
+
 
 /**
  * Detect MIME type from a URL's file extension.

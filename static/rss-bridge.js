@@ -543,24 +543,19 @@ const RssBridge = (() => {
                 }, 300);
             }
 
-            this.updateNoResults(matchCount, term);
+            this.updateStatus(matchCount, term);
         },
 
-        updateNoResults(matchCount, term) {
-            const bar = document.querySelector('.searchbar');
-            if (!bar) return;
-            let msg = bar.querySelector('.search-no-results');
-            if (term === '' || matchCount > 0) {
-                if (msg) msg.remove();
+        updateStatus(matchCount, term) {
+            const el = this.statusEl;
+            if (!el) return;
+            if (term === '') {
+                el.textContent = '';
                 return;
             }
-            if (!msg) {
-                msg = document.createElement('p');
-                msg.className = 'search-no-results';
-                msg.setAttribute('role', 'status');
-                bar.appendChild(msg);
-            }
-            msg.textContent = `No bridges match “${term}”.`;
+            el.textContent = matchCount === 0
+                ? `No bridges match “${term}”.`
+                : `${matchCount} of ${this.index.length} bridges match “${term}”.`;
         },
 
         init() {
@@ -587,7 +582,10 @@ const RssBridge = (() => {
 
             this.buildIndex();
 
-            const savedQuery = sessionStorage.getItem('rssbridge_search_query');
+            let savedQuery = null;
+            try {
+                savedQuery = sessionStorage.getItem('rssbridge_search_query');
+            } catch (e) {}
             if (savedQuery) f.value = savedQuery;
 
             this.perform();

@@ -48,6 +48,16 @@ final class DanbooruBridge extends BridgeAbstract
                 'exampleValue' => 5,
                 'title' => 'Only posts with at least this score. 0 disables the filter.',
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'defaultValue' => '',
+                'values' => [
+                    'No proxy' => '',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'title' => 'Route API requests and image downloads through a server-side profile. Configure PROXY_PROFILE_CF_PROXY_URL first; "No proxy" uses the built-in HTTP client',
+            ],
         ],
         0 => [],
     ];
@@ -162,12 +172,31 @@ final class DanbooruBridge extends BridgeAbstract
         return $posts;
     }
 
+    private function getProxyProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return in_array($profile, ['cf'], true) === true ? $profile : '';
+    }
+
     private function request(string $url, string $userAgent): string
     {
+        $headers = ['Accept' => 'application/json', 'User-Agent' => $userAgent];
+
         try {
+            $profile = $this->getProxyProfile();
+            if ($profile !== '') {
+                $headers['Authorization'] = 'Basic ' . base64_encode($this->login . ':' . $this->apiKey);
+
+                return getProtectedContents($url, $profile, [
+                    'headers' => $headers,
+                    'cache_ttl' => self::CACHE_TIMEOUT,
+                ]);
+            }
+
             return getContents(
                 $url,
-                ['Accept' => 'application/json', 'User-Agent' => $userAgent],
+                $headers,
                 [CURLOPT_USERPWD => $this->login . ':' . $this->apiKey]
             );
         } catch (\HttpException $e) {
@@ -252,7 +281,8 @@ final class DanbooruBridge extends BridgeAbstract
 
         $src = '';
         if ($variantUrl !== '') {
-            $src = media_embed_url_to_data_uri($variantUrl, $this->cache, self::EMBED_CACHE_TTL, 0, null, $this->logger, 2);
+            $profile = $this->getProxyProfile();
+            $src = media_embed_url_to_data_uri($variantUrl, $this->cache, self::EMBED_CACHE_TTL, 0, $profile !== '' ? $profile : null, $this->logger, 2);
         }
 
         $parts = [];

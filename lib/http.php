@@ -297,6 +297,7 @@ final class CurlHttpClient implements HttpClient
     private const IMPERSONATE_OPT = 10240;
     private const CURLE_HTTP2 = 16;
     private const CURLE_HTTP2_STREAM = 92;
+    private const array PROXY_BLOCKED_TLDS = ['localhost', 'local', 'localdomain', 'internal', 'intranet', 'private', 'lan', 'home', 'corp', 'test', 'invalid', 'arpa'];
 
     /**
      * Reads a mixed config value as int.
@@ -478,7 +479,7 @@ final class CurlHttpClient implements HttpClient
      *
      * @return list<string> Zero or more CURLOPT_RESOLVE entry strings.
      */
-    private function buildResolveEntries(string $url, bool $ssrfCheck): array
+    private function buildResolveEntries(string $url, bool $ssrfCheck, bool $viaProxy = false): array
     {
         if ($ssrfCheck === false) {
             return [];
@@ -503,6 +504,18 @@ final class CurlHttpClient implements HttpClient
             if (self::ipResolver()->isBlocked($host) === true) {
                 throw new \HttpException(sprintf(
                     'Access to %s is blocked: the IP falls into a private or reserved range (SSRF protection)',
+                    $host
+                ));
+            }
+            return [];
+        }
+
+        if ($viaProxy === true) {
+            $labels = explode('.', $host);
+            $tld = $labels[count($labels) - 1];
+            if (count($labels) < 2 || in_array($tld, self::PROXY_BLOCKED_TLDS, true) === true) {
+                throw new \HttpException(sprintf(
+                    'Access to %s is blocked: internal or single-label hostname via proxy (SSRF protection)',
                     $host
                 ));
             }
@@ -849,9 +862,11 @@ final class CurlHttpClient implements HttpClient
             $ssrfCheck = self::isSsrfCheckEnabled();
         }
 
-        $resolveEntries = $this->buildResolveEntries($url, $ssrfCheck === true);
+        $callerOptions = self::normalizeCurlOptions($config['curl_options'] ?? []);
+        $viaProxy = self::scalarToString($callerOptions[CURLOPT_PROXY] ?? '') !== '';
+        $resolveEntries = $this->buildResolveEntries($url, $ssrfCheck === true, $viaProxy);
 
-        $optOutRequested = self::isOptOut(self::normalizeCurlOptions($config['curl_options'] ?? []));
+        $optOutRequested = self::isOptOut($callerOptions);
         $savedEnv = null;
         if ($optOutRequested === true && getenv('CURL_IMPERSONATE') !== false) {
             $savedEnv = (string)getenv('CURL_IMPERSONATE');
