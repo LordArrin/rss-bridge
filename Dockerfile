@@ -1,11 +1,11 @@
 ARG ALPINE_VERSION=3.25
 
 # RSS Bridge
-ARG IMAGE_VERSION=1.3.3
+ARG IMAGE_VERSION=1.3.4
 ARG VERSION_PLACEHOLDER=__RSSBRIDGE_IMAGE_VERSION__
 
 # Versions
-ARG CURL_VERSION=2.3.3
+ARG CURL_VERSION=2.4.1
 ARG NGINX_VERSION=1.31.6
 ARG OPENSSL_VERSION=4.1.1
 ARG PCRE_VERSION=10.49
@@ -22,7 +22,7 @@ ARG MSGPACK_VERSION=3.0.1
 ARG ZSTD_EXT_VERSION=0.19.1
 ARG BROTLI_EXT_VERSION=0.21.1
 ARG MEMCACHED_EXT_VERSION=3.4.0
-ARG COMPOSER_VERSION=2.11.2
+ARG COMPOSER_VERSION=2.11.3
 
 # URLs
 ARG BROTLI_URL=https://github.com/wxx9248/ngx_brotli.git
@@ -673,7 +673,7 @@ strip --strip-unneeded "$PHP_BIN" "$FPM_BIN"
 SCRIPT
 
 # =============================================================================
-# PHP extensions (tarball + phpize, explicit CFLAGS export)
+# PHP extensions
 # =============================================================================
 RUN --mount=type=cache,target=/ccache <<'SCRIPT'
 set -eu
@@ -776,7 +776,7 @@ LABEL org.opencontainers.image.title="RSS Bridge" \
       org.opencontainers.image.version="${IMAGE_VERSION}" \
       org.opencontainers.image.source="https://github.com/LordArrin/rss-bridge"
 
-# Runtime deps + users (supervisor/python removed; s6-overlay is PID 1)
+# Runtime deps + users
 RUN set -xe && \
     apk update && \
     apk upgrade --no-cache && \
@@ -812,8 +812,7 @@ RUN set -xe && \
     rm -rf /var/cache/apk/*
 
 # Custom OpenSSL 4.1 in a private prefix; PHP/nginx resolve it via RPATH.
-# Alpine OpenSSL 3.x stays in /usr/lib for busybox/libevent: OpenSSL 4 removed
-# TLSv1_2_method & the ENGINE API, which 3.x-era distro binaries still need.
+# Alpine OpenSSL 3.x stays in /usr/lib for busybox/libevent
 COPY --from=builder /usr/local/ssl/ /usr/local/ssl/
 RUN ln -sf /usr/local/ssl/bin/openssl /usr/bin/openssl && ldconfig
 
@@ -873,7 +872,7 @@ RUN ln -sf /usr/local/php/bin/php /usr/bin/php && \
     composer --version
 
 # =============================================================================
-# s6-overlay (PID 1, replaces supervisor + python)
+# s6-overlay
 # =============================================================================
 RUN set -eux; \
     case "$(uname -m)" in \
@@ -887,8 +886,7 @@ RUN set -eux; \
     tar -C / -Jxpf /tmp/s6-arch.tar.xz; \
     rm -f /tmp/s6-noarch.tar.xz /tmp/s6-arch.tar.xz
 
-# s6 service tree lives in /s6 at the repo root and mirrors /etc/s6-overlay.
-# Edit files there directly; no Dockerfile changes needed to tweak a service.
+# s6 service tree
 COPY ./s6/ /etc/s6-overlay/
 RUN set -eux; \
     chmod +x \

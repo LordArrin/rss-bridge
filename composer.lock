@@ -450,12 +450,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/PHPCompatibility/PHPCompatibility.git",
-                "reference": "dae7dd229b0b2955f5776199497f24985e3c95ad"
+                "reference": "6cb554bd248207f14823706948d87aaa03488a65"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/PHPCompatibility/PHPCompatibility/zipball/dae7dd229b0b2955f5776199497f24985e3c95ad",
-                "reference": "dae7dd229b0b2955f5776199497f24985e3c95ad",
+                "url": "https://api.github.com/repos/PHPCompatibility/PHPCompatibility/zipball/6cb554bd248207f14823706948d87aaa03488a65",
+                "reference": "6cb554bd248207f14823706948d87aaa03488a65",
                 "shasum": ""
             },
             "require": {
@@ -533,7 +533,7 @@
                     "type": "thanks_dev"
                 }
             ],
-            "time": "2026-11-20T22:53:04+00:00"
+            "time": "2026-12-06T03:50:25+00:00"
         },
         {
             "name": "phpcsstandards/phpcsutils",
