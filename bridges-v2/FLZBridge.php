@@ -84,7 +84,7 @@ final class FLZBridge extends BridgeAbstract
             'filter_ads' => [
                 'name' => 'Filter PR Publications',
                 'type' => 'checkbox',
-                'defaultValue' => 'checked',
+                'defaultValue' => true,
                 'title' => 'Removes paid special publications, about 38% of posts in Business and Food & Dining',
             ],
             'fulltext' => [
@@ -138,20 +138,20 @@ final class FLZBridge extends BridgeAbstract
 
     public const AD_SECTION = '/sonderthemen';
 
-    private const RSS_ENDPOINT = 'https://www.flz.de/api/content/public/rss?path=';
-    private const SSO_URI = 'https://sso.flz.de/auth/authorize?client_id=pscontent-portal&redirect_uri=https://www.flz.de/abo_service';
-    private const LOGON_STATUS_URI = 'https://sso.flz.de/auth/logonstatus';
+    private const string RSS_ENDPOINT = 'https://www.flz.de/api/content/public/rss?path=';
+    private const string SSO_URI = 'https://sso.flz.de/auth/authorize?client_id=pscontent-portal&redirect_uri=https://www.flz.de/abo_service';
+    private const string LOGON_STATUS_URI = 'https://sso.flz.de/auth/logonstatus';
 
-    private const REQUEST_INTERVAL_S = 0.2;
-    private const RATE_LIMIT_RETRIES = 3;
-    private const RATE_LIMIT_BACKOFF_S = 1;
+    private const float REQUEST_INTERVAL_S = 0.2;
+    private const int RATE_LIMIT_RETRIES = 3;
+    private const int RATE_LIMIT_BACKOFF_S = 1;
 
-    private const DEADLINE_S = 42;
-    private const MIN_REQUEST_S = 3;
-    private const FEED_SHARE = 0.8;
+    private const int DEADLINE_S = 42;
+    private const int MIN_REQUEST_S = 3;
+    private const float FEED_SHARE = 0.8;
 
-    private const ARTICLE_CACHE_TTL = 21600;
-    private const LOGIN_LOCK_TTL = 21600;
+    private const int ARTICLE_CACHE_TTL = 21600;
+    private const int LOGIN_LOCK_TTL = 21600;
 
     private string $cookie = '';
     private string $loginProblem = '';
@@ -202,8 +202,8 @@ final class FLZBridge extends BridgeAbstract
             throwServerException(sprintf('None of the %d selected flz.de feeds could be fetched', count($feeds)));
         }
 
-        usort($items, fn($a, $b) => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
-        $limit = $this->getInput('limit');
+        usort($items, static fn($a, $b) => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
+        $limit = (int) $this->getInput('limit');
         $items = array_slice($items, 0, $limit > 0 ? $limit : 50);
 
         foreach ($items as $item) {
@@ -243,19 +243,21 @@ final class FLZBridge extends BridgeAbstract
         }
 
         $firstPath = array_key_first($feeds);
+        if ($firstPath === null) {
+            return parent::getURI();
+        }
         $segments = explode('/', trim($firstPath, '/'));
 
         return self::URI . implode('/', array_map(
-            fn($segment) => rawurlencode(mb_strtolower($segment)),
+            static fn($segment) => rawurlencode(mb_strtolower($segment)),
             $segments
         ));
     }
 
     /**
-     * @param mixed $url
      * @return array<string, string>|null
      */
-    public function detectParameters(mixed $url): ?array
+    public function detectParameters(string $url): ?array
     {
         $host = parse_url($url, PHP_URL_HOST);
         $path = parse_url($url, PHP_URL_PATH);
@@ -339,7 +341,7 @@ final class FLZBridge extends BridgeAbstract
 
     private function canonicalPlace(string $name): string
     {
-        $normalize = fn(string $place) => mb_strtolower(str_replace('-', ' ', $place));
+        $normalize = static fn(string $place) => mb_strtolower(str_replace('-', ' ', $place));
         $normalizedName = $normalize($name);
 
         foreach (self::PLACES as $places) {
@@ -365,7 +367,7 @@ final class FLZBridge extends BridgeAbstract
 
     private function fieldLabel(string $field): string
     {
-        $name = self::PARAMETERS[self::CONTEXT][$field]['name'] ?? $field;
+        $name = (self::PARAMETERS[self::CONTEXT][$field]['name'] ?? $field);
         return explode(': ', $name, 2)[1] ?? $name;
     }
 
@@ -559,8 +561,7 @@ final class FLZBridge extends BridgeAbstract
                 continue;
             }
 
-            $text = html_entity_decode($element->textContent ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            $text = trim((string) preg_replace('~\s+~u', ' ', $text));
+            $text = trim((string) preg_replace('~\s+~u', ' ', $element->textContent ?? ''));
 
             if ($text !== '') {
                 $tagName = $element->localName;
@@ -611,7 +612,7 @@ final class FLZBridge extends BridgeAbstract
             $statusRaw = getContents(self::LOGON_STATUS_URI, [
                 'Accept: application/json',
                 'Cookie: ' . $this->cookie,
-            ], $this->requestOptions());
+            ]);
             $status = Json::decode($statusRaw);
 
             if (is_array($status) === false || isset($status['code']) === false) {
@@ -641,7 +642,7 @@ final class FLZBridge extends BridgeAbstract
 
     private function postLogin(string $username, string $password): string
     {
-        $response = getContents(self::SSO_URI, [], [CURLOPT_FOLLOWLOCATION => false] + $this->requestOptions(), true);
+        $response = getContents(self::SSO_URI, [], [CURLOPT_FOLLOWLOCATION => false], true);
         if ($response instanceof Response === false) {
             throw new \Exception('Expected Response object');
         }
@@ -661,7 +662,7 @@ final class FLZBridge extends BridgeAbstract
                 'logon' => 'Anmeldung',
             ]),
             CURLOPT_FOLLOWLOCATION => false,
-        ] + $this->requestOptions(), true);
+        ], true);
 
         if ($response instanceof Response === false) {
             throw new \Exception('Expected Response object');
@@ -677,7 +678,7 @@ final class FLZBridge extends BridgeAbstract
                 break;
             }
 
-            $response = getContents($url, ['Cookie: ' . $jar], [CURLOPT_FOLLOWLOCATION => false] + $this->requestOptions(), true);
+            $response = getContents($url, ['Cookie: ' . $jar], [CURLOPT_FOLLOWLOCATION => false], true);
             if ($response instanceof Response === false) {
                 throw new \Exception('Expected Response object');
             }
@@ -744,17 +745,7 @@ final class FLZBridge extends BridgeAbstract
             $headers[] = 'Cookie: ' . $this->cookie;
         }
 
-        return getContents($url, $headers, $this->requestOptions());
-    }
-
-    /**
-     * @return array<int, mixed>
-     */
-    private function requestOptions(): array
-    {
-        $timeoutEnv = getenv('HTTP_TIMEOUT');
-        $timeout = $timeoutEnv !== false && $timeoutEnv !== '' ? (int) $timeoutEnv : 60;
-        return [CURLOPT_TIMEOUT => max(1, $timeout)];
+        return getContents($url, $headers);
     }
 
     private function isFlzHost(string $url): bool

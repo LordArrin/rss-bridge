@@ -6,6 +6,12 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function e;
+use function html_find_seo_metadata;
+use function strip_invisible_unicode;
+use function urljoin;
+
 final class GoodreadsBridge extends BridgeAbstract
 {
     public const NAME = 'Goodreads';
@@ -16,9 +22,13 @@ final class GoodreadsBridge extends BridgeAbstract
 
     public const CONTEXT_AUTHOR_BOOKS = 'Books by Author';
 
-    private const CSS = [
-        'img' => 'display: block; float: none; clear: both; max-width: 600px; width: auto; height: auto; margin: 16px 0; padding: 0;',
+    private const array CSS = [
+        'img' => 'display: block; float: none; clear: both; max-width: 400px; width: auto; height: auto; margin: 16px 0; padding: 0;',
     ];
+
+    private const int DESCRIPTION_CACHE_TTL = 604800;
+    private const string APCU_KEY_PREFIX = 'GoodreadsBridge_';
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
 
     public const PARAMETERS = [
         'Books by Author' => [
@@ -27,7 +37,7 @@ final class GoodreadsBridge extends BridgeAbstract
                 'type' => 'text',
                 'required' => true,
                 'title' => 'Should look somewhat like goodreads.com/author/show/',
-                'pattern' => '^(https:\/\/)?(www.)?goodreads\.com\/author\/show\/\d+\..*$',
+                'pattern' => '^(https:\/\/)?(www\.)?goodreads\.com\/author\/show\/\d+\..*$',
                 'exampleValue' => 'https://www.goodreads.com/author/show/38550.Brandon_Sanderson',
             ],
             'published_only' => [
@@ -37,8 +47,47 @@ final class GoodreadsBridge extends BridgeAbstract
                 'title' => 'If left unchecked, this will return unpublished books as well',
                 'defaultValue' => true,
             ],
+            'descriptions' => [
+                'name' => 'Fetch book descriptions',
+                'type' => 'checkbox',
+                'required' => false,
+                'title' => 'Loads each book page for its blurb (cached for 7 days)',
+                'defaultValue' => true,
+            ],
+        ],
+        'global' => [
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
         ],
     ];
+
+    private bool $fetchDescriptions = true;
+
+    public function collectData(): void
+    {
+        $context = $this->queriedContext;
+
+        if ($context !== self::CONTEXT_AUTHOR_BOOKS) {
+            throwServerException('Invalid context');
+        }
+
+        $authorUrl = $this->getInput('author_url') ?? '';
+        if (is_string($authorUrl) === false || $authorUrl === '') {
+            throwClientException('Author URL is required');
+        }
+
+        $this->fetchDescriptions = (bool) $this->getInput('descriptions');
+
+        $this->collectAuthorBooks($authorUrl);
+    }
 
     private function collectAuthorBooks(string $url): void
     {
@@ -51,7 +100,7 @@ final class GoodreadsBridge extends BridgeAbstract
         $authorSlug = $matches[1];
         $authorListUrl = 'https://www.goodreads.com/author/list/' . $authorSlug . '?sort=original_publication_year';
 
-        $html = getContents($authorListUrl);
+        $html = $this->fetchHtml($authorListUrl);
 
         if ($html === '') {
             throwServerException('Empty response from Goodreads author page');
@@ -97,39 +146,27 @@ final class GoodreadsBridge extends BridgeAbstract
 
             $title = trim($bookTitleNode->textContent ?? '');
             $href = $bookTitleNode->getAttribute('href') ?? '';
-
-            if ($href !== '' && str_starts_with($href, '/') === true) {
-                $href = rtrim(self::URI, '/') . $href;
+            if ($href !== '') {
+                $href = urljoin(self::URI, $href);
             }
 
             $authorNameNode = $row->querySelector('.authorName');
             $authorName = ($authorNameNode !== null) ? trim($authorNameNode->textContent ?? '') : '';
 
-            $coverSrc = '';
-            $bookCoverNode = $row->querySelector('.bookCover');
-            if ($bookCoverNode !== null) {
-                if ($bookCoverNode->localName === 'img') {
-                    $coverSrc = $bookCoverNode->getAttribute('data-src') ?? '';
-                    if ($coverSrc === '') {
-                        $coverSrc = $bookCoverNode->getAttribute('src') ?? '';
-                    }
-                } else {
-                    $imgNode = $bookCoverNode->querySelector('img');
-                    if ($imgNode !== null) {
-                        $coverSrc = $imgNode->getAttribute('data-src') ?? '';
-                        if ($coverSrc === '') {
-                            $coverSrc = $imgNode->getAttribute('src') ?? '';
-                        }
-                    }
-                }
-            }
-            $coverSrc = $this->normalizeImageUrl($coverSrc);
+            $coverSrc = $this->coverUrl($row);
 
             $content = '';
             if ($coverSrc !== '') {
-                $content .= '<a href="' . htmlspecialchars($href) . '">';
-                $content .= '<img src="' . htmlspecialchars($coverSrc) . '" style="' . self::CSS['img'] . '" alt="" />';
+                $content .= '<a href="' . e($href) . '">';
+                $content .= '<img src="' . e($coverSrc) . '" style="' . self::CSS['img'] . '" alt="" />';
                 $content .= '</a>';
+            }
+
+            if ($this->fetchDescriptions === true && $href !== '') {
+                $description = $this->bookDescription($href);
+                if ($description !== '') {
+                    $content .= '<div>' . $description . '</div>';
+                }
             }
 
             $item = [];
@@ -150,54 +187,114 @@ final class GoodreadsBridge extends BridgeAbstract
         }
     }
 
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return in_array($profile, ['cf'], true) === true ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function fetchHtml(string $url, int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url);
+        }
+
+        return getProtectedContents($url, $profile, ['cache_ttl' => $cacheTtl]);
+    }
+
+    private function coverUrl(\Dom\Element $row): string
+    {
+        $cover = $row->querySelector('.bookCover');
+        if ($cover === null) {
+            return '';
+        }
+        $img = $cover->localName === 'img' ? $cover : $cover->querySelector('img');
+        if ($img === null) {
+            return '';
+        }
+        $src = $img->getAttribute('data-src') ?? '';
+        if ($src === '') {
+            $src = $img->getAttribute('src') ?? '';
+        }
+        return $this->normalizeImageUrl($src);
+    }
+
     private function normalizeImageUrl(string $url): string
     {
         if ($url === '') {
             return '';
         }
-
-        $patterns = [
-            '/\._SX?\d+_/',
-            '/\._SY?\d+_/',
-            '/_SX?\d+_\./',
-            '/_SY?\d+_\./',
-            '/_S[X,Y]\d+_\./',
-            '/_U[X,Y]\d+_\./',
-            '/\._S[X,Y]\d+_/',
-            '/\._U[X,Y]\d+_/',
-            '/_S[XY]\d+_?/',
-            '/_U[XY]\d+_?/',
-        ];
-
-        $normalized = $url;
-        foreach ($patterns as $pattern) {
-            $result = preg_replace($pattern, '.', $normalized);
-            if (is_string($result) === false) {
-                $normalized = $url;
-                break;
-            }
-            $normalized = $result;
-        }
-
-        if (str_starts_with($normalized, '//') === true) {
-            $normalized = 'https:' . $normalized;
-        }
-
-        return $normalized;
+        $normalized = preg_replace('/\._[^\/]+_\.(jpe?g|png|gif|webp)/i', '._SX400_.$1', $url) ?? $url;
+        return urljoin(self::URI, $normalized);
     }
 
-    public function collectData(): void
+    private function bookDescription(string $bookUrl): string
     {
-        $context = $this->queriedContext;
-
-        if ($context === self::CONTEXT_AUTHOR_BOOKS) {
-            $authorUrl = $this->getInput('author_url') ?? '';
-            if (is_string($authorUrl) === false || $authorUrl === '') {
-                throwClientException('Author URL is required');
-            }
-            $this->collectAuthorBooks($authorUrl);
-        } else {
-            throwServerException('Invalid context');
+        $cacheKey = self::APCU_KEY_PREFIX . 'desc_' . md5($bookUrl);
+        $cached = apcu_fetch($cacheKey, $success);
+        if ($success === true && is_string($cached) === true) {
+            return $cached;
         }
+
+        $description = '';
+        try {
+            $dom = parseHtmlDocument($this->fetchHtml($bookUrl, self::DESCRIPTION_CACHE_TTL));
+            $description = $this->extractDescription($dom);
+        } catch (\Throwable $e) {
+            if ($this->logger !== null) {
+                $this->logger->warning('Goodreads description fetch failed for ' . $bookUrl . ': ' . $e->getMessage());
+            }
+        }
+
+        if ($description !== '') {
+            apcu_store($cacheKey, $description, self::DESCRIPTION_CACHE_TTL);
+        }
+        return $description;
+    }
+
+    private function extractDescription(\Dom\HTMLDocument $dom): string
+    {
+        $best = $this->longestNode($dom->querySelectorAll('div[data-testid="description"] .Formatted'));
+        if ($best !== null) {
+            return $this->cleanDescription($best->innerHTML);
+        }
+
+        $best = $this->longestNode($dom->querySelectorAll('#description span'));
+        if ($best !== null) {
+            return $this->cleanDescription($best->innerHTML);
+        }
+
+        $legacy = $dom->querySelector('#description');
+        if ($legacy !== null) {
+            return $this->cleanDescription($legacy->innerHTML);
+        }
+
+        $metadata = html_find_seo_metadata($dom);
+        $og = $metadata['content'] ?? '';
+        return is_string($og) === true ? $this->cleanDescription(e($og)) : '';
+    }
+
+    /**
+     * @param \Dom\NodeList<\Dom\Element> $nodes
+     */
+    private function longestNode(\Dom\NodeList $nodes): ?\Dom\Element
+    {
+        $best = null;
+        $bestLength = 0;
+        foreach ($nodes as $node) {
+            $length = mb_strlen(trim($node->textContent ?? ''));
+            if ($length > $bestLength) {
+                $bestLength = $length;
+                $best = $node;
+            }
+        }
+        return $best;
+    }
+
+    private function cleanDescription(string $html): string
+    {
+        return trim(strip_invisible_unicode(break_annoying_html_tags($html)));
     }
 }

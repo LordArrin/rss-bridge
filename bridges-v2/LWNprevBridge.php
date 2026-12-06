@@ -23,7 +23,7 @@ final class LWNprevBridge extends BridgeAbstract
 
     private function jumpToNextTag(?\Dom\Node $node): ?\Dom\Node
     {
-        while ($node !== null && $node->nodeType === XML_TEXT_NODE) {
+        while ($node instanceof \Dom\Text) {
             $nextNode = $node->nextSibling;
             if ($nextNode === null) {
                 break;
@@ -35,7 +35,7 @@ final class LWNprevBridge extends BridgeAbstract
 
     private function jumpToPreviousTag(?\Dom\Node $node): ?\Dom\Node
     {
-        while ($node !== null && $node->nodeType === XML_TEXT_NODE) {
+        while ($node instanceof \Dom\Text) {
             $previousNode = $node->previousSibling;
             if ($previousNode === null) {
                 break;
@@ -55,7 +55,7 @@ final class LWNprevBridge extends BridgeAbstract
         $contents = explode('<b>Page editor</b>', $content);
 
         foreach ($contents as $contentPart) {
-            if (strpos($contentPart, '<html>') === false) {
+            if (str_contains($contentPart, '<html>') === false) {
                 $contentPart = <<<EOD
 <!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
 <html><head><title>LWN</title></head><body>{$contentPart}</body></html>
@@ -83,9 +83,9 @@ EOD;
                 }
             }
 
-            if (strpos($contentPart, 'Cat1HL') === false) {
+            if (str_contains($contentPart, 'Cat1HL') === false) {
                 $items = $this->getFeatureContents($html);
-            } elseif (strpos($contentPart, 'Cat3HL') === false) {
+            } elseif (str_contains($contentPart, 'Cat3HL') === false) {
                 $items = $this->getBriefItems($html);
             } else {
                 $items = $this->getAnnouncements($html);
@@ -131,9 +131,7 @@ EOD;
             }
         }
 
-        if ($node->parentNode !== null) {
-            $node->parentNode->removeChild($node);
-        }
+        $node->remove();
 
         return ['author' => $author, 'timestamp' => $timestamp];
     }
@@ -169,7 +167,7 @@ EOD;
             if ($node === null) {
                 $contentEnd = true;
             } else {
-                $isTextNode = $node->nodeType === XML_TEXT_NODE;
+                $isTextNode = $node instanceof \Dom\Text;
                 $isEndTag = false;
 
                 if ($isTextNode === false && $node instanceof \Dom\Element) {
@@ -188,7 +186,8 @@ EOD;
                 } elseif ($ownerDocument instanceof \Dom\HTMLDocument) {
                     $content .= $ownerDocument->saveHtml($node);
                 } else {
-                    $content .= $node->C14N();
+                    $canonical = $node->C14N();
+                    $content .= is_string($canonical) === true ? $canonical : '';
                 }
             }
         }
@@ -235,17 +234,9 @@ EOD;
 
             $img->setAttribute('style', $newStyle);
 
-            if ($img->parentNode !== null) {
-                $clearDiv = $doc->createElement('div');
-                $clearDiv->setAttribute('style', 'clear: both; height: 10px;');
-                $nextSibling = $img->nextSibling;
-
-                if ($nextSibling !== null) {
-                    $img->parentNode->insertBefore($clearDiv, $nextSibling);
-                } else {
-                    $img->parentNode->appendChild($clearDiv);
-                }
-            }
+            $clearDiv = $doc->createElement('div');
+            $clearDiv->setAttribute('style', 'clear: both; height: 10px;');
+            $img->after($clearDiv);
         }
     }
 
@@ -260,29 +251,25 @@ EOD;
                 continue;
             }
 
-            $parent = $link->parentNode;
+            $parent = $link->parentElement;
             while ($parent !== null) {
-                if ($parent instanceof \Dom\Element) {
-                    if ($parent->localName === 'body') {
-                        break;
-                    }
-                    if ($parent->localName === 'p' || $parent->localName === 'div') {
-                        $toRemove[] = $parent;
-                        break;
-                    }
+                if ($parent->localName === 'body') {
+                    break;
                 }
-                $parent = $parent->parentNode;
+                if ($parent->localName === 'p' || $parent->localName === 'div') {
+                    $toRemove[] = $parent;
+                    break;
+                }
+                $parent = $parent->parentElement;
             }
 
-            if ($parent === null || ($parent instanceof \Dom\Element && $parent->localName === 'body')) {
+            if ($parent === null || $parent->localName === 'body') {
                 $toRemove[] = $link;
             }
         }
 
         foreach ($toRemove as $node) {
-            if ($node->parentNode !== null) {
-                $node->parentNode->removeChild($node);
-            }
+            $node->remove();
         }
     }
 
@@ -414,7 +401,7 @@ EOD;
                 if ($node === null) {
                     $contentEnd = true;
                 } else {
-                    $isTextNode = $node->nodeType === XML_TEXT_NODE;
+                    $isTextNode = $node instanceof \Dom\Text;
                     $isEndTag = false;
 
                     if ($isTextNode === false && $node instanceof \Dom\Element) {
@@ -429,7 +416,8 @@ EOD;
                     } elseif ($ownerDocument instanceof \Dom\HTMLDocument) {
                         $content .= $ownerDocument->saveHtml($node);
                     } else {
-                        $content .= $node->C14N();
+                        $canonical = $node->C14N();
+                        $content .= is_string($canonical) === true ? $canonical : '';
                     }
                 }
             }

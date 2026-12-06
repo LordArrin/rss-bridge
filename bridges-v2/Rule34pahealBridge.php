@@ -6,6 +6,9 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
+use function urljoin;
+
 final class Rule34pahealBridge extends BridgeAbstract
 {
     public const NAME = 'Rule34paheal';
@@ -14,13 +17,15 @@ final class Rule34pahealBridge extends BridgeAbstract
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 3600;
 
+    private const string THUMB_SELECTOR = '.shm-thumb';
+    private const string THUMB_LINK_SELECTOR = '.shm-thumb-link';
+    private const string POST_ID_ATTRIBUTE = 'data-post-id';
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int DEFAULT_LIMIT = 10;
+    private const array SKIPPED_TAGS = ['animated'];
+
     public const PARAMETERS = [
         '' => [
-            'p' => [
-                'name' => 'Page',
-                'type' => 'number',
-                'defaultValue' => 1,
-            ],
             't' => [
                 'name' => 'Tags',
                 'type' => 'text',
@@ -31,7 +36,7 @@ final class Rule34pahealBridge extends BridgeAbstract
             'limit' => [
                 'name' => 'Posts limit',
                 'type' => 'number',
-                'defaultValue' => 10,
+                'defaultValue' => self::DEFAULT_LIMIT,
                 'title' => 'Maximum number of posts to return',
             ],
             'hide_categories' => [
@@ -40,51 +45,116 @@ final class Rule34pahealBridge extends BridgeAbstract
                 'defaultValue' => false,
                 'title' => 'Do not include tags as RSS categories',
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
         ],
     ];
 
-    private const PATHTODATA = '.shm-thumb';
-    private const IDATTRIBUTE = 'data-post-id';
+    public function getName(): string
+    {
+        $tags = $this->normalizeTags((string) $this->getInput('t'));
+
+        return $tags !== '' ? $tags : parent::getName();
+    }
 
     public function collectData(): void
     {
         $url = $this->getFullURI();
-        $html = getContents($url);
+        $html = $this->fetchHtml($url);
         if ($html === '') {
             throwServerException(sprintf('Failed to fetch %s', $url));
         }
 
         $dom = parseHtmlDocument($html);
 
-        $limit = (int)($this->getInput('limit') ?? 10);
+        $limit = (int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT);
         if ($limit <= 0) {
-            $limit = 10;
+            $limit = self::DEFAULT_LIMIT;
         }
 
-        $hideCategories = $this->getInput('hide_categories') === true;
-
-        $elements = $dom->querySelectorAll(self::PATHTODATA);
+        $hideCategories = (bool) $this->getInput('hide_categories');
         $count = 0;
 
-        foreach ($elements as $element) {
+        foreach ($dom->querySelectorAll(self::THUMB_SELECTOR) as $element) {
             if ($count >= $limit) {
                 break;
             }
 
-            $item = $this->getItemFromElement($element, $hideCategories);
-            if ($item !== null) {
-                $this->items[] = $item;
-                $count++;
+            $tags = array_values(array_filter(
+                explode(' ', $element->getAttribute('data-tags') ?? ''),
+                static fn(string $tag): bool => $tag !== ''
+            ));
+
+            if ($this->hasSkippedTag(...$tags) === true) {
+                continue;
             }
+
+            $postId = $this->postId($element);
+            $postUri = $this->postUri($element);
+            $thumbUri = $this->thumbUri($element);
+
+            if ($postId === 0 || $postUri === '' || $thumbUri === '') {
+                continue;
+            }
+
+            $item = [
+                'uri' => $postUri,
+                'timestamp' => time(),
+                'title' => 'Image ' . $postId,
+                'content' => '<a href="' . e($postUri) . '"><img src="' . e($thumbUri) . '" /></a>',
+                'uid' => 'rule34paheal-' . $postId,
+            ];
+
+            if ($hideCategories === false && $tags !== []) {
+                $item['categories'] = $tags;
+            }
+
+            $this->items[] = $item;
+            $count++;
         }
     }
 
     private function getFullURI(): string
     {
-        $page = (int)($this->getInput('p') ?? 1);
-        $tags = $this->normalizeTags((string)($this->getInput('t') ?? ''));
+        $tags = $this->normalizeTags((string) $this->getInput('t'));
 
-        return self::URI . 'post/list/' . rawurlencode($tags) . '/' . $page;
+        return self::URI . 'post/list/' . rawurlencode($tags) . '/1';
+    }
+
+    private function hasSkippedTag(string ...$tags): bool
+    {
+        foreach ($tags as $tag) {
+            if (in_array(mb_strtolower($tag, 'UTF-8'), self::SKIPPED_TAGS, true) === true) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return in_array($profile, ['cf'], true) === true ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function fetchHtml(string $url): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url);
+        }
+
+        return getProtectedContents($url, $profile, ['cache_ttl' => self::CACHE_TIMEOUT]);
     }
 
     private function normalizeTags(string $input): string
@@ -110,101 +180,34 @@ final class Rule34pahealBridge extends BridgeAbstract
         return implode(' ', $tags);
     }
 
-    /**
-     * @return array{uri: string, timestamp: int, title: string, content: string, uid: string, categories?: list<string>}|null
-     */
-    private function getItemFromElement(\Dom\Element $element, bool $hideCategories): ?array
+    private function postId(\Dom\Element $element): int
     {
-        $titleLink = $element->querySelector('.shm-thumb-link');
-        if ($titleLink === null) {
-            return null;
-        }
+        $digits = preg_replace('/[^0-9]/', '', $element->getAttribute(self::POST_ID_ATTRIBUTE) ?? '') ?? '';
 
-        $postHref = $titleLink->getAttribute('href') ?? '';
-        if ($postHref === '') {
-            return null;
-        }
-
-        $idAttr = $element->getAttribute(self::IDATTRIBUTE) ?? '';
-        $postId = (int)preg_replace('/[^0-9]/', '', $idAttr);
-        if ($postId === 0) {
-            return null;
-        }
-
-        $allLinks = $element->querySelectorAll('a');
-        $linksArray = iterator_to_array($allLinks);
-        if (count($linksArray) < 2) {
-            return null;
-        }
-
-        $thumbnailHref = $linksArray[1]->getAttribute('href') ?? '';
-        $thumbnailUri = $this->makeAbsoluteUrl($thumbnailHref);
-        if ($thumbnailUri === '') {
-            return null;
-        }
-
-        $postUri = $this->makeAbsoluteUrl($postHref);
-        if ($postUri === '') {
-            return null;
-        }
-
-        $dataTags = $element->getAttribute('data-tags') ?? '';
-        $categories = array_values(array_filter(
-            explode(' ', $dataTags),
-            fn(string $v): bool => $v !== ''
-        ));
-
-        $title = 'Image ' . $postId;
-
-        $escapedUri = htmlspecialchars($postUri, ENT_QUOTES, 'UTF-8');
-        $escapedThumbnail = htmlspecialchars($thumbnailUri, ENT_QUOTES, 'UTF-8');
-
-        $content = '<a href="' . $escapedUri . '"><img src="' . $escapedThumbnail . '" /></a>';
-
-        $item = [
-            'uri' => $postUri,
-            'timestamp' => time(),
-            'title' => $title,
-            'content' => $content,
-            'uid' => 'rule34paheal-' . $postId,
-        ];
-
-        if ($hideCategories === false && $categories !== []) {
-            $item['categories'] = $categories;
-        }
-
-        return $item;
+        return (int) $digits;
     }
 
-    private function makeAbsoluteUrl(string $url): string
+    private function postUri(\Dom\Element $element): string
     {
-        if ($url === '') {
+        $href = $element->querySelector(self::THUMB_LINK_SELECTOR)?->getAttribute('href') ?? '';
+
+        return $href !== '' ? urljoin(self::URI, $href) : '';
+    }
+
+    private function thumbUri(\Dom\Element $element): string
+    {
+        $links = $element->querySelectorAll('a');
+        if ($links->length < 2) {
             return '';
         }
 
-        if (str_starts_with($url, 'http://') === true || str_starts_with($url, 'https://') === true) {
-            return $url;
+        $link = $links->item(1);
+        if ($link instanceof \Dom\Element === false) {
+            return '';
         }
 
-        if (str_starts_with($url, '//') === true) {
-            return 'https:' . $url;
-        }
+        $href = $link->getAttribute('href') ?? '';
 
-        $base = rtrim(self::URI, '/');
-
-        if (str_starts_with($url, '/') === true) {
-            return $base . $url;
-        }
-
-        return $base . '/' . $url;
-    }
-
-    public function getName(): string
-    {
-        $tags = $this->normalizeTags((string)($this->getInput('t') ?? ''));
-        if ($tags !== '') {
-            return $tags;
-        }
-        return parent::getName();
+        return $href !== '' ? urljoin(self::URI, $href) : '';
     }
 }

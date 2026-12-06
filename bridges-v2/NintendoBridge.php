@@ -13,7 +13,8 @@ final class NintendoBridge extends BridgeAbstract
     public const DESCRIPTION = 'Returns app updates from Nintendo website';
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
-    public const ICON = 'https://www.nintendo.com/eu/media/images/01_website_elements/icons/favicon.ico';
+
+    private const string ICON = 'https://www.nintendo.com/eu/media/images/01_website_elements/icons/favicon.ico';
 
     public const PARAMETERS = [
         '' => [
@@ -63,7 +64,7 @@ final class NintendoBridge extends BridgeAbstract
         ],
     ];
 
-    private const FEED_SOURCE_URL = [
+    private const array FEED_SOURCE_URL = [
         'mk8d' => [
             'de' => 'Support/Nintendo-Switch/Spiele-Updates/Das-Aktualisieren-von-Mario-Kart-8-Deluxe-1482895.html',
             'es' => 'Ayuda/Nintendo-Switch/Actualizaciones-de-juegos/Como-actualizar-Mario-Kart-8-Deluxe-1482895.html',
@@ -179,7 +180,7 @@ final class NintendoBridge extends BridgeAbstract
         ],
     ];
 
-    private const COUNTRY_LOCALE = [
+    private const array COUNTRY_LOCALE = [
         'be/nl' => 'nl-be',
         'be/fr' => 'fr-be',
         'de' => 'de-de',
@@ -195,11 +196,11 @@ final class NintendoBridge extends BridgeAbstract
         'co.uk' => 'en-gb',
     ];
 
-    private const LOCALE_FALLBACK = [
+    private const array LOCALE_FALLBACK = [
         'tlozss' => ['de-ch' => 'de-de'],
     ];
 
-    private const MONTH_NAMES = [
+    private const array MONTH_NAMES = [
         'januari' => 'January', 'februari' => 'February', 'maart' => 'March',
         'april' => 'April', 'mei' => 'May', 'juni' => 'June',
         'juli' => 'July', 'augustus' => 'August', 'september' => 'September',

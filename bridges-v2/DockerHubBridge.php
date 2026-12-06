@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
+use RSSBridge\Utils\Json;
 use RSSBridge\Utils\Url;
+
+use function e;
+use function matches_keyword_rules;
 
 final class DockerHubBridge extends BridgeAbstract
 {
@@ -29,12 +33,6 @@ final class DockerHubBridge extends BridgeAbstract
                 'required' => true,
                 'exampleValue' => 'rss-bridge',
             ],
-            'filter' => [
-                'name' => 'Filter tag',
-                'type' => 'text',
-                'required' => false,
-                'exampleValue' => 'latest',
-            ],
         ],
         'Official Image' => [
             'repo' => [
@@ -43,35 +41,46 @@ final class DockerHubBridge extends BridgeAbstract
                 'required' => true,
                 'exampleValue' => 'postgres',
             ],
+        ],
+        'global' => [
             'filter' => [
-                'name' => 'Filter tag',
+                'name' => 'Filter tags',
                 'type' => 'text',
                 'required' => false,
-                'exampleValue' => 'alpine3.17',
+                'exampleValue' => '15.*-alpine*, -rc*',
+                'title' => 'Comma = OR, + = AND, * = wildcard, leading - = exclude, \ escapes. Plain text matches as a substring and is applied server-side. Wildcard rules scan the 300 newest tags. Empty = all tags',
+            ],
+            'limit' => [
+                'name' => 'Limit',
+                'type' => 'number',
+                'defaultValue' => self::DEFAULT_LIMIT,
+                'title' => 'Maximum number of tags to return (max 100)',
             ],
         ],
     ];
 
-    private const API_URL = 'https://hub.docker.com/v2/repositories/';
-    private const IMAGE_URL_REGEX = '/hub\.docker\.com\/r\/([\w]+)\/([\w-]+)\/?/';
-    private const OFFICIAL_IMAGE_URL_REGEX = '/hub\.docker\.com\/_\/([\w-]+)\/?/';
+    private const string API_URL = 'https://hub.docker.com/v2/repositories/';
+    private const string IMAGE_URL_REGEX = '/hub\.docker\.com\/r\/([\w]+)\/([\w-]+)\/?/';
+    private const string OFFICIAL_IMAGE_URL_REGEX = '/hub\.docker\.com\/_\/([\w-]+)\/?/';
 
-    private const CSS = [
+    private const int PAGE_SIZE = 100;
+    private const int DEFAULT_LIMIT = 25;
+    private const int MAX_LIMIT = 100;
+    private const int FILTER_PAGES = 3;
+
+    private const array FILTER_METACHARS = ['*', '+', ',', '\\'];
+
+    private const array CSS = [
         'table' => 'width: 400px; border-collapse: collapse; margin: 10px 0;',
         'header' => 'text-align: left; border: 2px solid #ccc; padding: 6px 10px;',
         'cell' => 'border: 1px solid #ccc; padding: 6px 10px;',
     ];
 
     /**
-     * @param string $url
      * @return array<string, mixed>|null
      */
-    public function detectParameters($url): ?array
+    public function detectParameters(string $url): ?array
     {
-        if (is_string($url) === false) {
-            return null;
-        }
-
         if (preg_match(self::IMAGE_URL_REGEX, $url, $matches) === 1) {
             return [
                 'context' => 'User Submitted Image',
@@ -92,44 +101,78 @@ final class DockerHubBridge extends BridgeAbstract
 
     public function collectData(): void
     {
-        $json = (string) getContents($this->getApiUrl());
-        $data = json_decode($json, false);
+        $limit = max(1, min(self::MAX_LIMIT, (int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT)));
+        $filter = trim((string) $this->getInput('filter'));
+        $serverFilter = $this->serverFilter($filter);
+        $pages = $filter !== '' ? self::FILTER_PAGES : 1;
 
-        if (is_object($data) === false || isset($data->results) === false || is_array($data->results) === false) {
-            return;
-        }
+        $records = [];
 
-        foreach ($data->results as $result) {
-            if (is_object($result) === false) {
-                continue;
+        for ($page = 1; $page <= $pages; $page++) {
+            $results = $this->fetchPage($page, $serverFilter);
+            if (is_array($results) === false || $results === []) {
+                break;
             }
 
-            $item = [];
-            $item['title'] = (string) ($result->name ?? '');
-            $item['uid'] = (string) ($result->id ?? '');
-            $item['uri'] = $this->getTagUrl((string) ($result->name ?? ''));
+            foreach ($results as $result) {
+                if (is_object($result) === false) {
+                    continue;
+                }
 
-            $authorName = null;
-            if (isset($result->last_updater_username) === true) {
-                $authorName = (string) $result->last_updater_username;
-            }
-            $item['author'] = $authorName;
+                $name = (string) ($result->name ?? '');
+                if ($name === '') {
+                    continue;
+                }
+                if ($filter !== '' && matches_keyword_rules($name, $filter) === false) {
+                    continue;
+                }
 
-            $item['timestamp'] = $result->tag_last_pushed ?? null;
+                $id = (string) ($result->id ?? '');
+                $author = isset($result->last_updater_username) === true ? (string) $result->last_updater_username : null;
 
-            $lastPushed = '';
-            if (isset($result->tag_last_pushed) === true) {
-                $parsedTime = strtotime((string)$result->tag_last_pushed);
-                if ($parsedTime !== false) {
-                    $lastPushed = date('Y-m-d H:i:s', $parsedTime);
+                $timestamp = 0;
+                $lastPushed = '';
+                if (isset($result->tag_last_pushed) === true) {
+                    $parsedTime = strtotime((string) $result->tag_last_pushed);
+                    if ($parsedTime !== false) {
+                        $timestamp = $parsedTime;
+                        $lastPushed = gmdate('Y-m-d H:i:s', $parsedTime) . ' UTC';
+                    }
+                }
+
+                $records[] = [
+                    'name' => $name,
+                    'uid' => $id !== '' ? $id : $this->getRepo() . ':' . $name,
+                    'author' => $author,
+                    'pushed' => $lastPushed,
+                    'timestamp' => $timestamp,
+                    'images' => $this->getImagesTable($result),
+                ];
+
+                if (count($records) >= $limit) {
+                    break 2;
                 }
             }
 
-            $item['content'] = $this->buildItemContent(
-                (string)($result->name ?? ''),
-                $lastPushed,
-                $result
-            );
+            if (count($results) < self::PAGE_SIZE) {
+                break;
+            }
+        }
+
+        usort($records, static fn($a, $b): int => $b['timestamp'] <=> $a['timestamp']);
+
+        foreach ($records as $record) {
+            $item = [
+                'title' => $record['name'],
+                'uid' => $record['uid'],
+                'uri' => $this->getTagUrl($record['name']),
+                'author' => $record['author'],
+                'content' => $this->buildItemContent($record['name'], $record['pushed'], $record['images']),
+            ];
+
+            if ($record['timestamp'] > 0) {
+                $item['timestamp'] = $record['timestamp'];
+            }
 
             $this->items[] = $item;
         }
@@ -137,19 +180,11 @@ final class DockerHubBridge extends BridgeAbstract
 
     public function getURI(): string
     {
-        $uri = parent::getURI();
-        $filter = $this->getInput('filter');
+        $uri = $this->getWebUrl();
+        $serverFilter = $this->serverFilter(trim((string) $this->getInput('filter')));
 
-        if ($this->queriedContext === 'Official Image') {
-            $uri = self::URI . '/_/' . $this->getRepo();
-        }
-
-        if ($this->queriedContext === 'User Submitted Image') {
-            $uri = self::URI . '/r/' . $this->getRepo();
-        }
-
-        if ($filter !== null && $filter !== '') {
-            $uri .= '/tags/?&page=1&name=' . rawurlencode((string)$filter);
+        if ($serverFilter !== '') {
+            $uri .= '/tags?page=1&name=' . rawurlencode($serverFilter);
         }
 
         return $uri;
@@ -157,136 +192,174 @@ final class DockerHubBridge extends BridgeAbstract
 
     public function getName(): string
     {
-        $repo = $this->getInput('repo');
-        if ($repo === null || $repo === '') {
+        if ((string) $this->getInput('repo') === '') {
             return parent::getName();
         }
 
         $name = $this->getRepo();
-        $filter = $this->getInput('filter');
+        $filter = trim((string) $this->getInput('filter'));
 
-        if ($filter !== null && $filter !== '') {
-            $name .= ':' . (string)$filter;
+        if ($filter !== '') {
+            $name .= ' [' . $filter . ']';
         }
 
         return $name . ' - Docker Hub';
     }
 
-    private function buildItemContent(string $tagName, string $lastPushed, object $result): string
+    private function serverFilter(string $filter): string
     {
-        $content = '<strong>Tag</strong><br>';
-        $content .= '<p>' . e($tagName) . '</p>';
-        $content .= '<strong>Last pushed</strong><br>';
-        $content .= '<p>' . e($lastPushed) . '</p>';
-        $content .= '<strong>Images</strong><br>';
-        $content .= $this->getImagesTable($result);
+        if ($filter === '' || str_starts_with($filter, '-') === true) {
+            return '';
+        }
 
-        return $content;
+        foreach (self::FILTER_METACHARS as $meta) {
+            if (str_contains($filter, $meta) === true) {
+                return '';
+            }
+        }
+
+        return $filter;
+    }
+
+    private function fetchPage(int $page, string $serverFilter): mixed
+    {
+        $url = sprintf('%s%s/tags/?page_size=%d&page=%d', self::API_URL, $this->getNamespace(), self::PAGE_SIZE, $page);
+
+        if ($serverFilter !== '') {
+            $url .= '&name=' . rawurlencode($serverFilter);
+        }
+
+        try {
+            $data = Json::decode(getContents($url), false);
+        } catch (\JsonException $e) {
+            throwServerException('Failed to decode Docker Hub API response: ' . $e->getMessage());
+        }
+
+        if (is_object($data) === false || isset($data->results) === false || is_array($data->results) === false) {
+            throwServerException('Unexpected Docker Hub API response: no tag list returned.');
+        }
+
+        return $data->results;
+    }
+
+    private function buildItemContent(string $tagName, string $lastPushed, string $imagesHtml): string
+    {
+        return sprintf(
+            '<strong>Tag</strong><br><p>%s</p><strong>Last pushed</strong><br><p>%s</p><strong>Images</strong><br>%s',
+            e($tagName),
+            e($lastPushed),
+            $imagesHtml
+        );
     }
 
     private function getRepo(): string
     {
         if ($this->queriedContext === 'Official Image') {
-            return (string)$this->getInput('repo');
+            return (string) $this->getInput('repo');
         }
 
-        $user = (string)$this->getInput('user');
-        $repo = (string)$this->getInput('repo');
-
-        return $user . '/' . $repo;
+        return (string) $this->getInput('user') . '/' . (string) $this->getInput('repo');
     }
 
-    private function getApiUrl(): string
+    private function getNamespace(): string
     {
-        $url = '';
-
         if ($this->queriedContext === 'Official Image') {
-            $url = self::API_URL . 'library/' . $this->getRepo() . '/tags/?page_size=25&page=1';
+            return sprintf('library/%s', (string) $this->getInput('repo'));
         }
 
         if ($this->queriedContext === 'User Submitted Image') {
-            $url = self::API_URL . $this->getRepo() . '/tags/?page_size=25&page=1';
+            return $this->getRepo();
         }
 
-        $filter = $this->getInput('filter');
-        if ($filter !== null && $filter !== '') {
-            $url .= '&name=' . rawurlencode((string)$filter);
+        throwClientException('Invalid context');
+    }
+
+    private function getWebUrl(): string
+    {
+        if ($this->queriedContext === 'Official Image') {
+            return sprintf('%s/_/%s', self::URI, (string) $this->getInput('repo'));
         }
 
-        return $url;
+        if ($this->queriedContext === 'User Submitted Image') {
+            return sprintf('%s/r/%s', self::URI, $this->getRepo());
+        }
+
+        return parent::getURI();
     }
 
     private function getLayerUrl(string $name, string $digest): string
     {
-        if ($this->queriedContext === 'Official Image') {
-            return self::URI . '/layers/' . $this->getRepo() . '/library/' .
-                $this->getRepo() . '/' . rawurlencode($name) . '/images/' . rawurlencode($digest);
-        }
-
-        return self::URI . '/layers/' . $this->getRepo() . '/' .
-            rawurlencode($name) . '/images/' . rawurlencode($digest);
+        return sprintf(
+            '%s/layers/%s/%s/images/%s',
+            self::URI,
+            $this->getNamespace(),
+            rawurlencode($name),
+            rawurlencode(str_replace(':', '-', $digest))
+        );
     }
 
     private function getTagUrl(string $name): string
     {
-        $url = '';
-
-        if ($this->queriedContext === 'Official Image') {
-            $url = self::URI . '/_/' . $this->getRepo();
-        }
-
-        if ($this->queriedContext === 'User Submitted Image') {
-            $url = self::URI . '/r/' . $this->getRepo();
-        }
-
-        return $url . '/tags/?&name=' . rawurlencode($name);
+        return sprintf('%s/tags?name=%s', $this->getWebUrl(), rawurlencode($name));
     }
 
     private function getImagesTable(object $result): string
     {
-        $rows = '';
-
-        if (isset($result->images) === false || is_array($result->images) === false) {
+        $images = $result->images ?? null;
+        if (is_array($images) === false) {
             return '<p>No images available</p>';
         }
 
-        foreach ($result->images as $image) {
+        $name = (string) ($result->name ?? '');
+        $rows = [];
+
+        foreach ($images as $image) {
             if (is_object($image) === false) {
                 continue;
             }
 
-            $name = (string)($result->name ?? '');
-            $digest = (string)($image->digest ?? '');
-            $os = (string)($image->os ?? '');
-            $architecture = (string)($image->architecture ?? '');
-            $size = (int)($image->size ?? 0);
+            $os = (string) ($image->os ?? '');
+            $architecture = (string) ($image->architecture ?? '');
 
-            $layersUrl = $this->getLayerUrl($name, $digest);
-            $shortId = $this->getShortDigestId($digest);
+            if ($os === 'unknown' && $architecture === 'unknown') {
+                continue;
+            }
 
-            $rows .= '<tr>';
-            $rows .= '<td style="' . self::CSS['cell'] . '">';
-            $rows .= '<a href="' . e($layersUrl) . '">' . e($shortId) . '</a>';
-            $rows .= '</td>';
-            $rows .= '<td style="' . self::CSS['cell'] . '">' . e($os) . '/' . e($architecture) . '</td>';
-            $rows .= '<td style="' . self::CSS['cell'] . '">' . e(Url::formatBytes($size)) . '</td>';
-            $rows .= '</tr>';
+            $digest = (string) ($image->digest ?? '');
+            $variant = (string) ($image->variant ?? '');
+            $size = (int) ($image->size ?? 0);
+
+            $platform = $architecture . ($variant !== '' ? '/' . $variant : '');
+            if ($os !== '') {
+                $platform = $os . '/' . $platform;
+            }
+
+            $rows[$platform . '|' . $digest] = sprintf(
+                '<tr><td style="%s"><a href="%s">%s</a></td><td style="%s">%s</td><td style="%s">%s</td></tr>',
+                self::CSS['cell'],
+                e($this->getLayerUrl($name, $digest)),
+                e($this->getShortDigestId($digest)),
+                self::CSS['cell'],
+                e($platform),
+                self::CSS['cell'],
+                e(Url::formatBytes($size))
+            );
         }
 
-        $html = '<table style="' . self::CSS['table'] . '">';
-        $html .= '<thead>';
-        $html .= '<tr>';
-        $html .= '<th style="' . self::CSS['header'] . '">Digest</th>';
-        $html .= '<th style="' . self::CSS['header'] . '">OS/architecture</th>';
-        $html .= '<th style="' . self::CSS['header'] . '">Compressed Size</th>';
-        $html .= '</tr>';
-        $html .= '</thead>';
-        $html .= '<tbody>';
-        $html .= $rows;
-        $html .= '</tbody>';
-        $html .= '</table>';
+        if ($rows === []) {
+            return '<p>No images available</p>';
+        }
 
-        return $html;
+        ksort($rows);
+
+        return sprintf(
+            '<table style="%s"><thead><tr><th style="%s">Digest</th><th style="%s">OS/architecture</th><th style="%s">Compressed Size</th></tr></thead><tbody>%s</tbody></table>',
+            self::CSS['table'],
+            self::CSS['header'],
+            self::CSS['header'],
+            self::CSS['header'],
+            implode('', $rows)
+        );
     }
 
     private function getShortDigestId(string $digest): string

@@ -12,7 +12,6 @@ final class ABCNewsBridge extends BridgeAbstract
     public const URI = 'https://www.abc.net.au';
     public const DESCRIPTION = 'Topics of the Australian Broadcasting Corporation';
     public const MAINTAINER = 'No maintainer';
-
     public const CACHE_TIMEOUT = 3600;
 
     public const PARAMETERS = [

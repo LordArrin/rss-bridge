@@ -6,6 +6,9 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
+use function urljoin;
+
 final class AlpinePackagesBridge extends BridgeAbstract
 {
     public const NAME = 'Alpine Packages';
@@ -14,6 +17,12 @@ final class AlpinePackagesBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
+    private const array CSS = [
+        'table' => 'border-collapse: collapse; border: 1px solid #ccc;',
+        'th' => 'text-align: left; padding: 5px 10px 5px 5px; border: 1px solid #ccc;',
+        'td' => 'padding: 5px; border: 1px solid #ccc;',
+    ];
+
     public const PARAMETERS = [
         '' => [
             'package' => [
@@ -21,14 +30,14 @@ final class AlpinePackagesBridge extends BridgeAbstract
                 'name' => 'Package Name',
                 'required' => true,
                 'exampleValue' => 'curl',
-                'title' => 'Name of the package. Use * and ? as wildcards. For example: curl-dev, curl-* or curl-???.'
+                'title' => 'Name of the package. Use * and ? as wildcards. For example: curl-dev, curl-* or curl-???.',
             ],
             'branch' => [
                 'type' => 'text',
                 'name' => 'Package branch',
                 'required' => true,
                 'exampleValue' => 'v3.24',
-                'title' => 'Name of the branch. For example: edge, v3.24, v3.23, etc.'
+                'title' => 'Name of the branch. For example: edge, v3.24, v3.23, etc.',
             ],
             'repository' => [
                 'type' => 'list',
@@ -37,9 +46,9 @@ final class AlpinePackagesBridge extends BridgeAbstract
                     'All' => 'all',
                     'Community' => 'community',
                     'Main' => 'main',
-                    'Testing' => 'testing'
+                    'Testing' => 'testing',
                 ],
-                'defaultValue' => 'all'
+                'defaultValue' => 'all',
             ],
             'architecture' => [
                 'type' => 'list',
@@ -54,243 +63,157 @@ final class AlpinePackagesBridge extends BridgeAbstract
                     'riscv64' => 'riscv64',
                     's390x' => 's390x',
                     'x86' => 'x86',
-                    'x86_64' => 'x86_64'
+                    'x86_64' => 'x86_64',
                 ],
-                'defaultValue' => 'x86_64'
-            ]
-        ]
+                'defaultValue' => 'x86_64',
+            ],
+        ],
     ];
 
     public function getURI(): string
     {
-        $package = $this->getInput('package');
-        $branch = $this->getInput('branch');
-        $repository = $this->getInput('repository');
-        $architecture = $this->getInput('architecture');
+        $package = strtolower(trim((string) $this->getInput('package')));
+        $branch = strtolower(trim((string) $this->getInput('branch')));
 
-        $isPackageString = is_string($package);
-        $isPackageNotEmpty = ($package !== '');
-        $isBranchString = is_string($branch);
-        $isBranchNotEmpty = ($branch !== '');
-
-        if ($isPackageString === true && $isPackageNotEmpty === true && $isBranchString === true && $isBranchNotEmpty === true) {
-            $packageEncoded = urlencode(strtolower(trim($package)));
-            $branchClean = strtolower(trim($branch));
-
-            $isRepoString = is_string($repository);
-            $repositoryStr = ($isRepoString === true) ? strtolower($repository) : 'all';
-            $repoParam = ($repositoryStr === 'all') ? '' : $repositoryStr;
-
-            $isArchString = is_string($architecture);
-            $architectureStr = ($isArchString === true) ? strtolower(trim($architecture)) : 'all';
-            $archParam = ($architectureStr === 'all') ? '' : $architectureStr;
-
-            return self::URI . '/packages?name=' . $packageEncoded . '&branch=' . $branchClean . '&repo=' . $repoParam . '&arch=' . $archParam . '&origin=&flagged=&maintainer=';
+        if ($package === '' || $branch === '') {
+            return parent::getURI();
         }
 
-        return parent::getURI();
+        $repository = strtolower((string) $this->getInput('repository'));
+        $architecture = strtolower(trim((string) $this->getInput('architecture')));
+
+        return self::URI . '/packages?name=' . urlencode($package)
+            . '&branch=' . $branch
+            . '&repo=' . ($repository !== 'all' ? $repository : '')
+            . '&arch=' . ($architecture !== 'all' ? $architecture : '')
+            . '&origin=&flagged=&maintainer=';
     }
 
     public function getName(): string
     {
-        $packageName = $this->getInput('package');
-        $branchName = $this->getInput('branch');
-        $repositoryName = $this->getInput('repository');
-        $architecture = $this->getInput('architecture');
-
-        $isPackageString = is_string($packageName);
-        $isPackageNotEmpty = ($packageName !== '');
-
-        if ($isPackageString === true && $isPackageNotEmpty === true) {
-            $packageNameStr = strtolower($packageName);
-            $name = $packageNameStr . ' (';
-
-            $parts = [];
-
-            $isBranchString = is_string($branchName);
-            $isBranchNotEmpty = ($branchName !== '');
-            if ($isBranchString === true && $isBranchNotEmpty === true) {
-                $parts[] = 'branch ' . strtolower($branchName);
-            }
-
-            $isRepoString = is_string($repositoryName);
-            $isRepoNotEmpty = ($repositoryName !== '');
-            if ($isRepoString === true && $isRepoNotEmpty === true) {
-                $repositoryNameStr = strtolower($repositoryName);
-                $isNotAll = ($repositoryNameStr !== 'all');
-                if ($isNotAll === true) {
-                    $parts[] = 'repo ' . $repositoryNameStr;
-                }
-            }
-
-            $isArchString = is_string($architecture);
-            $isArchNotEmpty = ($architecture !== '');
-            if ($isArchString === true && $isArchNotEmpty === true) {
-                $architectureStr = strtolower($architecture);
-                $isNotAll = ($architectureStr !== 'all');
-                if ($isNotAll === true) {
-                    $parts[] = 'arch ' . $architectureStr;
-                }
-            }
-
-            $name .= implode(', ', $parts);
-            $name .= ') - Alpine packages';
-            return $name;
+        $package = strtolower(trim((string) $this->getInput('package')));
+        if ($package === '') {
+            return parent::getName();
         }
 
-        return parent::getName();
+        $parts = [];
+
+        $branch = strtolower(trim((string) $this->getInput('branch')));
+        if ($branch !== '') {
+            $parts[] = 'branch ' . $branch;
+        }
+
+        $repository = strtolower((string) $this->getInput('repository'));
+        if ($repository !== '' && $repository !== 'all') {
+            $parts[] = 'repo ' . $repository;
+        }
+
+        $architecture = strtolower(trim((string) $this->getInput('architecture')));
+        if ($architecture !== '' && $architecture !== 'all') {
+            $parts[] = 'arch ' . $architecture;
+        }
+
+        return $package . ' (' . implode(', ', $parts) . ') - Alpine packages';
     }
 
     public function collectData(): void
     {
         $dom = getSimpleHTMLDOM($this->getURI());
-        $table = $dom->querySelector('table.pure-table.pure-table-striped');
 
-        $isTableNull = ($table === null);
-        if ($isTableNull === true) {
+        $table = $dom->querySelector('table.pure-table.pure-table-striped');
+        if ($table === null) {
             throwServerException('Table not found. The site layout may have changed.');
         }
 
         $tbody = $table->querySelector('tbody');
-        $isTbodyNull = ($tbody === null);
-        if ($isTbodyNull === true) {
+        if ($tbody === null) {
             throwServerException('Table body not found. The site layout may have changed.');
         }
 
-        $rows = $tbody->querySelectorAll('tr');
-
-        foreach ($rows as $tr) {
-            $itemData = $this->getElementData($tr);
-
-            $isPackageEmpty = $itemData['package'] === '';
-            $isVersionEmpty = $itemData['version'] === '';
-            if ($isPackageEmpty === true || $isVersionEmpty === true) {
+        foreach ($tbody->querySelectorAll('tr') as $tr) {
+            $data = $this->getElementData($tr);
+            if ($data['package'] === '' || $data['version'] === '') {
                 continue;
             }
 
-            $time = strtotime($itemData['bdate']);
-            $timestamp = ($time === false) ? null : $time;
-
-            $this->items[] = [
-                'title' => $itemData['package'] . '-' . $itemData['version'],
-                'uri' => $itemData['package_href'],
-                'timestamp' => $timestamp,
-                'uid' => $itemData['package'] . $itemData['version'] . $itemData['arch'] . $itemData['branch'] . $itemData['repo'],
-                'author' => $itemData['maintainer'],
+            $item = [
+                'title' => $data['package'] . '-' . $data['version'],
+                'uri' => $data['package_href'],
+                'uid' => $data['package'] . $data['version'] . $data['arch'] . $data['branch'] . $data['repo'],
+                'author' => $data['maintainer'],
                 'categories' => [
-                    'arch: ' . $itemData['arch'],
-                    'branch: ' . $itemData['branch'],
-                    'repo: ' . $itemData['repo']
+                    'arch: ' . $data['arch'],
+                    'branch: ' . $data['branch'],
+                    'repo: ' . $data['repo'],
                 ],
-                'content' => $this->generateContent($itemData)
+                'content' => $this->generateContent($data),
             ];
+
+            $time = strtotime($data['bdate']);
+            if ($time !== false) {
+                $item['timestamp'] = $time;
+            }
+
+            $this->items[] = $item;
         }
 
-        $isItemsEmpty = $this->items === [];
-        if ($isItemsEmpty === true) {
+        if ($this->items === []) {
             throwServerException('No packages found. Check your input parameters or the site status.');
         }
     }
 
     /**
-     * @param array{
-     *     package: string,
-     *     package_href: string,
-     *     repo: string,
-     *     repo_href: string,
-     *     arch: string,
-     *     arch_href: string,
-     *     maintainer: string,
-     *     maintainer_href: string,
-     *     branch: string,
-     *     bdate: string,
-     *     version: string
-     * } $data
+     * @param array<string, string> $data
      */
     private function generateContent(array $data): string
     {
-        $content = '<table border="1" cellpadding="5" cellspacing="0" style="border-collapse: collapse;">';
-        $keys = ['package', 'version', 'branch', 'repo', 'arch', 'maintainer', 'bdate'];
-        $labels = [
-            'package' => 'Package',
-            'version' => 'Version',
-            'branch' => 'Branch',
-            'repo' => 'Repository',
-            'arch' => 'Architecture',
-            'maintainer' => 'Maintainer',
-            'bdate' => 'Build Date',
+        $rows = [
+            ['Package', $data['package'], $data['package_href']],
+            ['Version', $data['version'], ''],
+            ['Branch', $data['branch'], ''],
+            ['Repository', $data['repo'], $data['repo_href']],
+            ['Architecture', $data['arch'], $data['arch_href']],
+            ['Maintainer', $data['maintainer'], $data['maintainer_href']],
+            ['Build Date', $data['bdate'], ''],
         ];
 
-        foreach ($keys as $key) {
-            $isKeySet = isset($data[$key]);
-            if ($isKeySet === false) {
-                continue;
-            }
-
-            $value = $data[$key];
-            $content .= '<tr><th style="text-align: left; padding-right: 10px;">' . e($labels[$key]) . '</th><td>';
-
-            $hrefKey = $key . '_href';
-            $isHrefSet = isset($data[$hrefKey]);
-            $isHrefNotEmpty = ($isHrefSet === true && $data[$hrefKey] !== '');
-
-            if ($isHrefNotEmpty === true) {
-                $content .= '<a href="' . e($data[$hrefKey]) . '">' . e($value) . '</a>';
-            } else {
-                $content .= e($value);
-            }
+        $content = '<table style="' . self::CSS['table'] . '">';
+        foreach ($rows as [$label, $value, $href]) {
+            $content .= '<tr><th style="' . self::CSS['th'] . '">' . e($label) . '</th><td style="' . self::CSS['td'] . '">';
+            $content .= $href !== '' ? '<a href="' . e($href) . '">' . e($value) . '</a>' : e($value);
             $content .= '</td></tr>';
         }
 
-        $content .= '</table>';
-        return $content;
+        return $content . '</table>';
     }
 
     /**
-     * @return array{
-     *     package: string,
-     *     package_href: string,
-     *     repo: string,
-     *     repo_href: string,
-     *     arch: string,
-     *     arch_href: string,
-     *     maintainer: string,
-     *     maintainer_href: string,
-     *     branch: string,
-     *     bdate: string,
-     *     version: string
-     * }
+     * @return array<string, string>
      */
     private function getElementData(\Dom\Element $tr): array
     {
-        $classesWithLink = ['package', 'repo', 'arch', 'maintainer'];
-        $classesWithoutLink = ['branch', 'bdate'];
-
         $data = [];
 
-        foreach ($classesWithLink as $class) {
-            $td = $tr->querySelector('td.' . $class);
-            $a = $td !== null ? $td->querySelector('a') : null;
-            $data[$class] = $a !== null ? trim((string) $a->textContent) : '';
-            $href = $a !== null ? $a->getAttribute('href') : null;
-            $data[$class . '_href'] = is_string($href) === true ? urljoin(self::URI, $href) : '';
+        foreach (['package', 'repo', 'arch', 'maintainer'] as $class) {
+            $a = $tr->querySelector('td.' . $class . ' a');
+            $href = $a?->getAttribute('href') ?? '';
+
+            $data[$class] = trim($a->textContent ?? '');
+            $data[$class . '_href'] = $href !== '' ? urljoin(self::URI, $href) : '';
         }
 
-        foreach ($classesWithoutLink as $class) {
-            $td = $tr->querySelector('td.' . $class);
-            $data[$class] = $td !== null ? trim((string) $td->textContent) : '';
+        foreach (['branch', 'bdate'] as $class) {
+            $data[$class] = trim($tr->querySelector('td.' . $class)->textContent ?? '');
         }
 
-        $tdVersion = $tr->querySelector('td.version');
-        $strong = $tdVersion !== null ? $tdVersion->querySelector('strong[class*="hint--right"]') : null;
-        if ($strong === null && $tdVersion !== null) {
-            $strong = $tdVersion->querySelector('strong');
-        }
+        $version = $tr->querySelector('td.version');
+        $strong = $version?->querySelector('strong[class*="hint--right"]') ?? $version?->querySelector('strong');
 
-        $strongText = $strong !== null ? (string) $strong->textContent : '';
-        $tdVersionText = $tdVersion !== null ? (string) $tdVersion->textContent : '';
-        $versionText = $strongText !== '' ? $strongText : $tdVersionText;
-        $data['version'] = trim($versionText);
+        $versionText = trim($strong->textContent ?? '');
+        if ($versionText === '') {
+            $versionText = trim($version->textContent ?? '');
+        }
+        $data['version'] = $versionText;
 
         return $data;
     }
