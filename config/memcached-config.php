@@ -97,7 +97,35 @@ if ($memcachedType === 'internal') {
     printf("export MEMCACHED_BACKLOG=%d\n", $backlog);
     printf("export MEMCACHED_IDLE_TIMEOUT=%d\n", $idleTimeout);
     printf("export MEMCACHED_VERBOSITY=%d\n", $verbosity);
-} else {
+
+    // Assemble the memcached command line here (single source of truth).
+    // The entrypoint sources this file and no longer builds MEMCACHED_ARGS in shell.
+    $args = '-u memcached'
+        . ' -s ' . $socketPath
+        . ' -a 660'
+        . ' -m ' . $memory
+        . ' -c ' . $maxConnections
+        . ' -t ' . $threads
+        . ' -I ' . $itemSizeLimit
+        . ' -o hashpower=' . $hashPower
+        . ' -b ' . $backlog;
+    if ($idleTimeout !== 0) {
+        $args .= ' -R ' . $idleTimeout;
+    }
+    if ($verbosity !== 0) {
+        $args .= ' -v';
+    }
+    if ($modern === 'true') {
+        $args .= ' -o modern';
+    }
+    if ($prealloc === 'true') {
+        $args .= ' -o slab_reassign -o slab_automove';
+    }
+    if ($lockMemory === 'true') {
+        $args .= ' -k';
+    }
+    printf("export MEMCACHED_ARGS=%s\n", escapeshellarg($args));
+ } else {
     // External mode: read settings from environment variables
     $hostRaw = getenv('CACHE_MEMCACHED_HOST');
     $host = ($hostRaw !== false && $hostRaw !== '') ? $hostRaw : '127.0.0.1';

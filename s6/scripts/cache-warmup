@@ -1,3 +1,0 @@
-#!/command/with-contenv sh
-. /run/rssbridge.env
-exec /bin/sh /app/docker-cache-warmup.sh

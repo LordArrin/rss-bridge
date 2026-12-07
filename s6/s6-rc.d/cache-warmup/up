@@ -1,1 +1,1 @@
-/etc/s6-overlay/scripts/cache-warmup
+/command/with-contenv /app/config/cache-warmup.sh

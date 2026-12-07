@@ -1,12 +1,11 @@
-.git/*
+.git
 .gitattributes
-.github/*
+.github
 cache/*
 docker-compose.yml
 Dockerfile
-vendor/*
 tests/*
-# NOTE: .env.default is intentionally NOT ignored, as it is baked into the image
+# NOTE: .env.default and .bridges.default is intentionally NOT ignored, as it is baked into the image
 
 # IDE
 .idea/
@@ -23,3 +22,12 @@ SECURITY.md
 
 # Pictures
 pictures/*
+
+# Vendor
+vendor
+rules/*
+phpunit.xml
+phpcs.xml
+phpstan.neon
+phpcompatibility.xml
+bin/test*

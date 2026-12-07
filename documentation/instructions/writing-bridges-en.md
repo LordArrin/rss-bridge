@@ -964,7 +964,7 @@ if ($success === false) {
 ```
 
 - **APCu**: in-memory, local to the container, ~1 µs access, lost on restart. Use for hot, rarely-changing data.
-- **Memcached (`CACHE_TYPE=memcached`)**: default `CACHE_MEMCACHED_TYPE=internal` (unix-socket under supervisor, not shared/persistent). Use `external` with `CACHE_MEMCACHED_HOST`/`PORT` for a shared instance. Pick a backend via `CACHE_TYPE` (`memcached`, `sqlite`, `file`, `array`, `null`); there is no automatic fallback chain.
+- **Memcached (`CACHE_TYPE=memcached`)**: default `CACHE_MEMCACHED_TYPE=internal` (unix-socket under S6, not shared/persistent). Use `external` with `CACHE_MEMCACHED_HOST`/`PORT` for a shared instance. Pick a backend via `CACHE_TYPE` (`memcached`, `sqlite`, `file`, `array`, `null`); there is no automatic fallback chain.
 
 ## Advanced Compression with Zstd
 

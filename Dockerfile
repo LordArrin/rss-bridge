@@ -892,13 +892,12 @@ RUN set -eux; \
     chmod +x \
       /etc/s6-overlay/s6-rc.d/memcached/run \
       /etc/s6-overlay/s6-rc.d/nginx/run \
-      /etc/s6-overlay/s6-rc.d/php-fpm/run \
-      /etc/s6-overlay/scripts/cache-warmup; \
+      /etc/s6-overlay/s6-rc.d/php-fpm/run; \
     sed -i 's/\r$//' \
       /etc/s6-overlay/s6-rc.d/init-config/type /etc/s6-overlay/s6-rc.d/init-config/up \
       /etc/s6-overlay/s6-rc.d/cache-warmup/type /etc/s6-overlay/s6-rc.d/cache-warmup/up \
       /etc/s6-overlay/s6-rc.d/memcached/run /etc/s6-overlay/s6-rc.d/nginx/run \
-      /etc/s6-overlay/s6-rc.d/php-fpm/run /etc/s6-overlay/scripts/cache-warmup
+      /etc/s6-overlay/s6-rc.d/php-fpm/run
 
 # Application configs and source
 COPY ./config/php-fpm.conf /etc/php/php-fpm.conf
@@ -928,7 +927,8 @@ RUN sed -i "s/\"version\": \".*\"/\"version\": \"${IMAGE_VERSION}\"/" /app/compo
     grep -q "${VERSION_PLACEHOLDER}" /app/documentation/pages/static/index.html && \
     sed -i "s/${VERSION_PLACEHOLDER}/${IMAGE_VERSION}/g" /app/documentation/pages/static/index.html && \
     chmod +x /app/bin/* && \
-    chmod +x /app/docker-entrypoint.sh
+    chmod +x /app/docker-entrypoint.sh && \
+    chmod +x /app/config/cache-warmup.sh
 
 # Security
 RUN rm -rf /sbin/apk /usr/bin/apk /usr/sbin/apk /lib/libapk.so* /usr/lib/libapk* /etc/apk /lib/apk /var/cache/apk

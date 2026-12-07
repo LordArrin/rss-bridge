@@ -56,7 +56,7 @@ Bundled in the image (Composer/vendor dependencies are not shipped):
 | [Mimalloc](https://github.com/microsoft/mimalloc) | MIT |
 | [Memcached](https://memcached.org/) | BSD-3-Clause |
 | [libevent](https://libevent.org/) | BSD-3-Clause |
-| [Supervisor](http://supervisord.org/) | BSD-style |
+| [S6](https://github.com/just-containers/s6-overlay) | ISC license |
 | [APCu](https://github.com/krakjoe/apcu) | PHP License 3.01 |
 | [msgpack](https://github.com/msgpack/msgpack-php) | BSD-3-Clause |
 | [zstd](https://github.com/kjdev/php-ext-zstd) / [brotli](https://github.com/kjdev/php-ext-brotli) | MIT |
