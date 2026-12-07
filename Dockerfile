@@ -5,7 +5,7 @@ ARG IMAGE_VERSION=1.3.4
 ARG VERSION_PLACEHOLDER=__RSSBRIDGE_IMAGE_VERSION__
 
 # Versions
-ARG CURL_VERSION=2.4.1
+ARG CURL_VERSION=2.4.2
 ARG NGINX_VERSION=1.31.6
 ARG OPENSSL_VERSION=4.1.1
 ARG PCRE_VERSION=10.49
@@ -930,8 +930,9 @@ RUN sed -i "s/\"version\": \".*\"/\"version\": \"${IMAGE_VERSION}\"/" /app/compo
     chmod +x /app/docker-entrypoint.sh && \
     chmod +x /app/config/cache-warmup.sh
 
-# Security
-RUN rm -rf /sbin/apk /usr/bin/apk /usr/sbin/apk /lib/libapk.so* /usr/lib/libapk* /etc/apk /lib/apk /var/cache/apk
+# Security: remove the apk toolchain so packages cannot be installed at runtime
+RUN rm -rf /sbin/apk /usr/bin/apk /usr/sbin/apk /lib/libapk.so* /usr/lib/libapk* /etc/apk /var/cache/apk && \
+    find /lib/apk/db -mindepth 1 -maxdepth 1 ! -name installed -exec rm -rf {} +
 
 # App-level healthcheck (nginx + PHP-FPM)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
