@@ -1,7 +1,7 @@
 ARG ALPINE_VERSION=3.25
 
 # RSS Bridge
-ARG IMAGE_VERSION=1.3.4
+ARG IMAGE_VERSION=1.3.5
 ARG VERSION_PLACEHOLDER=__RSSBRIDGE_IMAGE_VERSION__
 
 # Versions
@@ -13,6 +13,7 @@ ARG MIMALLOC_VERSION=3.7.2
 ARG ZLIB_NG_VERSION=2.3.3
 ARG LIBEVENT_VERSION=2.2.2-alpha
 ARG MEMCACHED_VERSION=1.6.46
+ARG LIBMEMCACHED_VERSION=1.2.0
 ARG S6_OVERLAY_VERSION=3.2.3.2
 
 # PHP
@@ -43,21 +44,22 @@ ARG ENABLE_LTO=ON
 FROM alpine:${ALPINE_VERSION} AS builder
 
 ARG CURL_VERSION NGINX_VERSION OPENSSL_VERSION PCRE_VERSION MIMALLOC_VERSION
-ARG ZLIB_NG_VERSION LIBEVENT_VERSION MEMCACHED_VERSION
+ARG ZLIB_NG_VERSION LIBEVENT_VERSION MEMCACHED_VERSION LIBMEMCACHED_VERSION
 ARG PHP_VERSION APCU_VERSION MSGPACK_VERSION ZSTD_EXT_VERSION BROTLI_EXT_VERSION MEMCACHED_EXT_VERSION COMPOSER_VERSION
 ARG BROTLI_URL HEADERS_MORE_URL
 ARG X86_MARCH X86_MTUNE X86_CFI_FLAGS
 ARG ARM_MARCH ARM_MTUNE ARM_CFI_FLAGS
 ARG BUILD_JOBS ENABLE_LTO
+ARG IMAGE_VERSION VERSION_PLACEHOLDER
 
 SHELL ["/bin/ash", "-euo", "pipefail", "-c"]
 WORKDIR /tmp
 
-# Toolchain
+# Toolchain (flex/bison: libmemcached CSL parser generators)
 RUN apk update && apk upgrade --no-cache && \
     apk add --no-cache \
         build-base linux-headers fortify-headers ccache \
-        wget perl git mold cmake pkgconfig
+        wget perl git mold cmake pkgconfig unzip flex bison
 
 ENV CCACHE_DIR=/ccache \
     CCACHE_MAXSIZE=2G \
@@ -94,7 +96,9 @@ EOF
 echo "build-env: $(uname -m) march=$MARCH mtune=$MTUNE jobs=$NB_PROC lto='$LTO_FLAG'"
 SCRIPT
 
+# =============================================================================
 # PCRE2 (static, PIC; shared by nginx and PHP via pkg-config)
+# =============================================================================
 RUN --mount=type=cache,target=/ccache <<'SCRIPT'
 set -eu
 . /tmp/env.sh
@@ -132,7 +136,9 @@ test -f /usr/local/pcre2/include/pcre2.h || fail "pcre2.h missing (needed for PH
 echo "pcre2 gates: OK"
 SCRIPT
 
-# zlib-ng
+# =============================================================================
+# zlib-ng (static, zlib-compatible; linked into nginx and PHP)
+# =============================================================================
 RUN --mount=type=cache,target=/ccache <<'SCRIPT'
 set -eu
 . /tmp/env.sh
@@ -162,7 +168,9 @@ test -f /usr/local/zlib-ng/include/zlib.h || fail "zlib.h missing"
 echo "zlib-ng gates: OK"
 SCRIPT
 
+# =============================================================================
 # Brotli static deps for ngx_brotli
+# =============================================================================
 RUN --mount=type=cache,target=/ccache <<'SCRIPT'
 set -eu
 . /tmp/env.sh
@@ -184,7 +192,9 @@ cmake --build . --config Release --target brotlienc brotlidec brotlicommon --par
 make install
 SCRIPT
 
-# mimalloc
+# =============================================================================
+# mimalloc (secure mode; LD_PRELOAD allocator for the runtime)
+# =============================================================================
 RUN --mount=type=cache,target=/ccache <<'SCRIPT'
 set -eu
 . /tmp/env.sh
@@ -208,7 +218,9 @@ make -j "$NB_PROC"
 make install
 SCRIPT
 
-# libevent (memcached dependency)
+# =============================================================================
+# libevent (static; dependency of the memcached SERVER only)
+# =============================================================================
 RUN --mount=type=cache,target=/ccache <<'SCRIPT'
 set -eu
 . /tmp/env.sh
@@ -227,7 +239,9 @@ make -j "$NB_PROC"
 make install
 SCRIPT
 
-# memcached (static)
+# =============================================================================
+# memcached server (fully static)
+# =============================================================================
 RUN --mount=type=cache,target=/ccache <<'SCRIPT'
 set -eu
 . /tmp/env.sh
@@ -256,7 +270,105 @@ strip --strip-unneeded memcached
 make install
 SCRIPT
 
-# OpenSSL (shared; private prefix, resolved via RPATH — system OpenSSL 3.x stays for distro binaries)
+# =============================================================================
+# libmemcached client (static, PIC, no SASL) — embedded into memcached.so.
+# Replaces Alpine's libmemcached package: drops the 14 mem* CLI tools, libevent
+# (which drags in system OpenSSL 3) and libsasl/gdbm from the runtime image.
+# =============================================================================
+RUN --mount=type=cache,target=/ccache <<'SCRIPT'
+set -eu
+. /tmp/env.sh
+
+git clone --depth 1 -b "${LIBMEMCACHED_VERSION}" https://github.com/awesomized/libmemcached.git /tmp/libmemcached
+cd /tmp/libmemcached
+mkdir -p build && cd build
+cmake \
+    -DCMAKE_INSTALL_PREFIX=/usr/local/libmemcached \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DBUILD_TESTING=OFF \
+    -DBUILD_DOCS=OFF \
+    -DENABLE_SASL=OFF \
+    -DENABLE_DTRACE=OFF \
+    -DENABLE_MEMASLAP=OFF \
+    -DENABLE_OPENSSL_CRYPTO=OFF \
+    -DENABLE_HASH_HSIEH=ON \
+    -DENABLE_HASH_FNV64=ON \
+    -DENABLE_HASH_MURMUR=ON \
+    -DCMAKE_C_FLAGS="$OPT_CFLAGS -fPIC" \
+    -DCMAKE_CXX_FLAGS="$OPT_CFLAGS -fPIC" \
+    -DCMAKE_EXE_LINKER_FLAGS="$OPT_LDFLAGS" \
+    -DCMAKE_SHARED_LINKER_FLAGS="$OPT_LDFLAGS" \
+    ..
+make -j "$NB_PROC"
+make install
+
+fail() { echo "LIBMEMCACHED GATE FAILED: $*" >&2; exit 1; }
+
+# ========================= GATE 1/4: static install artifacts =========================
+for a in libmemcached libmemcachedutil libhashkit; do
+    test -f "/usr/local/libmemcached/lib/${a}.a" || fail "${a}.a missing"
+done
+test -f /usr/local/libmemcached/include/libmemcached/memcached.h || fail "memcached.h missing"
+if [ -n "$(find /usr/local/libmemcached/lib -name '*.so*')" ]; then
+    fail "shared libraries built, expected static only"
+fi
+
+# p9y (platform shim) is a PRIVATE dependency: depending on its upstream library
+# type it is either merged into libmemcached.a or shipped as a separate archive.
+# If a separate archive exists, make sure it is installed and linked last.
+if [ ! -f /usr/local/libmemcached/lib/libp9y.a ]; then
+    P9Y_A=$(find /tmp/libmemcached/build -name 'libp9y.a' -type f | head -n1)
+    if [ -n "$P9Y_A" ]; then cp "$P9Y_A" /usr/local/libmemcached/lib/libp9y.a; fi
+fi
+LM_LIBS="-lmemcachedutil -lmemcached -lhashkit"
+if [ -f /usr/local/libmemcached/lib/libp9y.a ]; then LM_LIBS="$LM_LIBS -lp9y"; fi
+
+# PECL memcached discovers the library ONLY via pkg-config and takes the link
+# line verbatim from Libs. Static archives need dependency order:
+# util -> core -> hashkit (-> p9y) -> C++ runtime.
+sed -i "s|^Libs: .*|Libs: -L\${libdir} ${LM_LIBS} -lstdc++|" \
+    /usr/local/libmemcached/lib/pkgconfig/libmemcached.pc
+
+# ========================= GATE 2/4: pkg-config identity + link line =========================
+export PKG_CONFIG_PATH=/usr/local/libmemcached/lib/pkgconfig
+pkg-config --exists libmemcached || fail "pkg-config cannot find libmemcached"
+test "$(pkg-config --modversion libmemcached)" = "${LIBMEMCACHED_VERSION}" || fail "pkg-config version mismatch"
+pkg-config --libs libmemcached | grep -- '-lhashkit' >/dev/null || fail "link line incomplete: hashkit"
+pkg-config --libs libmemcached | grep -- '-lstdc++' >/dev/null || fail "link line incomplete: stdc++"
+
+# ========================= GATE 3/4: SASL compiled out =========================
+if grep -RE '#define LIBMEMCACHED_WITH_SASL_SUPPORT[[:space:]]+1' /usr/local/libmemcached/include/; then
+    fail "SASL support compiled in"
+fi
+if nm /usr/local/libmemcached/lib/libmemcached.a | grep 'sasl_client_init'; then
+    fail "SASL symbols present"
+fi
+
+# ========================= GATE 4/4: static link completeness probe =========================
+# The PHP extension is linked WITHOUT -z defs, so a missing archive would only
+# fail later at dlopen. Probe both link modes here; -z defs forces full symbol
+# resolution at link time and catches any incomplete archive list.
+cat > /tmp/lm-probe.c <<'EOF'
+#include <libmemcached/memcached.h>
+int main(void) {
+    memcached_st *m = memcached_create(NULL);
+    if (m == NULL) return 1;
+    memcached_free(m);
+    return 0;
+}
+EOF
+cc -fPIC /tmp/lm-probe.c -o /tmp/lm-probe $(pkg-config --cflags --libs libmemcached) || fail "static link probe (executable) failed"
+/tmp/lm-probe || fail "memcached_create runtime probe failed"
+cc -shared -fPIC /tmp/lm-probe.c -o /tmp/lm-probe.so $(pkg-config --cflags --libs libmemcached) -Wl,-z,defs || fail "static link probe (shared, -z defs) failed"
+echo "libmemcached gates: OK"
+SCRIPT
+
+# =============================================================================
+# OpenSSL (shared; private prefix, resolved via RPATH — system OpenSSL 3.x is
+# purged from the runtime stage once nothing depends on it)
+# =============================================================================
 RUN --mount=type=cache,target=/ccache <<'SCRIPT'
 set -eu
 . /tmp/env.sh
@@ -275,7 +387,21 @@ make -j "$NB_PROC"
 make install_sw install_ssldirs
 SCRIPT
 
+# =============================================================================
 # curl-impersonate (BoringSSL; flags from env.sh, ccache disabled via CC/CXX override)
+#
+# Single-copy layout: the whole impersonate stack (BoringSSL, nghttp2/3, ngtcp2,
+# libidn2, c-ares) lives ONLY in libcurl-impersonate.so. The curl tool is linked
+# against that shared library instead of carrying its own static copy, which
+# removes ~20 MB of duplicated code from the runtime image. PHP (ext-curl) and
+# the CLI/healthcheck therefore share one single curl implementation.
+#
+# Flag plumbing: the upstream superbuild does NOT forward linker flags to the
+# curl subproject, and forwards compile flags only to BoringSSL and curl itself
+# (c-ares/zlib/zstd/brotli/nghttp2/nghttp3/ngtcp2 would otherwise be built with
+# plain -O3 and no hardening). Three source patches below close those gaps;
+# libidn2/libunistring are Autotools-based and take the flags from the env.
+# =============================================================================
 RUN <<'SCRIPT'
 set -eu
 apk add --no-cache --virtual .curl-build-deps \
@@ -288,38 +414,142 @@ export CC=gcc CXX=g++
 cd /tmp
 git clone --depth 1 -b "v${CURL_VERSION}" https://github.com/lexiforest/curl-impersonate.git /tmp/curl-impersonate
 cd /tmp/curl-impersonate
+
+# Patch 1: upstream hardcodes -DBUILD_STATIC_CURL=ON (no cache option). curl's
+# own CMake selects libcurl_shared for the tool when BUILD_STATIC_CURL=OFF and
+# BUILD_SHARED_LIBS=ON, so flipping this single flag de-duplicates the stack.
+sed -i 's/-DBUILD_STATIC_CURL=ON/-DBUILD_STATIC_CURL=OFF/' CMakeLists.txt
+
+# Patch 2: forward our linker flags into the curl subproject. This list is used
+# ONLY by the curl ExternalProject, so nothing else changes.
+sed -i 's|"-DCMAKE_CXX_FLAGS=${_curl_cxx_flags}"|"-DCMAKE_CXX_FLAGS=${_curl_cxx_flags}" "-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}" "-DCMAKE_SHARED_LINKER_FLAGS=${CMAKE_SHARED_LINKER_FLAGS}"|' CMakeLists.txt
+
+# Patch 3: forward our compile flags to every superbuild dependency. BoringSSL
+# keeps its own -DCMAKE_C_FLAGS (it comes AFTER _common_cmake_args, and the last
+# -D wins in CMake), so its upstream warning suppressions are preserved.
+sed -i 's|^  -DCMAKE_POSITION_INDEPENDENT_CODE=ON$|  -DCMAKE_POSITION_INDEPENDENT_CODE=ON "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS}" "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}"|' CMakeLists.txt
+
+# ========================= GATE 1/7: source patches applied =========================
+fail() { echo "CURL GATE FAILED: $*" >&2; exit 1; }
+grep -- '-DBUILD_STATIC_CURL=OFF' CMakeLists.txt >/dev/null || fail "BUILD_STATIC_CURL patch not applied"
+if grep -- '-DBUILD_STATIC_CURL=ON' CMakeLists.txt >/dev/null; then
+    fail "BUILD_STATIC_CURL=ON still present (upstream layout changed?)"
+fi
+grep -- '-DBUILD_SHARED_LIBS=ON' CMakeLists.txt >/dev/null || fail "shared libcurl must stay enabled"
+grep -F -- '"-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}"' CMakeLists.txt >/dev/null || fail "exe linker flag forwarding not applied (anchor changed?)"
+grep -F -- '"-DCMAKE_SHARED_LINKER_FLAGS=${CMAKE_SHARED_LINKER_FLAGS}"' CMakeLists.txt >/dev/null || fail "shared linker flag forwarding not applied (anchor changed?)"
+grep -F -- '"-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS}"' CMakeLists.txt >/dev/null || fail "dependency compile flag forwarding not applied (anchor changed?)"
+
 mkdir -p /tmp/curl-install
 
 BUILD_ARGS="-DCMAKE_INSTALL_PREFIX=/tmp/curl-install \
   -DCURL_CA_PATH=/etc/ssl/certs \
   -DCURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+  -DCURL_IMPERSONATE_VERSION=${CURL_VERSION} \
   -DCMAKE_C_FLAGS=\"$OPT_CFLAGS -fPIC\" \
   -DCMAKE_CXX_FLAGS=\"$OPT_CFLAGS -fPIC\" \
   -DCMAKE_EXE_LINKER_FLAGS=\"$OPT_LDFLAGS\" \
   -DCMAKE_SHARED_LINKER_FLAGS=\"$OPT_LDFLAGS\""
 
-make prepare-libidn2 BUILD_DIR=build JOBS="$NB_PROC"
+# libidn2 + bundled libunistring: build-libidn2.sh calls configure without an
+# explicit CFLAGS= assignment, so Autotools picks these up from the environment.
+CFLAGS="$OPT_CFLAGS -fPIC" CXXFLAGS="$OPT_CFLAGS -fPIC" LDFLAGS="$OPT_LDFLAGS" \
+    make prepare-libidn2 BUILD_DIR=build JOBS="$NB_PROC"
 make build BUILD_DIR=build CMAKE_CONFIGURE_ARGS="$BUILD_ARGS" JOBS="$NB_PROC"
 make checkbuild BUILD_DIR=build CMAKE_CONFIGURE_ARGS="$BUILD_ARGS" JOBS="$NB_PROC"
 make install-strip BUILD_DIR=build CMAKE_CONFIGURE_ARGS="$BUILD_ARGS" JOBS="$NB_PROC"
 
-# ========================= GATE: curl-impersonate artifacts =========================
-fail() { echo "CURL GATE FAILED: $*" >&2; exit 1; }
-test -x /tmp/curl-install/bin/curl-impersonate || fail "curl-impersonate binary missing"
-set -- /tmp/curl-install/lib*/libcurl-impersonate*.so*
-if [ -e "$1" ]; then patchelf --set-soname libcurl.so.4 "$1"; fi
-if ! strings /tmp/curl-install/lib*/libcurl-impersonate*.so* | grep 'BoringSSL' >/dev/null; then
+CURL_BIN=/tmp/curl-install/bin/curl-impersonate
+IMP_REAL=$(find /tmp/curl-install -name 'libcurl-impersonate.so.*.*' -type f | head -n1)
+
+# ========================= GATE 2/7: artifacts present =========================
+test -x "$CURL_BIN" || fail "curl-impersonate binary missing"
+test -n "$IMP_REAL" || fail "shared libcurl-impersonate missing"
+IMP_DIR=$(dirname "$IMP_REAL")
+IMP_BASE=$(basename "$IMP_REAL")
+
+# ========================= GATE 3/7: dependency toolchain provenance =========================
+# These archives are linked INTO libcurl-impersonate.so, so their compile flags
+# define the hardening of the final library. LTO bytecode proves our CFLAGS
+# reached them (upstream would build them with plain -O3 -DNDEBUG).
+if [ -n "$LTO_FLAG" ]; then
+    for dep in libnghttp2 libnghttp3 libngtcp2 libcares; do
+        DEP_A=$(find /tmp/curl-impersonate/build/deps/install/lib -name "${dep}.a" -type f | head -n1)
+        test -n "$DEP_A" || fail "dependency archive missing: ${dep}.a"
+        readelf -SW "$DEP_A" | grep '\.gnu\.lto_' >/dev/null || fail "no LTO bytecode in ${dep}.a (compile flags not forwarded)"
+    done
+fi
+
+# ========================= GATE 4/7: ELF hardening (before strip) =========================
+for f in "$IMP_REAL" "$CURL_BIN"; do
+    readelf -lW "$f" | grep 'GNU_RELRO' >/dev/null || fail "no GNU_RELRO: $f"
+    readelf -dW "$f" | grep 'NOW' >/dev/null || fail "no BIND_NOW (partial RELRO only): $f"
+    readelf -lW "$f" | grep 'GNU_STACK' >/dev/null || fail "no GNU_STACK segment: $f"
+    if readelf -lW "$f" | grep 'GNU_STACK' | grep 'RWE'; then
+        fail "executable stack: $f"
+    fi
+    readelf -sW "$f" | grep '__stack_chk_fail' >/dev/null || fail "stack protector dropped: $f"
+done
+if ! file "$CURL_BIN" | grep -E 'pie executable|shared object' >/dev/null; then
+    file "$CURL_BIN" >&2
+    fail "curl tool is not PIE"
+fi
+
+# Standardize the SONAME for PHP: ext-curl links -lcurl and records libcurl.so.4.
+patchelf --set-soname libcurl.so.4 "$IMP_REAL"
+
+# Publish the standardized name in the install tree RIGHT NOW. Upstream only
+# ships libcurl-impersonate.so*; without these links nothing resolves
+# libcurl.so.4 here (the runtime wiring creates its own /usr/lib links later).
+ln -sf "$IMP_BASE" "$IMP_DIR/libcurl.so.4"
+ln -sf "$IMP_BASE" "$IMP_DIR/libcurl.so"
+
+# The tool recorded the ORIGINAL soname at link time; retarget it to the name
+# standardized above so the existing /usr/lib/libcurl.so.4 symlink resolves it.
+CURL_NEEDED=$(readelf -dW "$CURL_BIN" | sed -n 's/.*NEEDED.*\[\(libcurl[^]]*\)\].*/\1/p' | head -n1)
+test -n "$CURL_NEEDED" || fail "curl tool has no libcurl NEEDED entry (still static?)"
+patchelf --replace-needed "$CURL_NEEDED" libcurl.so.4 "$CURL_BIN"
+# CMake bakes a build-tree RUNPATH into the tool; the runtime prefix differs.
+patchelf --remove-rpath "$CURL_BIN"
+
+# install(PROGRAMS)/install(DIRECTORY) do NOT strip, even with --install --strip.
+strip --strip-unneeded "$CURL_BIN"
+strip --strip-unneeded "$IMP_REAL"
+
+# ========================= GATE 5/7: single-copy linkage + no stray RPATH =========================
+readelf -dW "$CURL_BIN" | grep NEEDED | grep -F 'libcurl.so.4' >/dev/null || fail "tool does not need libcurl.so.4"
+if readelf -dW "$CURL_BIN" | grep -E 'RPATH|RUNPATH'; then
+    fail "curl tool carries a stray RPATH/RUNPATH"
+fi
+if readelf -dW "$CURL_BIN" | grep NEEDED | grep -E 'libssl|libcrypto|libnghttp|libngtcp|libidn|libcares'; then
+    fail "tool links the impersonate deps directly, expected them inside libcurl only"
+fi
+
+# ========================= GATE 6/7: BoringSSL backend identity =========================
+if ! strings "$IMP_REAL" | grep 'BoringSSL' >/dev/null; then
     fail "BoringSSL signature missing (wrong TLS backend linked?)"
 fi
+
+# ========================= GATE 7/7: functional probe of the thin binary =========================
+# Capture both streams: musl reports loader/relocation errors on stderr, and a
+# blind pipe would hide the actual reason for a failure.
+if ! PROBE_OUT=$(LD_LIBRARY_PATH="$IMP_DIR" "$CURL_BIN" -V 2>&1); then
+    echo "$PROBE_OUT" >&2
+    ldd "$CURL_BIN" >&2 || true
+    fail "thin curl binary failed to run against the shared library"
+fi
+echo "$PROBE_OUT" | grep 'BoringSSL' >/dev/null || { echo "$PROBE_OUT" >&2; fail "BoringSSL not reported by the thin binary"; }
+echo "$PROBE_OUT" | grep "curl-impersonate/${CURL_VERSION}" >/dev/null || { echo "$PROBE_OUT" >&2; fail "impersonate version identity missing (expected curl-impersonate/${CURL_VERSION})"; }
 echo "curl gates: OK"
 
 apk del .curl-build-deps
 SCRIPT
 
-# nginx modules
+# =============================================================================
+# freenginx: modules, source, fingerprint patches, build
+# =============================================================================
 RUN git clone --depth 1 ${HEADERS_MORE_URL} /tmp/ngx_headers_more
 
-# freenginx source
 RUN wget -O - --tries=3 https://freenginx.org/download/freenginx-${NGINX_VERSION}.tar.gz | tar zxf - -C /tmp
 
 # Fingerprinting patches: strip Server header (h1/h2/h3) + error-page footer.
@@ -464,17 +694,20 @@ SCRIPT
 # =============================================================================
 
 # FFI not built (no code uses it).
+# libmemcached/cyrus-sasl dev packages are gone: the client is built above.
 RUN apk add --no-cache \
         autoconf xz \
         libxml2-dev sqlite-dev oniguruma-dev tidyhtml-dev \
         libsodium-dev icu-dev \
         libpng-dev libjpeg-turbo-dev freetype-dev libwebp-dev libavif-dev \
-        libmemcached-dev cyrus-sasl-dev zstd-dev brotli-dev
+        zstd-dev brotli-dev
 
 RUN --mount=type=cache,target=/ccache <<'SCRIPT'
 set -eu
 . /tmp/env.sh
 
+# libcurl.so / libcurl.so.4 already exist from the curl step; re-point them at
+# the upstream soname chain for clarity (idempotent).
 cd /tmp/curl-install/lib
 ln -sf libcurl-impersonate.so libcurl.so
 ln -sf libcurl-impersonate.so libcurl.so.4
@@ -678,6 +911,9 @@ SCRIPT
 RUN --mount=type=cache,target=/ccache <<'SCRIPT'
 set -eu
 . /tmp/env.sh
+# patchelf: strip the RUNPATH that PHP's build system injects for the
+# builder-only libmemcached prefix (see below).
+apk add --no-cache patchelf
 export PATH=/usr/local/php/bin:$PATH
 export PKG_CONFIG_PATH="/usr/local/pcre2/lib/pkgconfig:/usr/local/ssl/lib64/pkgconfig:/usr/local/ssl/lib/pkgconfig:/tmp/curl-install/lib/pkgconfig"
 export LD_LIBRARY_PATH="/usr/local/ssl/lib64:/usr/local/ssl/lib:/tmp/curl-install/lib"
@@ -686,6 +922,7 @@ export CFLAGS="$OPT_CFLAGS"
 # resolve them from the PHP binary at dlopen time (e.g. APCu -> pcre2_match).
 export LDFLAGS="-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,--build-id=sha1 $CFI_FLAGS $LTO_FLAG -fuse-ld=mold"
 fail() { echo "EXT GATE FAILED: $*" >&2; exit 1; }
+EXTDIR=/usr/local/php/lib/php/extensions
 
 # Legacy API shims for PECL sources against self-built PHP (no-ops if unused).
 build_ext() {
@@ -713,19 +950,44 @@ build_ext apcu "$APCU_VERSION" --enable-apcu
 build_ext msgpack "$MSGPACK_VERSION" --with-msgpack
 build_ext zstd "$ZSTD_EXT_VERSION" --enable-zstd --with-libzstd
 build_ext brotli "$BROTLI_EXT_VERSION" --enable-brotli --with-libbrotli
+# libmemcached client: self-built static archives, discovered via pkg-config
+# under /usr/local/libmemcached/lib/pkgconfig (see the build step above).
+# The -Wfree-nonheap-object warnings at LTO link time are known GCC false
+# positives: free() is guarded by is_allocated flags in libmemcached sources.
 build_ext memcached "$MEMCACHED_EXT_VERSION" \
     --enable-memcached \
     --disable-memcached-session \
     --disable-memcached-sasl \
-    --with-libmemcached-dir=/usr
+    --with-libmemcached-dir=/usr/local/libmemcached
 
-# ========================= GATE 1/4: hardening reached every .so (before strip) =========================
-EXTDIR=/usr/local/php/lib/php/extensions
+# PHP's build system bakes a RUNPATH to the builder-only libmemcached prefix
+# into the extension (--disable-rpath does not cover extension-supplied paths).
+# The client is embedded statically, so no runtime search path is needed.
+patchelf --remove-rpath "$EXTDIR/memcached.so"
+
+# ========================= GATE 1/5: hardening reached every .so (before strip) =========================
 for so in apcu zstd brotli memcached msgpack; do
     readelf -sW "$EXTDIR/$so.so" | grep '__stack_chk_fail' >/dev/null \
         || fail "$so.so: hardening CFLAGS not applied"
 done
 
+# ========================= GATE 2/5: memcached client embedded statically =========================
+# Inspect NEEDED entries only: a RUNPATH string containing "libmemcached" is
+# not a dynamic dependency.
+if readelf -dW "$EXTDIR/memcached.so" | grep NEEDED | grep -E 'libmemcached|libhashkit|libsasl'; then
+    fail "memcached.so links libmemcached/hashkit/sasl dynamically, expected static"
+fi
+STRAY_RPATH=$(readelf -dW "$EXTDIR/memcached.so" | grep -E 'RPATH|RUNPATH' || true)
+if [ -n "$STRAY_RPATH" ]; then
+    echo "STRAY RPATH/RUNPATH:" >&2
+    echo "$STRAY_RPATH" >&2
+    fail "memcached.so carries a stray RPATH/RUNPATH (patchelf did not remove it)"
+fi
+readelf -sW "$EXTDIR/memcached.so" | grep 'memcached_create' | grep -v UND >/dev/null || fail "libmemcached not embedded"
+readelf -sW "$EXTDIR/memcached.so" | grep 'hashkit_' | grep -v UND >/dev/null || fail "libhashkit not embedded"
+
+# Extension INI: loaded by the builder PHP for the gates below; the /tmp copy
+# is staged into the runtime image by the rootfs step.
 mkdir -p /etc/php/conf.d /tmp/php-conf
 cat > /tmp/php-conf/00-extensions.ini <<'EOF'
 extension_dir = /usr/local/php/lib/php/extensions
@@ -738,22 +1000,115 @@ apc.enable_cli = 1
 EOF
 cp /tmp/php-conf/00-extensions.ini /etc/php/conf.d/00-extensions.ini
 
-# ========================= GATE 2/4: all extensions load =========================
+# ========================= GATE 3/5: all extensions load =========================
 for ext in apcu msgpack zstd brotli memcached; do
     php -m | grep -ix "$ext" >/dev/null || fail "$ext not loaded"
 done
 
-# ========================= GATE 3/4: functional smoke =========================
+# ========================= GATE 4/5: functional smoke =========================
 php -r 'exit(function_exists("apcu_store") && function_exists("msgpack_pack") && function_exists("zstd_compress") && function_exists("brotli_compress") && class_exists("Memcached") ? 0 : 1);' || fail "extension smoke test"
 # APCu calls pcre2_match() directly; symbols resolve from the PHP binary at dlopen.
 php -r 'apcu_store("pcre_probe", "v"); $n = 0; foreach (new APCUIterator("/^pcre_probe$/") as $entry) { $n++; } exit($n === 1 ? 0 : 1);' || fail "APCu regex iterator (external PCRE2) smoke test failed"
+php --ri memcached | grep -F "${LIBMEMCACHED_VERSION}" >/dev/null || fail "libmemcached version mismatch"
+# getServerByKey() runs the ketama continuum (embedded hashkit) without any I/O.
+php -r '$m = new Memcached(); $m->setOption(Memcached::OPT_LIBKETAMA_COMPATIBLE, true); $m->addServer("127.0.0.1", 11211); $s = $m->getServerByKey("probe"); exit(is_array($s) === true && $s["host"] === "127.0.0.1" ? 0 : 1);' || fail "memcached ketama/hashkit smoke test failed"
 echo "ext gates: OK"
 
-# ========================= GATE 4/4: strip last =========================
+# ========================= GATE 5/5: strip last =========================
 find "$EXTDIR" -name '*.so' -exec strip --strip-unneeded {} +
 SCRIPT
 
 RUN wget -O /tmp/composer.phar --tries=3 "https://getcomposer.org/download/${COMPOSER_VERSION}/composer.phar"
+
+# =============================================================================
+# Application: vendor is baked here (builder), composer never enters runtime
+# =============================================================================
+COPY . /app
+WORKDIR /app
+
+RUN <<'SCRIPT'
+set -eu
+export PATH=/usr/local/php/bin:$PATH
+export COMPOSER_ALLOW_SUPERUSER=1
+
+php -d openssl.cafile=/etc/ssl/certs/ca-certificates.crt -d curl.cainfo=/etc/ssl/certs/ca-certificates.crt \
+    /tmp/composer.phar install --no-dev --optimize-autoloader --no-interaction --classmap-authoritative
+
+# ========================= GATE: vendor autoload works =========================
+php -r 'require "/app/vendor/autoload.php";' || { echo "GATE FAILED: vendor autoload broken" >&2; exit 1; }
+
+sed -i "s/\"version\": \".*\"/\"version\": \"${IMAGE_VERSION}\"/" /app/composer.json
+grep -q "${VERSION_PLACEHOLDER}" /app/documentation/pages/static/index.html
+sed -i "s/${VERSION_PLACEHOLDER}/${IMAGE_VERSION}/g" /app/documentation/pages/static/index.html
+echo -n "${IMAGE_VERSION}" > /app/VERSION
+chmod 444 /app/VERSION
+
+find /app -type f \( -name '*.sh' -o -name '*.php' -o -path '*/bin/*' \) -exec sed -i 's/\r$//' {} +
+chmod +x /app/bin/* /app/docker-entrypoint.sh /app/config/cache-warmup.sh
+echo "app stage: OK"
+SCRIPT
+
+# =============================================================================
+# Staging: /rootfs contains EXACTLY what the runtime needs, already stripped.
+# A single COPY of this tree replaces the old "copy everything, rm later"
+# pattern, which left dead weight (static archives, headers, composer.phar)
+# permanently in intermediate layers.
+# =============================================================================
+RUN <<'SCRIPT'
+set -eu
+mkdir -p /rootfs/usr/local /rootfs/usr/lib /rootfs/usr/bin /rootfs/usr/sbin \
+         /rootfs/usr/local/bin /rootfs/etc/nginx /rootfs/etc/php/conf.d /rootfs/app
+
+# OpenSSL: shared libs + config dirs + CLI only. Drops headers, static archives
+# (*.a), pkgconfig/cmake files, misc scripts, man pages — none are used at runtime.
+cp -a /usr/local/ssl /rootfs/usr/local/ssl
+rm -rf /rootfs/usr/local/ssl/include /rootfs/usr/local/ssl/misc \
+       /rootfs/usr/local/ssl/man /rootfs/usr/local/ssl/share \
+       /rootfs/usr/local/ssl/lib*/pkgconfig /rootfs/usr/local/ssl/lib*/cmake \
+       /rootfs/usr/local/ssl/lib*/*.a
+find /rootfs/usr/local/ssl -name '*.so*' -type f -exec strip --strip-unneeded {} +
+
+# PHP: binaries + extensions only. Drops include/php (~12 MB) and lib/php/build
+# (~2 MB); phpize/php-config are useless without the build tree.
+mkdir -p /rootfs/usr/local/php/lib/php
+cp -a /usr/local/php/bin /rootfs/usr/local/php/bin
+cp -a /usr/local/php/sbin /rootfs/usr/local/php/sbin
+cp -a /usr/local/php/lib/php/extensions /rootfs/usr/local/php/lib/php/extensions
+rm -f /rootfs/usr/local/php/bin/phpize /rootfs/usr/local/php/bin/php-config
+
+# curl-impersonate: ONE copy of the stack (the shared library) plus the thin
+# tool binary linked against it. The static libcurl-impersonate.a never leaves
+# the builder. Both artifacts were stripped in the curl build step.
+cp -a /tmp/curl-install/lib*/libcurl-impersonate.so* /rootfs/usr/lib/
+cp -a /tmp/curl-install/bin/curl-impersonate /rootfs/usr/bin/curl
+
+# mimalloc: shared libs, stripped.
+cp -a /tmp/mimalloc-install/lib*/libmimalloc*.so* /rootfs/usr/lib/
+find /rootfs/usr/lib -name 'libmimalloc*.so*' -type f -exec strip --strip-unneeded {} +
+
+cp -a /usr/sbin/nginx /rootfs/usr/sbin/nginx
+cp -a /etc/nginx/mime.types /etc/nginx/fastcgi_params /etc/nginx/scgi_params \
+      /etc/nginx/uwsgi_params /etc/nginx/win-utf /etc/nginx/koi-utf /etc/nginx/koi-win \
+      /rootfs/etc/nginx/
+cp -a /usr/local/memcached/bin/memcached /rootfs/usr/local/bin/memcached
+cp -a /tmp/php-conf/00-extensions.ini /rootfs/etc/php/conf.d/00-extensions.ini
+cp -a /app/. /rootfs/app/
+
+# ========================= GATE: no build artifacts in the runtime tree =========================
+fail() { echo "ROOTFS GATE FAILED: $*" >&2; exit 1; }
+if [ -n "$(find /rootfs/usr \( -name '*.a' -o -name '*.h' -o -name '*.la' \))" ]; then
+    find /rootfs/usr \( -name '*.a' -o -name '*.h' -o -name '*.la' \) >&2
+    fail "build artifacts leaked into rootfs"
+fi
+test -x /rootfs/usr/local/php/bin/php || fail "php missing"
+test -x /rootfs/usr/local/php/sbin/php-fpm || fail "php-fpm missing"
+test -x /rootfs/usr/sbin/nginx || fail "nginx missing"
+test -x /rootfs/usr/bin/curl || fail "curl missing"
+test -x /rootfs/usr/local/bin/memcached || fail "memcached missing"
+test -f /rootfs/app/vendor/autoload.php || fail "vendor missing"
+test ! -e /rootfs/usr/local/php/bin/phpize || fail "phpize leaked"
+echo "rootfs gates: OK"
+SCRIPT
 
 # =============================================================================
 # Runtime
@@ -761,7 +1116,6 @@ RUN wget -O /tmp/composer.phar --tries=3 "https://getcomposer.org/download/${COM
 FROM alpine:${ALPINE_VERSION} AS runtime
 
 ARG IMAGE_VERSION
-ARG VERSION_PLACEHOLDER
 ARG S6_OVERLAY_VERSION
 
 ENV CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
@@ -776,19 +1130,23 @@ LABEL org.opencontainers.image.title="RSS Bridge" \
       org.opencontainers.image.version="${IMAGE_VERSION}" \
       org.opencontainers.image.source="https://github.com/LordArrin/rss-bridge"
 
-# Runtime deps + users
+# Runtime deps + users.
+# ca-certificates-bundle: the prebuilt bundle is enough, update-ca-certificates
+# is never run. No libmemcached package: the client is embedded into memcached.so
+# (this also drops libevent, libsasl, gdbm and — via the purge below — system
+# OpenSSL 3). No distro curl: /usr/bin/curl is the self-built impersonate tool.
+# tzdata stays: bin/load-env copies /usr/share/zoneinfo entries.
 RUN set -xe && \
     apk update && \
     apk upgrade --no-cache && \
     apk add --no-cache \
-      ca-certificates \
+      ca-certificates-bundle \
       libxml2 sqlite-libs oniguruma tidyhtml-libs libsodium icu-libs \
       libpng freetype libjpeg-turbo libwebp libwebpdemux libwebpmux libavif \
       zstd-libs brotli-libs \
-      libgcc libstdc++ libatomic libmemcached \
+      libgcc libstdc++ libatomic \
       tzdata \
     && \
-    update-ca-certificates && \
     mkdir -p \
       /var/run \
       /var/log/nginx \
@@ -811,82 +1169,31 @@ RUN set -xe && \
     chmod 770 /var/run/memcached && \
     rm -rf /var/cache/apk/*
 
-# Custom OpenSSL 4.1 in a private prefix; PHP/nginx resolve it via RPATH.
-# Alpine OpenSSL 3.x stays in /usr/lib for busybox/libevent
-COPY --from=builder /usr/local/ssl/ /usr/local/ssl/
-RUN ln -sf /usr/local/ssl/bin/openssl /usr/bin/openssl && ldconfig
+# Single staged copy: no dead weight in any layer.
+COPY --from=builder /rootfs/ /
 
-# Replace system curl with curl-impersonate
-COPY --from=builder /tmp/curl-install/ /tmp/curl-install/
-
-RUN rm -f /usr/lib/libcurl.so.4 /usr/lib/libcurl.so.* && \
-    rm -f /usr/bin/curl && \
-    cp /tmp/curl-install/lib*/libcurl*.so* /usr/lib/ && \
-    cp /tmp/curl-install/bin/curl-impersonate /usr/bin/curl && \
-    IMP_LIB=$(ls /usr/lib/libcurl-impersonate*.so* 2>/dev/null | head -n 1) && \
-    if [ -n "$IMP_LIB" ]; then \
-      ln -sf "$IMP_LIB" /usr/lib/libcurl.so.4; \
-      ln -sf "$IMP_LIB" /usr/lib/libcurl.so; \
-    fi && \
-    ldconfig && \
-    echo "libcurl" >> /etc/apk/protected_paths.d/lst && \
-    rm -rf /tmp/curl-install
-
-# Freenginx
-COPY --from=builder /usr/sbin/nginx /usr/sbin/nginx
-COPY --from=builder /etc/nginx/mime.types /etc/nginx/
-COPY --from=builder /etc/nginx/fastcgi_params /etc/nginx/
-COPY --from=builder /etc/nginx/scgi_params /etc/nginx/
-COPY --from=builder /etc/nginx/uwsgi_params /etc/nginx/
-COPY --from=builder /etc/nginx/win-utf /etc/nginx/
-COPY --from=builder /etc/nginx/koi-utf /etc/nginx/
-COPY --from=builder /etc/nginx/koi-win /etc/nginx/
-
-# Memcached
-COPY --from=builder /usr/local/memcached/bin/memcached /usr/local/bin/memcached
-
-# Mimalloc: fail on broken preload
-COPY --from=builder /tmp/mimalloc-install/lib*/libmimalloc* /usr/lib/
-
-RUN MIMALLOC_LIB=$(find /usr/lib -maxdepth 1 \( -name 'libmimalloc*.so*' -type f -o -type l \) | head -n1) && \
-    test -n "$MIMALLOC_LIB" && test -e "$MIMALLOC_LIB" && \
-    ln -sf "$MIMALLOC_LIB" /usr/lib/libmimalloc-secure.so && \
-    echo "/usr/lib/libmimalloc-secure.so" > /etc/ld.so.preload
-
-RUN ln -sf /usr/bin/openssl /usr/sbin/openssl
-
-# PHP (unversioned paths)
-COPY --from=builder /usr/local/php/ /usr/local/php/
-COPY --from=builder /tmp/php-conf/00-extensions.ini /etc/php/conf.d/00-extensions.ini
-COPY --from=builder /tmp/composer.phar /usr/local/bin/composer.phar
-
-RUN ln -sf /usr/local/php/bin/php /usr/bin/php && \
-    ln -sf /usr/local/php/bin/phpize /usr/bin/phpize && \
-    ln -sf /usr/local/php/bin/php-config /usr/bin/php-config && \
-    ln -sf /usr/local/php/sbin/php-fpm /usr/sbin/php-fpm && \
-    printf '#!/bin/sh\nexec /usr/bin/php /usr/local/bin/composer.phar "$@"\n' > /usr/local/bin/composer && \
-    chmod +x /usr/local/bin/composer && \
-    php -v && \
-    php-fpm -v && \
-    php -m | grep -ix memcached >/dev/null && \
-    composer --version
-
-# =============================================================================
-# s6-overlay
-# =============================================================================
+# Wiring: PHP symlinks, curl-impersonate as the one and only system libcurl
+# (both the CLI tool and PHP ext-curl resolve libcurl.so.4 to it), mimalloc
+# preload (fail fast on a broken preload), OpenSSL CLI symlinks.
 RUN set -eux; \
-    case "$(uname -m)" in \
-      x86_64)  S6_ARCH=x86_64 ;; \
-      aarch64) S6_ARCH=aarch64 ;; \
-      *) echo "unsupported arch for s6-overlay: $(uname -m)" >&2; exit 1 ;; \
-    esac; \
-    curl -fsSL -o /tmp/s6-noarch.tar.xz "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz"; \
-    curl -fsSL -o /tmp/s6-arch.tar.xz "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${S6_ARCH}.tar.xz"; \
-    tar -C / -Jxpf /tmp/s6-noarch.tar.xz; \
-    tar -C / -Jxpf /tmp/s6-arch.tar.xz; \
-    rm -f /tmp/s6-noarch.tar.xz /tmp/s6-arch.tar.xz
+    ln -sf /usr/local/php/bin/php /usr/bin/php; \
+    ln -sf /usr/local/php/sbin/php-fpm /usr/sbin/php-fpm; \
+    IMP_LIB=$(find /usr/lib -maxdepth 1 -name 'libcurl-impersonate.so*' -type f | head -n1); \
+    test -n "$IMP_LIB"; \
+    ln -sf "$IMP_LIB" /usr/lib/libcurl.so.4; \
+    ln -sf "$IMP_LIB" /usr/lib/libcurl.so; \
+    MIM_LIB=$(find /usr/lib -maxdepth 1 -name 'libmimalloc-secure.so*' -type f | head -n1); \
+    test -n "$MIM_LIB"; \
+    ln -sf "$MIM_LIB" /usr/lib/libmimalloc-secure.so; \
+    echo "/usr/lib/libmimalloc-secure.so" > /etc/ld.so.preload; \
+    ln -sf /usr/local/ssl/bin/openssl /usr/bin/openssl; \
+    ln -sf /usr/bin/openssl /usr/sbin/openssl; \
+    ldconfig; \
+    curl -V | grep IMPERSONATE
 
-# s6 service tree
+# =============================================================================
+# s6-overlay: service tree
+# =============================================================================
 COPY ./s6/ /etc/s6-overlay/
 RUN set -eux; \
     chmod +x \
@@ -899,42 +1206,104 @@ RUN set -eux; \
       /etc/s6-overlay/s6-rc.d/memcached/run /etc/s6-overlay/s6-rc.d/nginx/run \
       /etc/s6-overlay/s6-rc.d/php-fpm/run
 
-# Application configs and source
+# Application configs
 COPY ./config/php-fpm.conf /etc/php/php-fpm.conf
 COPY ./config/php-fpm-pool.conf.template /app/config/php-fpm-pool.conf.template
 COPY ./config/php.ini /etc/php/conf.d/rss-bridge.ini
 COPY ./config/nginx-main.conf /etc/nginx/nginx.conf
 COPY ./config/nginx.conf /etc/nginx/http.d/default.conf
 
-COPY LICENSE ./
-COPY --chown=nginx:nginx ./ /app/
-
 WORKDIR /app
 
 # ========================= GATE: no versioned PHP paths in configs =========================
-RUN ! grep -RInE '/etc/php8[0-9]|/run/php8[0-9]|php-fpm8[0-9]' \
+RUN set -eux; \
+    chown -R nginx:nginx /app; \
+    chmod 750 /app/cache/opcache; \
+    ! grep -RInE '/etc/php8[0-9]|/run/php8[0-9]|php-fpm8[0-9]' \
       /app/config /app/bin /etc/nginx/http.d /etc/php \
       || { echo "GATE FAILED: versioned PHP path leaked into configs" >&2; exit 1; }
 
-RUN echo -n "${IMAGE_VERSION}" > /app/VERSION && \
-    chown nginx:nginx /app/VERSION && \
-    chmod 444 /app/VERSION
+# s6-overlay binaries (downloaded with the impersonate curl)
+RUN set -eux; \
+    case "$(uname -m)" in \
+      x86_64)  S6_ARCH=x86_64 ;; \
+      aarch64) S6_ARCH=aarch64 ;; \
+      *) echo "unsupported arch for s6-overlay: $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/s6-noarch.tar.xz "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz"; \
+    curl -fsSL -o /tmp/s6-arch.tar.xz "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${S6_ARCH}.tar.xz"; \
+    tar -C / -Jxpf /tmp/s6-noarch.tar.xz; \
+    tar -C / -Jxpf /tmp/s6-arch.tar.xz; \
+    rm -f /tmp/s6-noarch.tar.xz /tmp/s6-arch.tar.xz
 
-RUN find /app -type f \( -name '*.sh' -o -name '*.php' -o -path '*/bin/*' \) -exec sed -i 's/\r$//' {} +
+# Security: drop the apk toolchain and orphaned system packages so nothing can
+# be installed at runtime. With the self-built static libmemcached no libevent
+# consumer remains, so system OpenSSL 3 (libssl3/libcrypto3/libtls3), ssl_client
+# and alpine-keys become purgeable. A candidate is KEPT only if something
+# OUTSIDE the candidate set still requires it; the fixpoint loop propagates
+# "kept" through reverse dependencies so a kept package never loses its libs.
+# apk info -r prints "<pkg>-<ver> is required by:" as a header line (filtered
+# out: it contains spaces) and dependents as name-version tokens; norm() strips
+# the trailing version-release pair only when a -digit segment is present.
+RUN set -eux; \
+    CAND="ssl_client libtls3 libssl3 libcrypto3 alpine-keys apk-tools"; \
+    norm() { n="$1"; case "$n" in *-[0-9]*) n="${n%-*}"; n="${n%-*}" ;; esac; printf '%s' "$n"; }; \
+    rdeps() { apk info -r "$1" 2>/dev/null | grep -E '^[A-Za-z0-9_.+-]+$' || true; }; \
+    PRESENT=""; \
+    for p in $CAND; do \
+        if apk info -e "$p" >/dev/null 2>&1; then PRESENT="$PRESENT $p"; fi; \
+    done; \
+    KEEP=""; \
+    for p in $PRESENT; do \
+        for r in $(rdeps "$p"); do \
+            rn=$(norm "$r"); \
+            case " $CAND " in *" $rn "*) ;; *) KEEP="$KEEP $p"; break ;; esac; \
+        done; \
+    done; \
+    CHANGED=1; \
+    while [ "$CHANGED" = "1" ]; do \
+        CHANGED=0; \
+        for p in $PRESENT; do \
+            case " $KEEP " in *" $p "*) continue ;; esac; \
+            for r in $(rdeps "$p"); do \
+                rn=$(norm "$r"); \
+                case " $KEEP " in *" $rn "*) KEEP="$KEEP $p"; CHANGED=1; break ;; esac; \
+            done; \
+        done; \
+    done; \
+    PURGE=""; \
+    for p in $PRESENT; do \
+        case " $KEEP " in *" $p "*) ;; *) PURGE="$PURGE $p" ;; esac; \
+    done; \
+    if [ -n "$KEEP" ]; then echo "keeping (still required):$KEEP"; fi; \
+    if [ -n "$PURGE" ]; then echo "purging:$PURGE"; apk del --purge $PURGE; fi; \
+    rm -rf /sbin/apk /usr/bin/apk /usr/sbin/apk /lib/libapk.so* /usr/lib/libapk* /etc/apk /var/cache/apk /usr/share/apk; \
+    find /lib/apk/db -mindepth 1 -maxdepth 1 ! -name installed -exec rm -rf {} +; \
+    ldconfig
 
-RUN sed -i "s/\"version\": \".*\"/\"version\": \"${IMAGE_VERSION}\"/" /app/composer.json && \
-    composer install --no-dev --optimize-autoloader --no-interaction --classmap-authoritative && \
-    grep -q "${VERSION_PLACEHOLDER}" /app/documentation/pages/static/index.html && \
-    sed -i "s/${VERSION_PLACEHOLDER}/${IMAGE_VERSION}/g" /app/documentation/pages/static/index.html && \
-    chmod +x /app/bin/* && \
-    chmod +x /app/docker-entrypoint.sh && \
-    chmod +x /app/config/cache-warmup.sh
+# ========================= GATE: runtime smoke + shared-library resolution =========================
+# musl prints loader errors on STDERR, so 2>/dev/null would hide missing libs.
+# Capture both streams. "Error relocating" is expected ONLY for PHP extensions
+# (Zend symbols resolve from the PHP binary at dlopen); anywhere else it is a
+# defect. This gate now also covers the thin curl tool -> libcurl.so.4 chain.
+RUN set -eux; \
+    php -v; \
+    php-fpm -v; \
+    for ext in apcu msgpack zstd brotli memcached; do php -m | grep -ix "$ext"; done; \
+    nginx -t; \
+    curl --version; \
+    export LD_LIBRARY_PATH=/usr/local/ssl/lib64:/usr/local/ssl/lib; \
+    fail=0; \
+    for f in $(find /usr/bin /usr/sbin /usr/lib /usr/local /bin /sbin /command -type f 2>/dev/null); do \
+      head -c 4 "$f" 2>/dev/null | grep -q ELF || continue; \
+      out=$(ldd "$f" 2>&1) || true; \
+      case "$out" in *"Error loading shared library"*) echo "MISSING LIB: $f" >&2; fail=1 ;; esac; \
+      case "$f" in */php/extensions/*) continue ;; esac; \
+      case "$out" in *"Error relocating"*) echo "UNRESOLVED SYMBOLS: $f" >&2; fail=1 ;; esac; \
+    done; \
+    [ "$fail" -eq 0 ] || { echo "GATE FAILED: unresolved shared libraries" >&2; exit 1; }
 
-# Security: remove the apk toolchain so packages cannot be installed at runtime
-RUN rm -rf /sbin/apk /usr/bin/apk /usr/sbin/apk /lib/libapk.so* /usr/lib/libapk* /etc/apk /var/cache/apk && \
-    find /lib/apk/db -mindepth 1 -maxdepth 1 ! -name installed -exec rm -rf {} +
-
-# App-level healthcheck (nginx + PHP-FPM)
+# App-level healthcheck (nginx + PHP-FPM), via the impersonate curl
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
   CMD curl -fsS --compressed "http://localhost/?action=health" || exit 1
 

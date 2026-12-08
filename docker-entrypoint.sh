@@ -48,9 +48,11 @@ if [ "${CACHE_TYPE:-memcached}" = "file" ]; then
     find "${CACHE_FILE_PATH:-/app/cache}" -maxdepth 1 -name '*.lock' -type f -delete 2>/dev/null || true
 fi
 
-# Generate composer autoloader if missing
+# Vendor must be baked into the image (composer is not shipped)
 if [ ! -f /app/vendor/autoload.php ]; then
-    cd /app && composer dump-autoload --optimize --no-interaction --classmap-authoritative >/dev/null 2>&1
+    echo "ERROR: /app/vendor/autoload.php is missing; the image ships a baked vendor directory." >&2
+    echo "Rebuild the image instead of mounting over /app without vendor." >&2
+    exit 1
 fi
 
 # Read memcached configuration and persist it for the memcached service

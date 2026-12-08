@@ -15,8 +15,8 @@ A modern fork of [RSS-Bridge](https://github.com/RSS-Bridge/rss-bridge) — late
 - **Native `\Dom\HTMLDocument`** parser instead of the legacy `simple_html_dom`
 - **Safe bridge loading** — each bridge runs in an isolated process; a broken one can't crash the app
 - **Instant front page** — metadata cache renders regardless of bridge count
-- **Working proxies** — FlareSolverr, Telegram (TgWS) and plain HTTP
-- **Browser-grade requests** — curl-impersonate with BoringSSL TLS fingerprints
+- **Working proxies** — FlareSolverr, Trawl, Cloudflare WARP and Telegram (TgWS)
+- **Browser-grade requests** — latest curl-impersonate with BoringSSL TLS fingerprints
 - **Hardened SSRF protection** — DNS pinning via `CURLOPT_RESOLVE` and strict CIDR blocking
 
 ## Quick start
