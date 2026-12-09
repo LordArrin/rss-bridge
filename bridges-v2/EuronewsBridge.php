@@ -5,14 +5,39 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
+use RSSBridge\Utils\Json;
+
+use function break_annoying_html_tags;
+use function e;
+use function handleYoutube;
+use function urljoin;
 
 final class EuronewsBridge extends BridgeAbstract
 {
     public const NAME = 'Euronews';
     public const URI = 'https://www.euronews.com/';
-    public const CACHE_TIMEOUT = 600;
+    public const CACHE_TIMEOUT = 900;
     public const DESCRIPTION = 'Return articles from the "Just In" feed of Euronews.';
     public const MAINTAINER = 'No maintainer';
+
+    /** Related-content widgets stripped from the article DOM. */
+    private const array RELATED_SELECTORS = [
+        '.c-widget-related',
+        '.c-widget-related__article',
+    ];
+
+    /**
+     * Advertising blocks
+     */
+    private const array AD_SELECTORS = [
+        '.c-ad',
+        '.c-ad__adzone',
+        '.c-ad__placeholder',
+        '.advertising',
+        '.adzone-block',
+        '[data-ad-id]',
+        '[data-ad-type]',
+    ];
 
     public const PARAMETERS = [
         '' => [
@@ -47,26 +72,22 @@ final class EuronewsBridge extends BridgeAbstract
 
     public function collectData(): void
     {
-        $limit = (int)($this->getInput('limit') ?? 10);
+        $limit = (int) ($this->getInput('limit') ?? 10);
         $limit = min(20, max(1, $limit));
 
-        $lang = $this->getInput('lang');
-
-        if (is_string($lang) === false) {
-            $lang = 'www.euronews.com';
-        }
-
-        if ($lang === 'euronews.com') {
-            $lang = 'www.euronews.com';
-        }
+        $lang = (string) ($this->getInput('lang') ?? 'www.euronews.com');
 
         $rootUrl = 'https://' . $lang;
         $url = $rootUrl . '/api/timeline.json?limit=' . $limit;
-        $json = (string) getContents($url);
-        $data = json_decode($json, true);
+
+        try {
+            $data = Json::decode(getContents($url, ['Accept: application/json']));
+        } catch (\JsonException $e) {
+            throwServerException('Invalid JSON from Euronews API: ' . $e->getMessage());
+        }
 
         if (is_array($data) === false) {
-            return;
+            throwServerException('Unexpected Euronews API response structure');
         }
 
         foreach ($data as $datum) {
@@ -74,34 +95,64 @@ final class EuronewsBridge extends BridgeAbstract
                 continue;
             }
 
-            $datumUri = $rootUrl . ($datum['path'] ?? '');
-            $urlDatum = $this->getItemContent($datumUri);
-            $categories = [];
-
-            if (isset($datum['program']['title']) === true) {
-                $categories[] = (string)$datum['program']['title'];
+            $path = (string) ($datum['path'] ?? '');
+            if ($path === '') {
+                continue;
             }
 
+            $datumUri = $rootUrl . $path;
+            $urlDatum = $this->getItemContent($datumUri);
+
+            $categories = [];
+            if (isset($datum['program']['title']) === true) {
+                $categories[] = (string) $datum['program']['title'];
+            }
+            if (isset($datum['label']['title']) === true) {
+                $categories[] = (string) $datum['label']['title'];
+            }
             if (isset($datum['themes']) === true && is_array($datum['themes']) === true) {
                 foreach ($datum['themes'] as $theme) {
-                    if (isset($theme['title']) === true) {
-                        $categories[] = (string)$theme['title'];
+                    if (is_array($theme) === true && isset($theme['title']) === true) {
+                        $categories[] = (string) $theme['title'];
                     }
                 }
             }
 
+            $uid = (string) ($datum['id'] ?? '');
+            if ($uid === '') {
+                $uid = $datumUri;
+            }
+
+            $content = $urlDatum['content'];
+            if ($content === '' && isset($datum['leadin']) === true && is_string($datum['leadin']) === true) {
+                $content = '<p>' . e($datum['leadin']) . '</p>';
+            }
+
             $item = [
                 'uri' => $datumUri,
-                'title' => (string)($datum['title'] ?? ''),
-                'uid' => (string)($datum['id'] ?? ''),
-                'timestamp' => $datum['publishedAt'] ?? null,
-                'content' => $urlDatum['content'] ?? '',
-                'author' => $urlDatum['author'] ?? null,
-                'enclosures' => $urlDatum['enclosures'] ?? [],
-                'categories' => array_unique($categories),
+                'title' => (string) ($datum['title'] ?? ''),
+                'uid' => $uid,
+                'content' => $content,
+                'author' => $urlDatum['author'],
+                'enclosures' => $urlDatum['enclosures'],
+                'categories' => array_values(array_unique($categories)),
             ];
 
+            $publishedAt = $datum['publishedAt'] ?? null;
+            if (is_int($publishedAt) === true) {
+                $item['timestamp'] = $publishedAt;
+            } elseif (is_string($publishedAt) === true) {
+                $parsed = strtotime($publishedAt);
+                if ($parsed !== false) {
+                    $item['timestamp'] = $parsed;
+                }
+            }
+
             $this->items[] = $item;
+        }
+
+        if ($this->items === []) {
+            throwServerException('No articles found in the Euronews "Just In" feed');
         }
     }
 
@@ -111,14 +162,10 @@ final class EuronewsBridge extends BridgeAbstract
     private function getItemContent(string $url): array
     {
         try {
-            $html = (string) getContents($url);
-        } catch (\Exception $e) {
-            return ['author' => 'Euronews', 'content' => '', 'enclosures' => []];
-        }
-
-        try {
-            $dom = parseHtmlDocument($html);
-        } catch (\Throwable) {
+            $dom = parseHtmlDocument(getContents($url));
+        } catch (\Throwable $e) {
+            // Best-effort boundary: degrade to a link-only item, but log the failure.
+            $this->logger?->warning('Euronews: article fetch/parse failed for ' . $url . ': ' . $e->getMessage());
             return ['author' => 'Euronews', 'content' => '', 'enclosures' => []];
         }
 
@@ -126,116 +173,117 @@ final class EuronewsBridge extends BridgeAbstract
         $content = '';
         $enclosures = [];
 
-        $jsonLdScripts = $dom->querySelectorAll('script[type="application/ld+json"]');
-        foreach ($jsonLdScripts as $jsonLdScript) {
-            $jsonData = json_decode($jsonLdScript->textContent ?? '', true);
+        foreach ($dom->querySelectorAll('script[type="application/ld+json"]') as $jsonLdScript) {
+            try {
+                $jsonData = Json::decode($jsonLdScript->textContent ?? '');
+            } catch (\JsonException) {
+                // Malformed JSON-LD block: skip it and try the next one.
+                continue;
+            }
 
             if (is_array($jsonData) === false) {
                 continue;
             }
 
-            if (isset($jsonData['@graph']) === true && is_array($jsonData['@graph']) === true) {
-                foreach ($jsonData['@graph'] as $graphItem) {
-                    if (is_array($graphItem) === false) {
-                        continue;
-                    }
+            if (isset($jsonData['@graph']) === false || is_array($jsonData['@graph']) === false) {
+                continue;
+            }
 
-                    $itemType = $graphItem['@type'] ?? '';
-                    if ($itemType !== 'NewsArticle') {
-                        continue;
-                    }
+            foreach ($jsonData['@graph'] as $graphItem) {
+                if (is_array($graphItem) === false) {
+                    continue;
+                }
 
-                    if (isset($graphItem['author']) === true) {
-                        if (is_array($graphItem['author']) === true) {
-                            $authorNames = [];
-                            foreach ($graphItem['author'] as $authorEntry) {
-                                if (is_array($authorEntry) === true && isset($authorEntry['name']) === true) {
-                                    $authorNames[] = (string)$authorEntry['name'];
-                                }
+                $itemType = $graphItem['@type'] ?? '';
+                if ($itemType !== 'NewsArticle') {
+                    continue;
+                }
+
+                if (isset($graphItem['author']) === true) {
+                    if (is_array($graphItem['author']) === true) {
+                        $authorNames = [];
+                        foreach ($graphItem['author'] as $authorEntry) {
+                            if (is_array($authorEntry) === true && isset($authorEntry['name']) === true) {
+                                $authorNames[] = (string) $authorEntry['name'];
                             }
-                            if (count($authorNames) > 0) {
-                                $author = implode(', ', $authorNames);
-                            }
-                        } elseif (isset($graphItem['author']['name']) === true) {
-                            $author = (string)$graphItem['author']['name'];
                         }
-                    }
-
-                    if (isset($graphItem['image']) === true) {
-                        $imageUrl = $graphItem['image']['url'] ?? '';
-                        $imageCaption = $graphItem['image']['caption'] ?? '';
-                        if ($imageUrl !== '') {
-                            $content .= '<figure>';
-                            $content .= '<img src="' . e($imageUrl) . '">';
-                            if ($imageCaption !== '') {
-                                $content .= '<figcaption>' . e($imageCaption) . '</figcaption>';
-                            }
-                            $content .= '</figure><br>';
+                        if ($authorNames !== []) {
+                            $author = implode(', ', $authorNames);
                         }
+                    } elseif (isset($graphItem['author']['name']) === true) {
+                        $author = (string) $graphItem['author']['name'];
                     }
+                }
 
-                    if (isset($graphItem['video']['contentUrl']) === true) {
-                        $enclosures[] = (string)$graphItem['video']['contentUrl'];
+                if (isset($graphItem['image']) === true) {
+                    $imageUrl = $graphItem['image']['url'] ?? '';
+                    $imageCaption = $graphItem['image']['caption'] ?? '';
+                    if (is_string($imageUrl) === true && $imageUrl !== '') {
+                        $content .= '<figure>';
+                        $content .= '<img src="' . e(urljoin($url, $imageUrl)) . '">';
+                        if (is_string($imageCaption) === true && $imageCaption !== '') {
+                            $content .= '<figcaption>' . e($imageCaption) . '</figcaption>';
+                        }
+                        $content .= '</figure><br>';
                     }
+                }
+
+                $videoUrl = $graphItem['video']['contentUrl'] ?? null;
+                if (is_string($videoUrl) === true && $videoUrl !== '') {
+                    $enclosures[] = $videoUrl;
                 }
             }
         }
 
-        // Remove related articles widgets
-        $relatedSelectors = ['.c-widget-related', '.c-widget-related__article'];
-        foreach ($relatedSelectors as $selector) {
-            foreach ($dom->querySelectorAll($selector) as $related) {
-                $related->remove();
-            }
-        }
+        $this->stripBlocks($dom);
 
-        // Добавляем summary (подзаголовок)
         $summary = $dom->querySelector('.c-article-summary');
         if ($summary !== null) {
-            $summaryText = $summary->textContent ?? '';
+            $summaryText = trim($summary->textContent ?? '');
             if ($summaryText !== '') {
                 $content .= '<p><em>' . e($summaryText) . '</em></p>';
             }
         }
 
-        // Основной контент статьи - пробуем несколько вариантов селекторов
         $articleContent = $dom->querySelector('.js-article-content.c-article-content');
-
         if ($articleContent === null) {
             $articleContent = $dom->querySelector('.js-article-content');
         }
-
         if ($articleContent === null) {
             $articleContent = $dom->querySelector('.c-article-content');
         }
-
         if ($articleContent === null) {
             $articleContent = $dom->querySelector('[class*="article-content"]');
         }
 
         if ($articleContent !== null) {
-            // Извлекаем весь innerHTML элемента как есть
-            $articleHtml = $articleContent->innerHTML ?? '';
+            foreach ($articleContent->querySelectorAll('img[src], a[href]') as $element) {
+                $attribute = $element->localName === 'img' ? 'src' : 'href';
+                $value = $element->getAttribute($attribute) ?? '';
+                if ($value !== '') {
+                    $element->setAttribute($attribute, urljoin($url, $value));
+                }
+            }
+
+            $articleHtml = break_annoying_html_tags($articleContent->innerHTML, true);
             if ($articleHtml !== '') {
                 $content .= $articleHtml;
             }
-        }
-
-        // Fallback для видео-статей
-        if ($articleContent === null) {
+        } else {
+            // Fallback for video articles without a text body.
             $image = $dom->querySelector('.c-article-media__img');
             if ($image !== null) {
                 $imgSrc = $image->getAttribute('src') ?? '';
                 if ($imgSrc !== '') {
                     $content .= '<figure>';
-                    $content .= '<img src="' . e($imgSrc) . '">';
+                    $content .= '<img src="' . e(urljoin($url, $imgSrc)) . '">';
                     $content .= '</figure><br>';
                 }
             }
 
             $description = $dom->querySelector('.m-object__description');
             if ($description !== null) {
-                $descText = $description->textContent ?? '';
+                $descText = trim($description->textContent ?? '');
                 if ($descText !== '') {
                     $content .= '<div>' . e($descText) . '</div>';
                 }
@@ -264,5 +312,29 @@ final class EuronewsBridge extends BridgeAbstract
             'content' => $content,
             'enclosures' => $enclosures,
         ];
+    }
+
+    /**
+     * Remove related-content widgets and ad blocks before extracting article HTML.
+     */
+    private function stripBlocks(\Dom\HTMLDocument $dom): void
+    {
+        foreach ([...self::RELATED_SELECTORS, ...self::AD_SELECTORS] as $selector) {
+            foreach ($dom->querySelectorAll($selector) as $node) {
+                $wrapper = $node->parentElement;
+                $node->remove();
+
+                if ($wrapper === null || $wrapper->localName !== 'div') {
+                    continue;
+                }
+                if ($wrapper->children->length !== 0 || trim($wrapper->textContent ?? '') !== '') {
+                    continue;
+                }
+                if (str_contains($wrapper->getAttribute('class') ?? '', 'article-content') === true) {
+                    continue;
+                }
+                $wrapper->remove();
+            }
+        }
     }
 }

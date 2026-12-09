@@ -5,6 +5,13 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
+use RSSBridge\Utils\Json;
+
+use function break_annoying_html_tags;
+use function html_find_seo_metadata;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
+use function urljoin;
 
 final class DevToBridge extends BridgeAbstract
 {
@@ -13,6 +20,24 @@ final class DevToBridge extends BridgeAbstract
     public const DESCRIPTION = 'Top posts and trending guides from DEV.to community';
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
+
+    private const int API_CACHE_TTL = 300;
+    private const int ARTICLE_CACHE_TTL = 86400;
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
+
+    /** Code-block chrome and icons stripped from the article body. */
+    private const array STRIP_SELECTORS = [
+        '.highlight__panel',
+        '.js-fullscreen-code-action',
+        '.highlight__panel-action',
+        '.crayons-icon',
+        '.js-actions-panel',
+        'button[class*="highlight"]',
+        'div[class*="panel"][class*="action"]',
+    ];
 
     public const PARAMETERS = [
         'Top Posts' => [
@@ -40,6 +65,29 @@ final class DevToBridge extends BridgeAbstract
                 'defaultValue' => 10,
             ],
         ],
+        'global' => [
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images server-side and embed them as data URIs, so readers need no direct access to media2.dev.to. Auto enables this whenever a proxy profile is selected',
+            ],
+        ],
     ];
 
     public function collectData(): void
@@ -55,6 +103,70 @@ final class DevToBridge extends BridgeAbstract
         }
     }
 
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return in_array($profile, ['cf'], true) === true ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    private function fetchDom(string $url, int $cacheTtl = self::CACHE_TIMEOUT): \Dom\HTMLDocument
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getSimpleHTMLDOM($url);
+        }
+
+        return getProtectedSimpleHTMLDOM($url, $profile, [
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
+    }
+
     private function cleanArticleContent(string $html, string $baseUrl): string
     {
         if ($html === '') {
@@ -63,49 +175,31 @@ final class DevToBridge extends BridgeAbstract
 
         try {
             $dom = parseHtmlDocument($html);
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            // Best-effort normalization: fall back to the raw fragment, but log it.
+            $this->logger?->info('devto: could not parse article fragment: ' . $e->getMessage());
             return $html;
         }
 
-        foreach ($dom->querySelectorAll('img[src]') as $img) {
-            $src = $img->getAttribute('src');
-            if ($src !== null) {
-                $hasHttp = str_starts_with($src, 'http://');
-                $hasHttps = str_starts_with($src, 'https://');
-                if ($hasHttp === false && $hasHttps === false) {
-                    $absoluteUrl = urljoin($baseUrl, $src);
-                    if ($absoluteUrl !== null && $absoluteUrl !== '') {
-                        $img->setAttribute('src', $absoluteUrl);
-                    }
-                }
+        foreach ($dom->querySelectorAll('img[src], a[href]') as $element) {
+            $attribute = $element->localName === 'img' ? 'src' : 'href';
+            $value = $element->getAttribute($attribute) ?? '';
+            if ($value !== '') {
+                $element->setAttribute($attribute, urljoin($baseUrl, $value));
             }
         }
 
-        foreach ($dom->querySelectorAll('a[href]') as $link) {
-            $href = $link->getAttribute('href');
-            if ($href !== null) {
-                $hasHttp = str_starts_with($href, 'http://');
-                $hasHttps = str_starts_with($href, 'https://');
-                if ($hasHttp === false && $hasHttps === false) {
-                    $absoluteUrl = urljoin($baseUrl, $href);
-                    if ($absoluteUrl !== null && $absoluteUrl !== '') {
-                        $link->setAttribute('href', $absoluteUrl);
-                    }
+        if ($this->shouldEmbedImages() === true) {
+            foreach ($dom->querySelectorAll('img[src]') as $img) {
+                $src = $img->getAttribute('src') ?? '';
+                if ($src === '' || str_starts_with($src, 'data:') === true) {
+                    continue;
                 }
+                $img->setAttribute('src', $this->embedImage($src));
             }
         }
 
-        $selectorsToRemove = [
-            '.highlight__panel',
-            '.js-fullscreen-code-action',
-            '.highlight__panel-action',
-            '.crayons-icon',
-            '.js-actions-panel',
-            'button[class*="highlight"]',
-            'div[class*="panel"][class*="action"]',
-        ];
-
-        foreach ($selectorsToRemove as $selector) {
+        foreach (self::STRIP_SELECTORS as $selector) {
             foreach ($dom->querySelectorAll($selector) as $element) {
                 $element->remove();
             }
@@ -113,48 +207,28 @@ final class DevToBridge extends BridgeAbstract
 
         $body = $dom->querySelector('body');
         if ($body !== null) {
-            $savedHtml = $dom->saveHtml($body);
+            $cleanedHtml = $body->innerHTML;
         } else {
-            $savedHtml = $dom->saveHtml($dom->documentElement);
+            $root = $dom->documentElement;
+            $cleanedHtml = $root !== null ? $root->innerHTML : $html;
         }
 
-        $cleanedHtml = $savedHtml;
-
-        if (str_starts_with($cleanedHtml, '<body>') === true) {
-            $replaced = preg_replace('/^<body>|<\/body>$/', '', $cleanedHtml);
-            if ($replaced !== null && $replaced !== '') {
-                $cleanedHtml = $replaced;
-            }
-        }
-
-        $cleaned = break_annoying_html_tags($cleanedHtml);
-
-        return $cleaned;
+        return break_annoying_html_tags($cleanedHtml, true);
     }
 
     private function collectTopPosts(): void
     {
-        $period = (string)$this->getInput('period');
+        $period = (string) ($this->getInput('period') ?? 'week');
+        $limit = (int) ($this->getInput('limit') ?? 15);
 
-        $limitInput = $this->getInput('limit');
-        $limit = $limitInput !== null && $limitInput !== '' ? (int)$limitInput : 15;
-
+        $interval = match ($period) {
+            'week' => '-7 days',
+            'month' => '-1 month',
+            'year' => '-1 year',
+            default => '-5 years',
+        };
         $date = new \DateTime();
-        switch ($period) {
-            case 'week':
-                $date->modify('-7 days');
-                break;
-            case 'month':
-                $date->modify('-1 month');
-                break;
-            case 'year':
-                $date->modify('-1 year');
-                break;
-            case 'infinity':
-            default:
-                $date->modify('-5 years');
-                break;
-        }
+        $date->modify($interval);
 
         $apiUrl = sprintf(
             'https://dev.to/search/feed_content?per_page=%d&sort_by=public_reactions_count&sort_direction=desc&approved=&class_name=Article&published_at[gte]=%s',
@@ -164,61 +238,69 @@ final class DevToBridge extends BridgeAbstract
 
         $cacheKey = 'devto_api_' . md5($apiUrl);
         $success = false;
-        $response = apcu_fetch($cacheKey, $success);
+        $cached = apcu_fetch($cacheKey, $success);
+        $json = $success === true && is_string($cached) === true ? $cached : '';
 
-        if ($success === false) {
-            try {
-                $response = getContents($apiUrl, ['Accept: application/json']);
-                apcu_store($cacheKey, $response, 300);
-            } catch (\Exception $e) {
-                throwServerException('Failed to fetch data from DEV.to API: ' . $e->getMessage());
+        if ($json === '') {
+            $json = $this->fetchContents($apiUrl, ['Accept: application/json'], self::API_CACHE_TTL);
+            if ($json !== '') {
+                apcu_store($cacheKey, $json, self::API_CACHE_TTL);
             }
         }
 
-        $data = json_decode((string)$response, true, 512, JSON_THROW_ON_ERROR);
-
-        if (isset($data['result']) === false) {
-            throwServerException('Invalid API response structure');
+        try {
+            $data = Json::decode($json);
+        } catch (\JsonException $e) {
+            throwServerException('Invalid JSON from DEV.to API: ' . $e->getMessage());
         }
 
-        if (is_array($data['result']) === false) {
+        if (is_array($data) === false || isset($data['result']) === false || is_array($data['result']) === false) {
             throwServerException('Invalid API response structure');
         }
 
         foreach ($data['result'] as $item) {
-            $articleUrl = 'https://dev.to' . ($item['path'] ?? '');
-
-            if ($articleUrl === 'https://dev.to') {
+            if (is_array($item) === false) {
                 continue;
             }
 
-            try {
-                $articleHtml = getContents($articleUrl);
-            } catch (\Exception $e) {
+            $path = (string) ($item['path'] ?? '');
+            if ($path === '') {
                 continue;
             }
+            $articleUrl = 'https://dev.to' . $path;
 
             try {
-                $articleDom = parseHtmlDocument($articleHtml);
-            } catch (\Throwable) {
+                $articleDom = $this->fetchDom($articleUrl, self::ARTICLE_CACHE_TTL);
+            } catch (\Throwable $e) {
+                $this->logger?->info('devto: could not fetch article ' . $articleUrl . ': ' . $e->getMessage());
                 continue;
             }
 
             $bodyEl = $articleDom->querySelector('.crayons-article__body');
-            $content = $bodyEl !== null ? $bodyEl->innerHTML : '';
-            $content = $this->cleanArticleContent($content, $articleUrl);
+            $content = $this->cleanArticleContent($bodyEl->innerHTML ?? '', $articleUrl);
 
             $metadata = html_find_seo_metadata($articleDom->saveHtml());
+            $seoTimestamp = $metadata['timestamp'] ?? null;
 
-            $publishedAtInt = isset($item['published_at_int']) === true ? (int)$item['published_at_int'] : time();
+            $publishedAtInt = isset($item['published_at_int']) === true ? (int) $item['published_at_int'] : time();
+            $authorName = $item['user']['name'] ?? null;
+
+            $categories = [];
+            if (isset($item['tag_list']) === true && is_array($item['tag_list']) === true) {
+                foreach ($item['tag_list'] as $tag) {
+                    if (is_string($tag) === true && $tag !== '') {
+                        $categories[] = $tag;
+                    }
+                }
+            }
 
             $this->items[] = [
-                'title' => $item['title'] ?? 'Untitled',
+                'title' => (string) ($item['title'] ?? 'Untitled'),
                 'uri' => $articleUrl,
                 'content' => $content,
-                'timestamp' => $metadata['timestamp'] ?? $publishedAtInt,
-                'author' => $item['user']['name'] ?? null,
-                'categories' => $item['tag_list'] ?? [],
+                'timestamp' => is_int($seoTimestamp) === true ? $seoTimestamp : $publishedAtInt,
+                'author' => is_string($authorName) === true ? $authorName : null,
+                'categories' => $categories,
                 'uid' => $articleUrl,
             ];
         }
@@ -226,64 +308,40 @@ final class DevToBridge extends BridgeAbstract
 
     private function collectGuides(): void
     {
-        $limitInput = $this->getInput('limit');
-        $limit = $limitInput !== null && $limitInput !== '' ? (int)$limitInput : 10;
+        $limit = (int) ($this->getInput('limit') ?? 10);
 
-        try {
-            $indexHtml = getContents(self::URI);
-        } catch (\Exception $e) {
-            throwServerException('Failed to fetch DEV.to homepage: ' . $e->getMessage());
-        }
-
-        try {
-            $dom = parseHtmlDocument($indexHtml);
-        } catch (\Throwable) {
-            throwServerException('Failed to parse DEV.to homepage');
-        }
-
-        $guideLinks = $dom->querySelectorAll('.widget-link-list .crayons-link--contentful');
+        $dom = $this->fetchDom(self::URI);
 
         $count = 0;
-        foreach ($guideLinks as $link) {
+        foreach ($dom->querySelectorAll('.widget-link-list .crayons-link--contentful') as $link) {
             if ($count >= $limit) {
                 break;
             }
 
             $href = $link->getAttribute('href');
-            if ($href === null) {
-                continue;
-            }
-
-            if ($href === '/') {
+            if ($href === null || $href === '/') {
                 continue;
             }
 
             $guideUrl = urljoin(self::URI, $href);
-            if ($guideUrl === null || $guideUrl === '') {
+            if ($guideUrl === '') {
                 continue;
             }
 
             $title = trim($link->textContent ?? '');
-
             if ($title === '') {
                 continue;
             }
 
             try {
-                $guideHtml = getContents($guideUrl);
-            } catch (\Exception $e) {
-                continue;
-            }
-
-            try {
-                $guideDom = parseHtmlDocument($guideHtml);
-            } catch (\Throwable) {
+                $guideDom = $this->fetchDom($guideUrl, self::ARTICLE_CACHE_TTL);
+            } catch (\Throwable $e) {
+                $this->logger?->info('devto: could not fetch guide ' . $guideUrl . ': ' . $e->getMessage());
                 continue;
             }
 
             $bodyEl = $guideDom->querySelector('.crayons-article__body');
-            $content = $bodyEl !== null ? $bodyEl->innerHTML : '';
-            $content = $this->cleanArticleContent($content, $guideUrl);
+            $content = $this->cleanArticleContent($bodyEl->innerHTML ?? '', $guideUrl);
 
             $authorEl = $guideDom->querySelector('.crayons-article__header__meta .fw-bold');
             $authorName = $authorEl !== null ? trim($authorEl->textContent ?? '') : null;
@@ -296,28 +354,20 @@ final class DevToBridge extends BridgeAbstract
                 }
             }
 
-            $timeEl = $guideDom->querySelector('time[datetime]');
             $timestamp = null;
-            if ($timeEl !== null) {
-                $dateStr = $timeEl->getAttribute('datetime');
-                if ($dateStr !== null) {
-                    $parsedTime = strtotime($dateStr);
-                    if ($parsedTime !== false) {
-                        $timestamp = $parsedTime;
-                    }
+            $dateStr = $guideDom->querySelector('time[datetime]')?->getAttribute('datetime');
+            if ($dateStr !== null) {
+                $parsedTime = strtotime($dateStr);
+                if ($parsedTime !== false) {
+                    $timestamp = $parsedTime;
                 }
-            }
-
-            $finalTimestamp = time();
-            if ($timestamp !== null) {
-                $finalTimestamp = $timestamp;
             }
 
             $this->items[] = [
                 'title' => $title,
                 'uri' => $guideUrl,
                 'content' => $content,
-                'timestamp' => $finalTimestamp,
+                'timestamp' => $timestamp ?? time(),
                 'author' => $authorName,
                 'categories' => $tags,
                 'uid' => $guideUrl,

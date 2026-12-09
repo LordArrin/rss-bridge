@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
+use RSSBridge\Utils\Json;
+
+use function e;
+use function strip_invisible_unicode;
 
 final class BookMyShowBridge extends BridgeAbstract
 {
@@ -14,25 +18,25 @@ final class BookMyShowBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 10800;
 
-    private const TIMEZONE = 'Asia/Kolkata';
-    private const MOVIES = 'MT';
+    private const string TIMEZONE = 'Asia/Kolkata';
+    private const string MOVIES = 'MT';
 
-    private const MOVIES_IMAGE_BASE_FORMAT = 'https://in.bmscdn.com/iedb/movies/images/mobile/thumbnail/large/%s.jpg';
+    private const string MOVIES_IMAGE_BASE_FORMAT = 'https://in.bmscdn.com/iedb/movies/images/mobile/thumbnail/large/%s.jpg';
 
-    private const CATEGORIES = [
+    private const array CATEGORIES = [
         'PL' => 'Plays',
         'CT' => 'Events',
         'MT' => 'Movies',
     ];
 
-    private const URL_PREFIX = 'https://in.bookmyshow.com/serv/getData?cmd=QUICKBOOK&type=';
-    private const SYNOPSIS_REGEX = '/If you [\w\s,]+synopsis\@bookmyshow\.com/';
+    private const string URL_PREFIX = 'https://in.bookmyshow.com/serv/getData?cmd=QUICKBOOK&type=';
+    private const string SYNOPSIS_REGEX = '/If you [\w\s,]+synopsis\@bookmyshow\.com/';
 
-    private const TABLE_STYLE = 'border-collapse: collapse; width: 100%; margin: 10px 0;';
-    private const TH_STYLE = 'border: 1px solid #ddd; padding: 8px; text-align: left; vertical-align: top; width: 30%; font-weight: bold;';
-    private const TD_STYLE = 'border: 1px solid #ddd; padding: 8px; text-align: left; vertical-align: top;';
+    private const string TABLE_STYLE = 'border-collapse: collapse; width: 100%; margin: 10px 0;';
+    private const string TH_STYLE = 'border: 1px solid #ddd; padding: 8px; text-align: left; vertical-align: top; width: 30%; font-weight: bold;';
+    private const string TD_STYLE = 'border: 1px solid #ddd; padding: 8px; text-align: left; vertical-align: top;';
 
-    private const TABLE_HEADERS = [
+    private const array TABLE_HEADERS = [
         'Genre' => 'Genre',
         'Language' => 'Language',
         'Length' => 'Length',
@@ -41,12 +45,12 @@ final class BookMyShowBridge extends BridgeAbstract
         'EventSoldOut' => 'Sold Out',
     ];
 
-    private const MOVIE_TABLE_HEADERS = [
+    private const array MOVIE_TABLE_HEADERS = [
         'Duration' => 'Screentime',
         'EventCensor' => 'Rating',
     ];
 
-    private const INNER_MOVIE_HEADERS = [
+    private const array INNER_MOVIE_HEADERS = [
         'EventLanguage' => 'Language',
         'EventDimension' => 'Formats',
         'EventIsAtmosEnabled' => 'Dolby Atmos',
@@ -54,7 +58,7 @@ final class BookMyShowBridge extends BridgeAbstract
     ];
 
     public const PARAMETERS = [
-        [
+        '' => [
             'city' => [
                 'name' => 'City',
                 'type' => 'list',
@@ -119,29 +123,19 @@ final class BookMyShowBridge extends BridgeAbstract
         ],
     ];
 
-    /** @var list<string> */
-    private array $languages = [];
-
     public function collectData(): void
     {
-        $cityInput = $this->getInput('city');
-        $categoryInput = $this->getInput('category');
-
-        $city = 'MUMBAI';
-        if (is_string($cityInput) === true) {
-            $city = $cityInput;
-        }
-
-        $category = self::MOVIES;
-        if (is_string($categoryInput) === true) {
-            $category = $categoryInput;
-        }
+        $city = (string) ($this->getInput('city') ?? 'MUMBAI');
+        $category = (string) ($this->getInput('category') ?? self::MOVIES);
 
         $url = self::URL_PREFIX . $category;
         $headers = $this->makeHeaders($city);
 
-        $responseBody = getContents($url, $headers);
-        $data = json_decode($responseBody, true);
+        try {
+            $data = Json::decode(getContents($url, $headers));
+        } catch (\JsonException $e) {
+            throwServerException('Failed to parse JSON response: ' . $e->getMessage());
+        }
 
         if (is_array($data) === false) {
             throwServerException('Failed to parse JSON response');
@@ -164,14 +158,12 @@ final class BookMyShowBridge extends BridgeAbstract
             }
 
             $item = $this->generateEventData($event, $category);
-            if ($item !== null && $this->matchesFilters($event) === true) {
+            if ($item !== null && $this->matchesFilters($event, $this->eventLanguages($event, $category)) === true) {
                 $this->items[] = $item;
             }
         }
 
-        usort($this->items, function ($a, $b): int {
-            return ($b['timestamp'] ?? 0) - ($a['timestamp'] ?? 0);
-        });
+        usort($this->items, static fn(array $a, array $b): int => (int) ($b['timestamp'] ?? 0) <=> (int) ($a['timestamp'] ?? 0));
 
         $this->items = array_slice($this->items, 0, 15);
 
@@ -286,7 +278,7 @@ final class BookMyShowBridge extends BridgeAbstract
         if (is_array($dates) === false) {
             $dates = [];
         }
-        $dates = array_values(array_filter($dates, fn($v) => is_array($v)));
+        $dates = array_values(array_filter($dates, static fn(mixed $v): bool => is_array($v)));
 
         $html = $this->getDatesHtml($dates);
 
@@ -298,7 +290,7 @@ final class BookMyShowBridge extends BridgeAbstract
 
         $venues = $event['arrVenues'] ?? [];
         if (is_array($venues) === true) {
-            $venues = array_values(array_filter($venues, fn($v) => is_array($v)));
+            $venues = array_values(array_filter($venues, static fn(mixed $v): bool => is_array($v)));
             $html .= $this->generateVenueHtml($venues);
         }
 
@@ -322,8 +314,8 @@ final class BookMyShowBridge extends BridgeAbstract
                 continue;
             }
 
-            $venueName = htmlspecialchars((string) ($venueData['VenueName'] ?? ''), ENT_QUOTES, 'UTF-8');
-            $address = htmlspecialchars((string) ($venueData['VenueAddress'] ?? ''), ENT_QUOTES, 'UTF-8');
+            $venueName = e((string) ($venueData['VenueName'] ?? ''));
+            $address = e((string) ($venueData['VenueAddress'] ?? ''));
             $lat = $venueData['VenueLatitude'] ?? null;
             $lon = $venueData['VenueLongitude'] ?? null;
 
@@ -352,10 +344,6 @@ final class BookMyShowBridge extends BridgeAbstract
         foreach ($headers as $key => $header) {
             $value = $event[$key] ?? '';
 
-            if ($header === 'Language') {
-                $this->languages = [(string) $value];
-            }
-
             if ($value === 'Y') {
                 $value = 'Yes';
             } elseif ($value === 'N') {
@@ -366,10 +354,7 @@ final class BookMyShowBridge extends BridgeAbstract
                 continue;
             }
 
-            $safeValue = htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-            $safeHeader = htmlspecialchars($header, ENT_QUOTES, 'UTF-8');
-
-            $html .= '<strong>' . $safeHeader . ':</strong> ' . $safeValue . '<br>';
+            $html .= '<strong>' . e($header) . ':</strong> ' . e((string) $value) . '<br>';
         }
 
         return $html;
@@ -382,7 +367,7 @@ final class BookMyShowBridge extends BridgeAbstract
     {
         $details = $this->generateEventDetails($event);
 
-        $imgSrc = htmlspecialchars((string) ($event['BannerURL'] ?? ''), ENT_QUOTES, 'UTF-8');
+        $imgSrc = e((string) ($event['BannerURL'] ?? ''));
 
         $description = $this->extractDescription($event);
 
@@ -432,24 +417,20 @@ final class BookMyShowBridge extends BridgeAbstract
 
         foreach ($headers as $header) {
             $items[$header] = array_values(array_unique($items[$header]));
-
-            if ($header === 'EventLanguage') {
-                $this->languages = $items[$header];
-            }
         }
 
         $html = '';
 
         foreach ($headers as $header) {
             $values = implode(', ', $items[$header]);
-            $label = htmlspecialchars(self::INNER_MOVIE_HEADERS[$header], ENT_QUOTES, 'UTF-8');
-            $html .= '<strong>' . $label . ':</strong> ' . htmlspecialchars($values, ENT_QUOTES, 'UTF-8') . '<br>';
+            $label = e(self::INNER_MOVIE_HEADERS[$header]);
+            $html .= '<strong>' . $label . ':</strong> ' . e($values) . '<br>';
         }
 
         foreach ($booleanHeaders as $header) {
             $hasYes = in_array('Y', $items[$header], true);
             if ($hasYes === true) {
-                $label = htmlspecialchars(self::INNER_MOVIE_HEADERS[$header], ENT_QUOTES, 'UTF-8');
+                $label = e(self::INNER_MOVIE_HEADERS[$header]);
                 $html .= '<strong>' . $label . ':</strong> Yes<br>';
             }
         }
@@ -467,7 +448,7 @@ final class BookMyShowBridge extends BridgeAbstract
             return '';
         }
 
-        $childEvents = array_values(array_filter($childEvents, fn($v) => is_array($v)));
+        $childEvents = array_values(array_filter($childEvents, static fn(mixed $v): bool => is_array($v)));
         if ($childEvents === []) {
             return '';
         }
@@ -480,13 +461,13 @@ final class BookMyShowBridge extends BridgeAbstract
         $details = $this->generateEventDetails($data, self::MOVIE_TABLE_HEADERS);
 
         $imageCode = (string) ($data['EventImageCode'] ?? '');
-        $imgSrc = htmlspecialchars(sprintf(self::MOVIES_IMAGE_BASE_FORMAT, $imageCode), ENT_QUOTES, 'UTF-8');
+        $imgSrc = e(sprintf(self::MOVIES_IMAGE_BASE_FORMAT, $imageCode));
 
         $innerHtml = $this->generateInnerMovieDetails($childEvents);
 
         $description = $this->extractDescription($eventGroup, $data);
 
-        $eventTrailerURL = htmlspecialchars((string) ($data['EventTrailerURL'] ?? ''), ENT_QUOTES, 'UTF-8');
+        $eventTrailerURL = e((string) ($data['EventTrailerURL'] ?? ''));
 
         $html = '';
         if ($imgSrc !== '') {
@@ -546,13 +527,11 @@ final class BookMyShowBridge extends BridgeAbstract
 
         $desc = strip_tags($desc);
 
-        $desc = preg_replace('/[\x{200B}-\x{200F}\x{2028}-\x{202F}\x{FEFF}\x{00A0}\x{2060}]/u', ' ', $desc) ?? $desc;
+        $desc = strip_invisible_unicode($desc);
 
         $desc = preg_replace('/\s+/u', ' ', $desc) ?? $desc;
 
-        $desc = trim($desc);
-
-        return htmlspecialchars($desc, ENT_QUOTES, 'UTF-8');
+        return e(trim($desc));
     }
 
     /**
@@ -576,7 +555,7 @@ final class BookMyShowBridge extends BridgeAbstract
             return null;
         }
 
-        $childEvents = array_values(array_filter($childEvents, fn($v) => is_array($v)));
+        $childEvents = array_values(array_filter($childEvents, static fn(mixed $v): bool => is_array($v)));
         if ($childEvents === []) {
             return null;
         }
@@ -592,7 +571,7 @@ final class BookMyShowBridge extends BridgeAbstract
         $genreString = (string) ($eventGroup['EventGrpGenre'] ?? '');
         $categories = array_filter(
             explode('|', ucwords(strtolower($genreString), '|')),
-            fn(string $v): bool => $v !== ''
+            static fn(string $v): bool => $v !== ''
         );
         $categories = array_values($categories);
 
@@ -603,7 +582,7 @@ final class BookMyShowBridge extends BridgeAbstract
             'author' => 'BookMyShow',
             'content' => $this->generateMovieHtml($eventGroup),
             'categories' => $categories,
-            'uid' => (string) ($eventGroup['EventGroup'] ?? md5($this->generateMovieUrl($eventGroup))),
+            'uid' => (string) ($eventGroup['EventGroup'] ?? $this->generateMovieUrl($eventGroup)),
         ];
     }
 
@@ -633,7 +612,7 @@ final class BookMyShowBridge extends BridgeAbstract
 
         try {
             $date = new \DateTime($datetime);
-        } catch (\Exception $e) {
+        } catch (\Exception) {
             return null;
         }
 
@@ -655,7 +634,7 @@ final class BookMyShowBridge extends BridgeAbstract
             'author' => 'BookMyShow',
             'content' => $this->generateEventHtml($event, $category),
             'categories' => $categories,
-            'uid' => (string) ($event['EventGroupCode'] ?? md5((string) ($event['FShareURL'] ?? ''))),
+            'uid' => (string) ($event['EventGroupCode'] ?? $event['FShareURL'] ?? ''),
         ];
     }
 
@@ -673,16 +652,42 @@ final class BookMyShowBridge extends BridgeAbstract
         return preg_match('/(Online|Zoom)/i', $venueName) === 1;
     }
 
-    private function matchesLanguage(): bool
+    /**
+     * @param array<string, mixed> $event
+     * @return list<string>
+     */
+    private function eventLanguages(array $event, string $category): array
     {
-        $languageInput = $this->getInput('language');
+        if ($category !== self::MOVIES) {
+            return [(string) ($event['Language'] ?? '')];
+        }
 
-        if ($languageInput === null || $languageInput === 'all') {
+        $childEvents = $event['ChildEvents'] ?? [];
+        if (is_array($childEvents) === false) {
+            return [];
+        }
+
+        $languages = [];
+        foreach ($childEvents as $child) {
+            if (is_array($child) === true) {
+                $languages[] = (string) ($child['EventLanguage'] ?? '');
+            }
+        }
+
+        return array_values(array_unique($languages));
+    }
+
+    /**
+     * @param list<string> $languages
+     */
+    private function matchesLanguage(array $languages): bool
+    {
+        $language = (string) ($this->getInput('language') ?? 'all');
+        if ($language === 'all') {
             return true;
         }
 
-        $language = (string) $languageInput;
-        return in_array($language, $this->languages, true);
+        return in_array($language, $languages, true);
     }
 
     /**
@@ -690,10 +695,7 @@ final class BookMyShowBridge extends BridgeAbstract
      */
     private function matchesOnline(array $event): bool
     {
-        $includeOnlineInput = $this->getInput('include_online');
-        $includeOnline = $includeOnlineInput === true || $includeOnlineInput === 'on';
-
-        if ($includeOnline === true) {
+        if ((bool) $this->getInput('include_online') === true) {
             return true;
         }
 
@@ -702,10 +704,11 @@ final class BookMyShowBridge extends BridgeAbstract
 
     /**
      * @param array<string, mixed> $event
+     * @param list<string> $languages
      */
-    private function matchesFilters(array $event): bool
+    private function matchesFilters(array $event, array $languages): bool
     {
-        return $this->matchesLanguage() === true && $this->matchesOnline($event) === true;
+        return $this->matchesLanguage($languages) === true && $this->matchesOnline($event) === true;
     }
 
     private function generateDirectionsHtml(string $lat, string $long, string $address = ''): string
@@ -713,8 +716,8 @@ final class BookMyShowBridge extends BridgeAbstract
         $encodedAddress = urlencode($address);
 
         $links = [
-            'Apple Maps' => 'http://maps.apple.com/maps?q=%s,%s',
-            'Google Maps' => 'http://maps.google.com/maps?ll=%s,%s',
+            'Apple Maps' => 'https://maps.apple.com/maps?q=%s,%s',
+            'Google Maps' => 'https://maps.google.com/maps?ll=%s,%s',
             'OpenStreetMap' => 'https://www.openstreetmap.org/?mlat=%s&mlon=%s&zoom=12',
             'GeoURI' => 'geo:%s,%s?q=%s',
         ];
@@ -723,9 +726,7 @@ final class BookMyShowBridge extends BridgeAbstract
 
         foreach ($links as $app => $str) {
             $url = sprintf($str, $lat, $long, $encodedAddress);
-            $safeUrl = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
-            $safeApp = htmlspecialchars($app, ENT_QUOTES, 'UTF-8');
-            $locations[] = '<a href="' . $safeUrl . '" title="' . $safeApp . '">' . $safeApp . '</a>';
+            $locations[] = '<a href="' . e($url) . '" title="' . e($app) . '">' . e($app) . '</a>';
         }
 
         return implode(', ', $locations);
