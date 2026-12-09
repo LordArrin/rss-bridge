@@ -82,29 +82,19 @@ function video_embed_provider(string $url): ?string
  */
 function is_allowed_video_embed(string $attributes): bool
 {
-    if (preg_match('#\bsrcdoc\s*=#i', $attributes) === 1) {
+    try {
+        $document = parseHtmlDocument('<iframe ' . $attributes . '></iframe>');
+    } catch (\Throwable) {
         return false;
     }
 
-    if (preg_match('#\bsrc\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))#i', $attributes, $m) !== 1) {
+    $iframe = $document->querySelector('iframe');
+    if ($iframe === null || $iframe->hasAttribute('srcdoc') === true) {
         return false;
     }
 
-    $src = '';
-    foreach ([1, 2, 3] as $group) {
-        $candidate = $m[$group] ?? '';
-        if ($candidate !== '') {
-            $src = $candidate;
-            break;
-        }
-    }
-
-    $src = trim(html_entity_decode($src, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-    if ($src === '') {
-        return false;
-    }
-
-    return video_embed_provider($src) !== null;
+    $src = trim($iframe->getAttribute('src') ?? '');
+    return $src !== '' && video_embed_provider($src) !== null;
 }
 
 /**

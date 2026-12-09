@@ -7,8 +7,7 @@ declare(strict_types=1);
  *
  * This file provides a set of pure functions for safely building and cleaning HTML.
  * All output is escaped by default unless explicitly marked as raw. These helpers
- * are used by templates (via render_template) and by bridges that build or clean
- * HTML content for feed items.
+ * are used by templates and by bridges that build or clean HTML content for feed items.
  *
  * Loading mechanism: registered in composer.json "files" autoload,
  * so every function here is available globally without any require.
@@ -77,6 +76,8 @@ function truncate(string $s, int $length = 150, string $marker = '...'): string
  *
  * Enforces a strict whitelist of allowed attribute names to prevent
  * accidental injection of event handlers (onclick, onerror, etc.).
+ * The tag name and attribute values are caller-controlled: never pass
+ * untrusted input as $name or into oncontextmenu.
  *
  * @param string              $name       Tag name (e.g. 'div', 'input').
  * @param string|null         $content    Inner text content (will be escaped), or null for self-closing.
@@ -154,72 +155,290 @@ function html_option(string $name, string $value, bool $selected = false): strin
 }
 
 // =============================================================================
-// 4. STRING-LEVEL HTML SANITIZATION (Fallback for raw HTML strings)
+// 4. DOM-BASED HTML SANITIZATION
 // =============================================================================
 
+const HTML_SANITIZE_HTML_NS = 'http://www.w3.org/1999/xhtml';
+const HTML_SANITIZE_SVG_NS = 'http://www.w3.org/2000/svg';
+const HTML_SANITIZE_MATH_NS = 'http://www.w3.org/1998/Math/MathML';
+
+const HTML_SANITIZE_DROP_TAGS = [
+    'script', 'style', 'noscript', 'template', 'title', 'head', 'meta', 'link', 'base',
+    'frame', 'frameset', 'keygen', 'param', 'portal', 'fencedframe',
+];
+
+const HTML_SANITIZE_UNWRAP_TAGS = ['object', 'applet', 'embed', 'xmp', 'plaintext', 'noembed', 'noframes'];
+
+const HTML_SANITIZE_SVG_TAGS = [
+    'svg', 'a', 'altglyph', 'altglyphdef', 'altglyphitem', 'animatecolor', 'animatemotion', 'animatetransform',
+    'circle', 'clippath', 'defs', 'desc', 'ellipse', 'filter', 'font', 'g', 'glyph', 'glyphref', 'hkern',
+    'image', 'line', 'lineargradient', 'marker', 'mask', 'metadata', 'mpath', 'path', 'pattern', 'polygon',
+    'polyline', 'radialgradient', 'rect', 'stop', 'switch', 'symbol', 'text', 'textpath', 'title', 'tref',
+    'tspan', 'view', 'vkern', 'feblend', 'fecolormatrix', 'fecomponenttransfer', 'fecomposite', 'feconvolvematrix',
+    'fediffuselighting', 'fedisplacementmap', 'fedistantlight', 'fedropshadow', 'feflood', 'fefunca', 'fefuncb',
+    'fefuncg', 'fefuncr', 'fegaussianblur', 'feimage', 'femerge', 'femergenode', 'femorphology', 'feoffset',
+    'fepointlight', 'fespecularlighting', 'fespotlight', 'fetile', 'feturbulence',
+];
+
+const HTML_SANITIZE_MATH_TAGS = [
+    'math', 'menclose', 'merror', 'mfenced', 'mfrac', 'mglyph', 'mi', 'mlabeledtr', 'mmultiscripts', 'mn',
+    'mo', 'mover', 'mpadded', 'mphantom', 'mroot', 'mrow', 'ms', 'mspace', 'msqrt', 'mstyle', 'msub', 'msup',
+    'msubsup', 'mtable', 'mtd', 'mtext', 'mtr', 'munder', 'munderover', 'mprescripts',
+];
+
+const HTML_SANITIZE_FOREIGN_DROP_TAGS = ['foreignobject', 'annotation-xml', 'script', 'style', 'discard', 'handler'];
+
+const HTML_SANITIZE_SVG_HTML_POINTS = ['title', 'desc'];
+const HTML_SANITIZE_MATH_HTML_POINTS = ['mi', 'mn', 'mo', 'ms', 'mtext'];
+const HTML_SANITIZE_MATH_HTML_EXCEPTIONS = ['mglyph', 'malignmark'];
+
+const HTML_SANITIZE_DROP_ATTRIBUTES = ['srcdoc', 'is', 'ping', 'nonce', 'dynsrc', 'lowsrc', 'http-equiv', 'codebase', 'classid', 'archive'];
+
+const HTML_SANITIZE_URI_ATTRIBUTES = ['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'background', 'cite', 'longdesc', 'data', 'manifest', 'profile'];
+
+const HTML_SANITIZE_IFRAME_ATTRIBUTES = ['src', 'width', 'height', 'title', 'loading', 'frameborder', 'allow', 'allowfullscreen', 'referrerpolicy', 'scrolling', 'style', 'class', 'id'];
+
 /**
- * Break potentially dangerous HTML tags by escaping their opening bracket.
+ * Sanitize an HTML fragment for safe rendering in feed previews.
  *
- * Case-insensitive tag breaking, strips inline event handlers and
- * neutralizes javascript: URLs.
+ * Parses the fragment with the native HTML5 parser and walks the resulting DOM,
+ * removing dangerous elements, stripping event handlers and unsafe URIs, and
+ * validating namespaces. Forbidden elements are unwrapped (their children are
+ * kept) unless they carry no renderable content, so legitimate markup survives.
+ * SVG and MathML are preserved through allowlists with namespace checks. The
+ * result is re-parsed until stable (fixed point) to defeat mutation XSS; if it
+ * does not stabilize, the original input is escaped as a safe fallback.
  *
- * @param bool $allowVideoEmbeds Keep <iframe> embeds from trusted video hosts
- *                               (see video_embed_hosts()). Closing </iframe> tags
- *                               are kept as well; browsers ignore stray ones.
+ * @param string $html             The untrusted HTML fragment.
+ * @param bool   $allowVideoEmbeds Keep <iframe> embeds from trusted video hosts
+ *                                 (see video_embed_hosts()).
  * @return string The sanitized HTML.
  */
 function break_annoying_html_tags(string $html, bool $allowVideoEmbeds = false): string
 {
-    $dangerousTags = 'script|object|embed|applet|svg|math|link|style|meta|base';
-
-    $html = (string) preg_replace('#<(' . $dangerousTags . ')\b#i', '&lt;$1', $html);
-    $html = (string) preg_replace('#</(' . $dangerousTags . ')\b#i', '&lt;/$1', $html);
-
-    if ($allowVideoEmbeds === true) {
-        $html = (string) preg_replace_callback('#<iframe\b([^>]*)>#i', function (array $m): string {
-            return is_allowed_video_embed($m[1]) === true ? $m[0] : '&lt;iframe' . $m[1] . '>';
-        }, $html);
-    } else {
-        $html = (string) preg_replace('#<(iframe)\b#i', '&lt;$1', $html);
-        $html = (string) preg_replace('#</(iframe)\b#i', '&lt;/$1', $html);
+    if (trim($html) === '') {
+        return $html;
     }
 
-    $html = (string) preg_replace(
-        '#\s+on\w+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]*)#i',
-        ' data-sanitized-handler',
-        $html
-    );
+    $current = $html;
+    for ($pass = 0; $pass < 3; $pass++) {
+        $clean = html_sanitize_pass($current, $allowVideoEmbeds);
+        if ($clean === null) {
+            return e($html);
+        }
+        if ($clean === $current) {
+            return $clean;
+        }
+        $current = $clean;
+    }
 
-    $html = (string) preg_replace_callback(
-        '#\b(href|src)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>"\']+))#i',
-        function (array $m): string {
-            $value = $m[2] ?? '';
-            if ($value === '' && isset($m[3]) === true) {
-                $value = $m[3];
-            }
-            if ($value === '' && isset($m[4]) === true) {
-                $value = $m[4];
-            }
-            $decoded = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            $decoded = preg_replace('/[\x00-\x20\x7F]+/u', '', $decoded) ?? $decoded;
-            if (preg_match('/^(?:javascript|vbscript):/i', $decoded) === 1) {
-                return $m[1] . '="about:blank"';
-            }
-            return $m[0];
-        },
-        $html
-    );
+    return e($html);
+}
 
-    return $html;
+/**
+ * One parse-sanitize-serialize pass over an HTML fragment.
+ *
+ * @param string $html             The fragment to sanitize.
+ * @param bool   $allowVideoEmbeds Whether trusted video iframes are kept.
+ * @return string|null The sanitized fragment, or null if parsing failed.
+ */
+function html_sanitize_pass(string $html, bool $allowVideoEmbeds): ?string
+{
+    try {
+        $document = parseHtmlDocument($html);
+    } catch (\Throwable) {
+        return null;
+    }
+
+    $body = $document->body;
+    if ($body === null) {
+        return null;
+    }
+
+    html_sanitize_children($body, 'html', $allowVideoEmbeds);
+
+    return $body->innerHTML;
+}
+
+/**
+ * Iteratively sanitize the children of a node, tracking the namespace context.
+ *
+ * Uses an explicit stack (no recursion) so deeply nested markup cannot overflow
+ * the call stack. Forbidden elements are either dropped with their content or
+ * unwrapped, keeping their children in the surrounding context.
+ *
+ * @param \Dom\Node $parent          The node whose children are sanitized.
+ * @param string    $context         Namespace context: 'html', 'svg' or 'math'.
+ * @param bool      $allowVideoEmbeds Whether trusted video iframes are kept.
+ */
+function html_sanitize_children(\Dom\Node $parent, string $context, bool $allowVideoEmbeds): void
+{
+    $stack = [];
+    for ($child = $parent->lastChild; $child !== null; $child = $child->previousSibling) {
+        $stack[] = [$child, $context];
+    }
+
+    while ($stack !== []) {
+        [$node, $ctx] = array_pop($stack);
+
+        if ($node instanceof \Dom\Comment) {
+            $node->remove();
+            continue;
+        }
+        if ($node instanceof \Dom\Element === false) {
+            continue;
+        }
+
+        $tag = strtolower($node->localName);
+        $ns = $node->namespaceURI;
+        $keep = false;
+        $unwrap = false;
+        $childContext = $ctx;
+
+        if ($ctx === 'html') {
+            if ($ns === HTML_SANITIZE_HTML_NS) {
+                if (in_array($tag, HTML_SANITIZE_DROP_TAGS, true) === true) {
+                    $node->remove();
+                    continue;
+                }
+                if ($tag === 'iframe') {
+                    $trusted = $allowVideoEmbeds === true
+                        && $node->hasAttribute('srcdoc') === false
+                        && video_embed_provider(trim($node->getAttribute('src') ?? '')) !== null;
+                    if ($trusted === true) {
+                        html_sanitize_iframe_attributes($node);
+                        $node->textContent = '';
+                    } else {
+                        $unwrap = true;
+                    }
+                } elseif (in_array($tag, HTML_SANITIZE_UNWRAP_TAGS, true) === true) {
+                    $unwrap = true;
+                } else {
+                    $keep = true;
+                }
+            } elseif ($ns === HTML_SANITIZE_SVG_NS && $tag === 'svg') {
+                $keep = true;
+                $childContext = 'svg';
+            } elseif ($ns === HTML_SANITIZE_MATH_NS && ($tag === 'math' || in_array($tag, HTML_SANITIZE_MATH_HTML_EXCEPTIONS, true) === true)) {
+                $keep = true;
+                $childContext = 'math';
+            } else {
+                $node->remove();
+                continue;
+            }
+        } elseif ($ctx === 'svg') {
+            if ($ns !== HTML_SANITIZE_SVG_NS) {
+                $node->remove();
+                continue;
+            }
+            if (in_array($tag, HTML_SANITIZE_SVG_TAGS, true) === true) {
+                $keep = true;
+                $childContext = in_array($tag, HTML_SANITIZE_SVG_HTML_POINTS, true) === true ? 'html' : 'svg';
+            } elseif (in_array($tag, HTML_SANITIZE_FOREIGN_DROP_TAGS, true) === true) {
+                $node->remove();
+                continue;
+            } else {
+                $unwrap = true;
+            }
+        } else {
+            if ($ns !== HTML_SANITIZE_MATH_NS) {
+                $node->remove();
+                continue;
+            }
+            if (in_array($tag, HTML_SANITIZE_MATH_TAGS, true) === true) {
+                $keep = true;
+                $childContext = in_array($tag, HTML_SANITIZE_MATH_HTML_POINTS, true) === true ? 'html' : 'math';
+            } elseif (in_array($tag, HTML_SANITIZE_FOREIGN_DROP_TAGS, true) === true) {
+                $node->remove();
+                continue;
+            } else {
+                $unwrap = true;
+            }
+        }
+
+        if ($keep === true) {
+            html_sanitize_attributes($node);
+            for ($c = $node->lastChild; $c !== null; $c = $c->previousSibling) {
+                $stack[] = [$c, $childContext];
+            }
+        } elseif ($unwrap === true) {
+            for ($c = $node->lastChild; $c !== null; $c = $c->previousSibling) {
+                $stack[] = [$c, $ctx];
+            }
+            $node->replaceWith(...$node->childNodes);
+        }
+    }
+}
+
+/**
+ * Strip dangerous attributes from an element, validating URIs and inline CSS.
+ *
+ * Removes event handlers, a dangerous-attribute denylist, attributes whose value
+ * contains a comment/raw-text breakout sequence, and animated hrefs. URI-bearing
+ * attributes are validated through is_safe_uri(); style is run through
+ * sanitize_inline_css(). All other attributes (including data-* and aria-*) stay.
+ *
+ * @param \Dom\Element $element The element whose attributes are sanitized.
+ */
+function html_sanitize_attributes(\Dom\Element $element): void
+{
+    $remove = [];
+    foreach ($element->attributes as $attr) {
+        $name = strtolower($attr->name);
+        $value = $attr->value;
+        if (
+            str_starts_with($name, 'on') === true
+            || in_array($name, HTML_SANITIZE_DROP_ATTRIBUTES, true) === true
+            || preg_match('#--!?>|]>|</(?:style|script|title|xmp|textarea|noscript|iframe|noembed|noframes)#i', $value) === 1
+            || ($name === 'attributename' && stripos($value, 'href') !== false)
+        ) {
+            $remove[] = $attr->name;
+            continue;
+        }
+        if (in_array($name, HTML_SANITIZE_URI_ATTRIBUTES, true) === true) {
+            if (is_safe_uri($value) === false) {
+                $remove[] = $attr->name;
+            }
+            continue;
+        }
+        if ($name === 'style') {
+            $element->setAttribute('style', sanitize_inline_css($value));
+        }
+    }
+    foreach ($remove as $name) {
+        $element->removeAttribute($name);
+    }
+}
+
+/**
+ * Restrict a trusted video iframe to a safe attribute whitelist.
+ *
+ * @param \Dom\Element $element The trusted iframe element.
+ */
+function html_sanitize_iframe_attributes(\Dom\Element $element): void
+{
+    $remove = [];
+    foreach ($element->attributes as $attr) {
+        $name = strtolower($attr->name);
+        if (in_array($name, HTML_SANITIZE_IFRAME_ATTRIBUTES, true) === false) {
+            $remove[] = $attr->name;
+        } elseif ($name === 'style') {
+            $element->setAttribute('style', sanitize_inline_css($attr->value));
+        }
+    }
+    foreach ($remove as $name) {
+        $element->removeAttribute($name);
+    }
 }
 
 // =============================================================================
-// 5. DOM-LEVEL HTML SANITIZATION (The "HTMLPurifier way" without bloat)
+// 5. ATTRIBUTE WHITELIST, URI & CSS VALIDATION, TEXT UTILITIES
 // =============================================================================
 
 /**
  * Sanitizes a DOM element by stripping all attributes except a strict whitelist.
- * This is the recommended approach for cleaning parsed HTML in bridges.
+ * This is a whitelist companion to break_annoying_html_tags() for bridges that
+ * want to keep only a known set of attributes on a parsed element.
  *
  * @param \Dom\Element $element The DOM element to sanitize.
  * @param array<string, array<string>> $allowedAttributes Map of tag names to allowed attributes.
@@ -245,14 +464,14 @@ function sanitize_dom_element_attributes(\Dom\Element $element, array $allowedAt
 
         // 1. Remove if not in whitelist (Explicit false comparison)
         if (in_array($attrName, $allowed, true) === false) {
-            $attrsToRemove[] = $attrName;
+            $attrsToRemove[] = $attr->name;
             continue;
         }
 
         // 2. Strict URI validation for href and src (Explicit true comparison)
         if (in_array($attrName, ['href', 'src'], true) === true) {
             if (is_safe_uri($attr->value) === false) {
-                $attrsToRemove[] = $attrName;
+                $attrsToRemove[] = $attr->name;
             }
         }
 
@@ -262,7 +481,7 @@ function sanitize_dom_element_attributes(\Dom\Element $element, array $allowedAt
         }
     }
 
-    // Apply removals
+    // Apply removals using the original attribute name (case preserved for foreign content)
     foreach ($attrsToRemove as $attrName) {
         $element->removeAttribute($attrName);
     }
@@ -271,12 +490,16 @@ function sanitize_dom_element_attributes(\Dom\Element $element, array $allowedAt
 /**
  * Validates a URI scheme to prevent javascript:, data: (for non-images), etc.
  *
+ * Control characters and spaces are stripped before validation so obfuscated
+ * schemes such as "java&#9;script:" cannot slip through; the caller keeps the
+ * original value when the URI is deemed safe.
+ *
  * @param string $uri The URI to check.
  * @return bool True if the URI scheme is safe.
  */
 function is_safe_uri(string $uri): bool
 {
-    $uri = trim($uri);
+    $uri = preg_replace('/[\x00-\x20\x7F]+/', '', $uri) ?? $uri;
 
     // Empty, fragment-only and root-relative references are safe.
     if ($uri === '' || str_starts_with($uri, '#') === true || str_starts_with($uri, '/') === true) {
@@ -319,10 +542,10 @@ function sanitize_inline_css(string $css): string
 {
     // Remove IE expression() hacks
     $css = (string) preg_replace('/expression\s*\(/i', 'blocked(', $css);
-     // Remove behavior: url(...)
+    // Remove behavior: url(...)
     $css = (string) preg_replace('/behavior\s*:\s*url\s*\(/i', 'blocked:', $css);
     $css = (string) preg_replace('/@import/i', 'blocked-import', $css);
-     // Remove javascript: inside url()
+    // Remove javascript: inside url()
     $css = (string) preg_replace('/url\s*\(\s*["\']?\s*(?:javascript|vbscript):/i', 'url("about:blank")', $css);
 
     return trim($css);
@@ -484,7 +707,7 @@ function render_ascii_poll(array $options, int $totalVoters = 0, string $barStyl
         $text = e($opt['text']);
         $votes = $opt['votes'];
 
-        $percent = $opt['percent'] ?? 0.0;
+        $percent = (float) ($opt['percent'] ?? 0.0);
         if ($percent === 0.0 && $totalVoters > 0) {
             $percent = ($votes / $totalVoters) * 100.0;
         }
