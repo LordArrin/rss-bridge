@@ -1,2 +1,3 @@
-#!/command/with-contenv sh
-exec /usr/sbin/nginx -g 'daemon off;'
+#!/command/execlineb -P
+with-contenv
+/usr/sbin/nginx -g "daemon off;"

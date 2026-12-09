@@ -15,6 +15,7 @@ ARG LIBEVENT_VERSION=2.2.2-alpha
 ARG MEMCACHED_VERSION=1.6.46
 ARG LIBMEMCACHED_VERSION=1.2.0
 ARG S6_OVERLAY_VERSION=3.2.3.2
+ARG BUSYBOX_VERSION=1.38.0
 
 # PHP
 ARG PHP_VERSION=8.6.0
@@ -44,7 +45,7 @@ ARG ENABLE_LTO=ON
 FROM alpine:${ALPINE_VERSION} AS builder
 
 ARG CURL_VERSION NGINX_VERSION OPENSSL_VERSION PCRE_VERSION MIMALLOC_VERSION
-ARG ZLIB_NG_VERSION LIBEVENT_VERSION MEMCACHED_VERSION LIBMEMCACHED_VERSION
+ARG ZLIB_NG_VERSION LIBEVENT_VERSION MEMCACHED_VERSION LIBMEMCACHED_VERSION BUSYBOX_VERSION
 ARG PHP_VERSION APCU_VERSION MSGPACK_VERSION ZSTD_EXT_VERSION BROTLI_EXT_VERSION MEMCACHED_EXT_VERSION COMPOSER_VERSION
 ARG BROTLI_URL HEADERS_MORE_URL
 ARG X86_MARCH X86_MTUNE X86_CFI_FLAGS
@@ -94,6 +95,129 @@ export CC='ccache gcc' CXX='ccache g++'
 EOF
 
 echo "build-env: $(uname -m) march=$MARCH mtune=$MTUNE jobs=$NB_PROC lto='$LTO_FLAG'"
+SCRIPT
+
+# =============================================================================
+# Minimal BusyBox (static-PIE; applets: ash cat false kill mkdir rm true timeout)
+#
+# /bin/sh cannot be removed: s6-overlay's own scripts (/init, preinit, stage0,
+# rc.init, printcontenv) are #!/bin/sh, and PHP exec() spawns /bin/sh -c for the
+# bridge sandbox. This build keeps exactly the applets those paths need and
+# compiles out everything else (nc, wget, tar, vi, dd, ...). true/false are
+# required: s6 stage0 executes them as commands via shell variables.
+#
+# kconfig mechanics (verified against 1.38.0 sources):
+# - allnoconfig ignores KCONFIG_ALLCONFIG for bool symbols: apply the fragment
+#   by editing .config between allnoconfig and oldconfig.
+# - CONFIG_PIE depends on !STATIC: static-PIE = CONFIG_STATIC=y + -fPIE in
+#   EXTRA_CFLAGS + CFLAGS_busybox=-static-pie on the make command line (the
+#   command-line override beats the makefile's += -static, and the flag reaches
+#   only the final link, not the intermediate ld -r partial links).
+# - CONFIG_BUSYBOX=y is required for the multiplexer name and --list.
+# - -ftrapv is excluded here: ash evaluates user arithmetic $((...)) where
+#   signed overflow is legitimate input; the rest of the hardening is intact.
+# - The build auto-strips "busybox"; symbol gates run on busybox_unstripped.
+# =============================================================================
+RUN --mount=type=cache,target=/ccache <<'SCRIPT'
+set -eu
+. /tmp/env.sh
+
+wget -O /tmp/busybox.tar.bz2 --tries=3 "https://busybox.net/downloads/busybox-${BUSYBOX_VERSION}.tar.bz2" || \
+    wget -O /tmp/busybox.tar.bz2 --tries=3 "https://sources.buildroot.net/busybox/busybox-${BUSYBOX_VERSION}.tar.bz2"
+tar xjf /tmp/busybox.tar.bz2 -C /tmp
+cd "/tmp/busybox-${BUSYBOX_VERSION}"
+
+cat > /tmp/busybox.fragment <<'EOF'
+CONFIG_BUSYBOX=y
+CONFIG_ASH=y
+CONFIG_SH_IS_ASH=y
+CONFIG_ASH_ECHO=y
+CONFIG_ASH_PRINTF=y
+CONFIG_ASH_TEST=y
+CONFIG_FEATURE_SH_MATH=y
+CONFIG_CAT=y
+CONFIG_MKDIR=y
+CONFIG_RM=y
+CONFIG_KILL=y
+CONFIG_TRUE=y
+CONFIG_FALSE=y
+CONFIG_TIMEOUT=y
+CONFIG_STATIC=y
+EOF
+
+BB_HARDENING=$(printf '%s' "$HARDENING_CFLAGS" | sed 's/-ftrapv//g')
+BB_CFLAGS="-O3 -march=$MARCH -mtune=$MTUNE -pipe $LTO_FLAG $BB_HARDENING -fPIE"
+BB_LDFLAGS="-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,--build-id=sha1 $LTO_FLAG"
+
+make allnoconfig
+while IFS= read -r line; do
+    sym="${line%%=*}"
+    sed -i "s|^# ${sym} is not set$|${line}|" .config
+done < /tmp/busybox.fragment
+sed -i "s|^CONFIG_EXTRA_CFLAGS=.*|CONFIG_EXTRA_CFLAGS=\"${BB_CFLAGS}\"|" .config
+sed -i "s|^CONFIG_EXTRA_LDFLAGS=.*|CONFIG_EXTRA_LDFLAGS=\"${BB_LDFLAGS}\"|" .config
+make oldconfig < /dev/null
+
+fail() { echo "BUSYBOX GATE FAILED: $*" >&2; exit 1; }
+
+for sym in BUSYBOX ASH SH_IS_ASH ASH_ECHO ASH_PRINTF ASH_TEST FEATURE_SH_MATH CAT MKDIR RM KILL TRUE FALSE TIMEOUT STATIC; do
+    grep -q "^CONFIG_${sym}=y$" .config || fail "CONFIG_${sym} not enabled"
+done
+
+make -j "$NB_PROC" CFLAGS_busybox="-static-pie"
+
+# ========================= GATE 1/4: static-PIE ELF + hardening =========================
+readelf -hW busybox_unstripped | grep 'DYN' >/dev/null || fail "static-PIE must be ET_DYN"
+if readelf -lW busybox_unstripped | grep 'INTERP'; then fail "PT_INTERP present (not static)"; fi
+if readelf -dW busybox_unstripped | grep 'NEEDED'; then fail "dynamic dependencies present"; fi
+readelf -lW busybox_unstripped | grep 'GNU_RELRO' >/dev/null || fail "no GNU_RELRO"
+readelf -dW busybox_unstripped | grep 'NOW' >/dev/null || fail "no BIND_NOW"
+readelf -lW busybox_unstripped | grep 'GNU_STACK' >/dev/null || fail "no GNU_STACK"
+if readelf -lW busybox_unstripped | grep 'GNU_STACK' | grep 'RWE'; then fail "executable stack"; fi
+readelf -sW busybox_unstripped | grep '__stack_chk_fail' >/dev/null || fail "stack protector dropped"
+
+# ========================= GATE 2/4: toolchain provenance (LTO/CFI) =========================
+if [ -n "$LTO_FLAG" ]; then
+    readelf -SW shell/ash.o | grep '\.gnu\.lto_' >/dev/null || fail "no LTO bytecode in ash.o"
+fi
+if [ -n "$CFI_FLAGS" ]; then
+    case "$(uname -m)" in
+        x86_64)
+            readelf -n shell/ash.o | grep 'IBT' >/dev/null || fail "IBT missing in ash.o"
+            readelf -n shell/ash.o | grep 'SHSTK' >/dev/null || fail "SHSTK missing in ash.o"
+            ;;
+        aarch64)
+            readelf -n shell/ash.o | grep 'BTI' >/dev/null || fail "BTI missing in ash.o"
+            readelf -n shell/ash.o | grep 'PAC' >/dev/null || fail "PAC missing in ash.o"
+            ;;
+    esac
+fi
+
+# ========================= GATE 3/4: exact applet whitelist =========================
+./busybox --list | sort > /tmp/bb-actual
+printf 'ash\ncat\nfalse\nkill\nmkdir\nrm\nsh\ntimeout\ntrue\n' > /tmp/bb-expected
+cmp /tmp/bb-expected /tmp/bb-actual || { diff /tmp/bb-expected /tmp/bb-actual >&2 || true; fail "applet whitelist mismatch"; }
+
+# ========================= GATE 4/4: functional smoke =========================
+./busybox ash -c 'x=$((6*7)); test "$x" = 42'
+./busybox ash -c 'echo probe | { read v; test "$v" = probe; }'
+./busybox ash -c 'trap : INT; set -e; set -- a b c; while test "$#" -gt 0; do shift; done'
+./busybox ash -c 'kill -0 $$'
+./busybox ash -c 'true && ! false'
+./busybox mkdir -p /tmp/bb-smoke/d
+./busybox ash -c 'echo hi > /tmp/bb-smoke/d/f'
+./busybox cat /tmp/bb-smoke/d/f | grep -q hi
+./busybox rm -rf /tmp/bb-smoke
+./busybox timeout 5 ./busybox ash -c 'exit 0'
+rc=0; ./busybox timeout 5 ./busybox ash -c 'exit 7' || rc=$?
+test "$rc" = 7 || fail "timeout does not propagate child exit code"
+rc=0; ./busybox timeout 1 ./busybox ash -c 'while :; do :; done' || rc=$?
+test "$rc" -ne 0 || fail "timeout did not kill a hung child"
+echo "busybox gates: OK"
+
+mkdir -p /busybox-mini
+cp busybox /busybox-mini/busybox
+rm -f /tmp/bb-actual /tmp/bb-expected /tmp/busybox.fragment
 SCRIPT
 
 # =============================================================================
@@ -784,7 +908,6 @@ cd "/tmp/php-${PHP_VERSION}"
     --with-webp \
     --with-avif \
     --enable-calendar \
-    --enable-pcntl \
     --enable-shmop
 
 make -j "$NB_PROC"
@@ -804,7 +927,7 @@ fail() { echo "PHP GATE FAILED: $*" >&2; exit 1; }
 "$PHP_BIN" -v | grep 'Zend OPcache' >/dev/null || fail "opcache missing"
 "$FPM_BIN" -v >/dev/null || fail "php-fpm not runnable"
 
-for ext in ctype tokenizer Phar fileinfo dom xml xmlreader xmlwriter SimpleXML mbstring intl iconv curl openssl sodium zlib pcre sqlite3 pdo_sqlite tidy gd calendar pcntl shmop session posix filter; do
+for ext in ctype tokenizer Phar fileinfo dom xml xmlreader xmlwriter SimpleXML mbstring intl iconv curl openssl sodium zlib pcre sqlite3 pdo_sqlite tidy gd calendar shmop session posix filter; do
     "$PHP_BIN" -m | grep -ix "$ext" >/dev/null || fail "extension missing: $ext"
 done
 
@@ -1044,7 +1167,14 @@ echo -n "${IMAGE_VERSION}" > /app/VERSION
 chmod 444 /app/VERSION
 
 find /app -type f \( -name '*.sh' -o -name '*.php' -o -path '*/bin/*' \) -exec sed -i 's/\r$//' {} +
-chmod +x /app/bin/* /app/docker-entrypoint.sh /app/config/cache-warmup.sh
+
+# The minimal BusyBox has no "env" applet: CLI scripts must point at the PHP
+# binary directly instead of resolving it through /usr/bin/env.
+find /app/bin -type f -exec sed -i '1s|^#!/usr/bin/env php$|#!/usr/bin/php|' {} +
+if grep -rl '^#!/usr/bin/env' /app/bin; then
+    echo "GATE FAILED: env-based shebang remains in bin/" >&2; exit 1
+fi
+chmod +x /app/bin/*
 echo "app stage: OK"
 SCRIPT
 
@@ -1091,6 +1221,7 @@ cp -a /etc/nginx/mime.types /etc/nginx/fastcgi_params /etc/nginx/scgi_params \
       /etc/nginx/uwsgi_params /etc/nginx/win-utf /etc/nginx/koi-utf /etc/nginx/koi-win \
       /rootfs/etc/nginx/
 cp -a /usr/local/memcached/bin/memcached /rootfs/usr/local/bin/memcached
+cp -a /busybox-mini/busybox /rootfs/usr/local/bin/busybox-mini
 cp -a /tmp/php-conf/00-extensions.ini /rootfs/etc/php/conf.d/00-extensions.ini
 cp -a /app/. /rootfs/app/
 
@@ -1105,6 +1236,7 @@ test -x /rootfs/usr/local/php/sbin/php-fpm || fail "php-fpm missing"
 test -x /rootfs/usr/sbin/nginx || fail "nginx missing"
 test -x /rootfs/usr/bin/curl || fail "curl missing"
 test -x /rootfs/usr/local/bin/memcached || fail "memcached missing"
+test -x /rootfs/usr/local/bin/busybox-mini || fail "busybox-mini missing"
 test -f /rootfs/app/vendor/autoload.php || fail "vendor missing"
 test ! -e /rootfs/usr/local/php/bin/phpize || fail "phpize leaked"
 echo "rootfs gates: OK"
@@ -1124,6 +1256,10 @@ ENV CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
 ENV LD_PRELOAD=/usr/lib/libmimalloc-secure.so \
     MIMALLOC_PURGE_DELAY=210 \
     MIMALLOC_ARENA_EAGER_COMMIT=2
+
+# Fail fast: if the init-config oneshot (load-env / entrypoint) fails, stop the
+# container instead of running with a broken cache/env; restart policy recovers.
+ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2
 
 LABEL org.opencontainers.image.title="RSS Bridge" \
       org.opencontainers.image.description="RSS-Bridge - generates web feeds for websites that don't have one" \
@@ -1234,7 +1370,12 @@ RUN set -eux; \
     curl -fsSL -o /tmp/s6-arch.tar.xz "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${S6_ARCH}.tar.xz"; \
     tar -C / -Jxpf /tmp/s6-noarch.tar.xz; \
     tar -C / -Jxpf /tmp/s6-arch.tar.xz; \
-    rm -f /tmp/s6-noarch.tar.xz /tmp/s6-arch.tar.xz
+    rm -f /tmp/s6-noarch.tar.xz /tmp/s6-arch.tar.xz; \
+    test -x /init; \
+    test -x /command/execlineb; \
+    test -x /command/with-contenv; \
+    test -x /command/importas; \
+    test -x /command/s6-pause
 
 # Security: drop the apk toolchain and orphaned system packages so nothing can
 # be installed at runtime. With the self-built static libmemcached no libevent
@@ -1303,9 +1444,65 @@ RUN set -eux; \
     done; \
     [ "$fail" -eq 0 ] || { echo "GATE FAILED: unresolved shared libraries" >&2; exit 1; }
 
-# App-level healthcheck (nginx + PHP-FPM), via the impersonate curl
+# =============================================================================
+# BusyBox swap (LAST build step): replace the distro BusyBox with the minimal
+# static-PIE build. Must run after every gate above, because those gates still
+# use the full applet set (grep/find/head/sed/ln/tar/ldd). The distro symlinks
+# are removed wholesale, then exactly the whitelisted applets are re-linked.
+# =============================================================================
+RUN set -eux; \
+    BB=/usr/local/bin/busybox-mini; \
+    "$BB" --list | sort > /tmp/bb-actual; \
+    printf 'ash\ncat\nfalse\nkill\nmkdir\nrm\nsh\ntimeout\ntrue\n' > /tmp/bb-expected; \
+    cmp /tmp/bb-expected /tmp/bb-actual || { echo "GATE FAILED: applet whitelist mismatch" >&2; diff /tmp/bb-expected /tmp/bb-actual >&2 || true; exit 1; }; \
+    "$BB" ash -c 'x=$((6*7)); test "$x" = 42'; \
+    "$BB" ash -c 'echo probe | { read v; test "$v" = probe; }'; \
+    "$BB" ash -c 'kill -0 $$'; \
+    "$BB" ash -c 'true && ! false'; \
+    "$BB" mkdir -p /tmp/bb-smoke/d; \
+    "$BB" ash -c 'echo hi > /tmp/bb-smoke/d/f'; \
+    "$BB" cat /tmp/bb-smoke/d/f | grep -q hi; \
+    "$BB" rm -rf /tmp/bb-smoke; \
+    rc=0; "$BB" timeout 5 "$BB" ash -c 'exit 7' || rc=$?; \
+    test "$rc" = 7; \
+    for p in /bin/sh /bin/ash /bin/cat /bin/mkdir /bin/rm /bin/kill /bin/true /bin/false /usr/bin/timeout; do \
+        test -e "$p" || ln -s /bin/busybox "$p"; \
+    done; \
+    : > /tmp/bb-drop; \
+    for f in $(find /bin /sbin /usr/bin /usr/sbin -type l 2>/dev/null); do \
+        case "$(readlink "$f")" in /bin/busybox|busybox) \
+            case "$f" in \
+                /bin/sh|/bin/ash|/bin/cat|/bin/mkdir|/bin/rm|/bin/kill|/bin/true|/bin/false|/usr/bin/timeout) ;; \
+                *) printf '%s\n' "$f" >> /tmp/bb-drop ;; \
+            esac ;; \
+        esac; \
+    done; \
+    ln -f "$BB" /bin/busybox; \
+    while IFS= read -r f; do "$BB" rm -f "$f"; done < /tmp/bb-drop; \
+    "$BB" rm -f "$BB" /tmp/bb-drop /tmp/bb-actual /tmp/bb-expected; \
+    /bin/sh -c 'mkdir -p /tmp/bb-post; echo ok > /tmp/bb-post/f; test "$(cat /tmp/bb-post/f)" = ok; rm -rf /tmp/bb-post; kill -0 $$; true && ! false; x=$((6*7)); test "$x" = 42'; \
+    /usr/bin/timeout 5 /bin/sh -c 'exit 0'; \
+    /bin/sh -c 'n=0; for a in $(busybox --list); do n=$((n+1)); done; test "$n" = 9'; \
+    for p in /bin/sh /bin/ash /bin/cat /bin/mkdir /bin/rm /bin/kill /bin/true /bin/false /usr/bin/timeout /bin/busybox; do \
+        test -x "$p" || { echo "GATE FAILED: missing applet: $p" >&2; exit 1; }; \
+    done; \
+    for p in /usr/bin/env /usr/bin/wget /bin/nc /usr/bin/nc /usr/bin/telnetd /sbin/telnetd \
+             /bin/vi /usr/bin/vi /bin/tar /bin/gzip /usr/bin/base64 /bin/sleep /usr/bin/sleep \
+             /usr/bin/find /usr/bin/xargs /bin/sed /bin/grep /usr/bin/awk /bin/chmod /bin/chown \
+             /bin/cp /bin/mv /bin/ln /usr/bin/head /usr/bin/tail /usr/bin/sort /bin/dd \
+             /sbin/httpd /usr/sbin/httpd /usr/bin/strings /usr/bin/xxd /usr/bin/od /usr/bin/hexdump \
+             /bin/mount /bin/umount /usr/bin/chroot /sbin/ifconfig /sbin/ip /bin/ping \
+             /usr/bin/nslookup /usr/bin/strace /usr/bin/lsof /sbin/syslogd /usr/bin/logger \
+             /usr/bin/crontab /sbin/crond; do \
+        test ! -e "$p" || { echo "GATE FAILED: applet leaked: $p" >&2; exit 1; }; \
+    done; \
+    test ! -e /usr/local/bin/busybox-mini; \
+    echo "busybox swap gates: OK"
+
+# App-level healthcheck (nginx + PHP-FPM), via the impersonate curl.
+# Exec-form: no /bin/sh -c wrapper is spawned for the probe.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-  CMD curl -fsS --compressed "http://localhost/?action=health" || exit 1
+  CMD ["curl", "-fsS", "--compressed", "http://localhost/?action=health"]
 
 EXPOSE 80/tcp 80/udp
 

@@ -1,1 +1,3 @@
-/command/with-contenv /app/docker-entrypoint.sh
+/command/with-contenv
+if { /usr/bin/php /app/bin/load-env }
+with-contenv /usr/bin/php /app/docker-entrypoint.php

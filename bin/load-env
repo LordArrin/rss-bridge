@@ -4,13 +4,13 @@
  * RSS-Bridge Environment Loader
  *
  * Loads and validates environment variables, generates configuration
- * files for system services. Called from docker-entrypoint.sh at container
+ * files for system services. Called from the init-config s6 oneshot at container
  * startup. Changes require restart of affected services (PHP-FPM, Memcached, Nginx),
  * so this script is NOT intended for use in a running container without manual
  * service reloads.
  *
  * Usage:
- *   eval "$(php /app/bin/load-env)"
+ *   php /app/bin/load-env
  *
  * Priority of configuration sources (highest first):
  *   1. OS environment (docker run -e / docker-compose environment:)
@@ -22,7 +22,7 @@
  *   - mergeEnv()        : applies priority rules
  *   - normalizeEnv()    : validates and canonicalizes values
  *   - generate*()       : creates service-specific config files
- *   - exportEnv()       : outputs bash-compatible export statements
+ *   - envdir write      : persists normalized values into /run/s6/container_environment
  */
 
 declare(strict_types=1);
@@ -36,6 +36,7 @@ define('CUSTOM_ENV_FILE', '/config/.env');
 define('FPM_TEMPLATE_FILE', '/app/config/php-fpm-pool.conf.template');
 define('FPM_OUTPUT_FILE', '/etc/php/php-fpm.d/php-fpm-pool.conf');
 define('PHP_INI_OUTPUT_FILE', '/etc/php/conf.d/zz-user-overrides.ini');
+define('S6_ENV_DIR', '/run/s6/container_environment');
 
 /**
  * Declarative rules for normalizing environment variables.
@@ -1072,8 +1073,6 @@ function validateProxyUrl(string $value): ?string
  *   1. PHP default timezone (current process)
  *   2. /etc/localtime (libc uses this)
  *   3. /etc/TZ (Alpine-specific)
- *   4. /etc/environment (PAM reads this)
- *   5. /etc/profile.d/timezone.sh (login shells)
  *
  * Returns true on success.
  */
@@ -1094,24 +1093,6 @@ function applyTimezone(string $tz): bool
     $tzFile = '/etc/TZ';
     if (is_writable(dirname($tzFile)) === true) {
         @file_put_contents($tzFile, $tz . "\n");
-    }
-
-    // 4. Write to /etc/environment (PAM reads this)
-    $envFile = '/etc/environment';
-    if (is_writable($envFile) === true) {
-        $content = (string)@file_get_contents($envFile);
-        $content = preg_replace('/^TZ=.*$/m', '', $content);
-        $content = rtrim($content) . "\nTZ=" . $tz . "\n";
-        @file_put_contents($envFile, $content);
-    }
-
-    // 5. Write to /etc/profile.d/timezone.sh (login shells source this)
-    $profileDir = '/etc/profile.d';
-    if (is_dir($profileDir) === true && is_writable($profileDir) === true) {
-        $profileFile = $profileDir . '/timezone.sh';
-        $content = "#!/bin/sh\nexport TZ=" . $tz . "\n";
-        @file_put_contents($profileFile, $content);
-        @chmod($profileFile, 0644);
     }
 
     fwrite(STDERR, "TZ: applied '" . $tz . "'\n");
@@ -1533,8 +1514,17 @@ safeUnlink('/etc/php/conf.d/99-user-overrides.ini');
 
 generatePhpIniOverrides($finalEnv);
 
-// 8. Export to shell (values are already normalized and safe)
+// 8. Persist normalized values for s6 services (values are already normalized and safe)
+if (is_dir(S6_ENV_DIR) === false && @mkdir(S6_ENV_DIR, 0755, true) === false && is_dir(S6_ENV_DIR) === false) {
+    fwrite(STDERR, 'ERROR: cannot create env directory: ' . S6_ENV_DIR . "\n");
+    exit(1);
+}
+
 foreach ($finalEnv as $key => $value) {
-    $escaped = str_replace("'", "'\\''", (string)$value);
-    echo "export {$key}='{$escaped}'\n";
+    if (preg_match('/^[A-Za-z0-9_]+$/', (string)$key) !== 1) {
+        continue;
+    }
+    if (atomicWrite(S6_ENV_DIR . '/' . $key, (string)$value . "\n") === false) {
+        exit(1);
+    }
 }

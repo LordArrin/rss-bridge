@@ -1,1 +1,5 @@
-/command/with-contenv /app/config/cache-warmup.sh
+/command/with-contenv
+foreground { /usr/bin/php /app/config/cache-warmup.php wait }
+foreground { redirfd -w 1 /dev/null redirfd -w 2 /dev/null /usr/bin/php /app/bin/cache-prune }
+foreground { if -X -n { /usr/bin/php /app/bin/cache-bridge-metadata } s6-echo "WARNING: bridge metadata warmup failed" }
+/usr/bin/php /app/config/cache-warmup.php chown
