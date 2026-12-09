@@ -320,6 +320,21 @@ function getContents(
             $response = $response
             ->withoutHeader('content-encoding')
             ->withoutHeader('content-length');
+
+            // Defense-in-depth: the HTTP client's write callback already
+            // aborted oversize transfers, but if a future change bypasses
+            // that check, refuse to cache a huge blob and surface a clear
+            // error instead of polluting the cache.
+            $decodedLimit = $config['max_filesize'] ?? null;
+            if ($decodedLimit !== null && strlen($response->getBody()) > $decodedLimit) {
+                throw new \HttpException(sprintf(
+                    'Decoded response body for %s (%d bytes) exceeds HTTP_MAX_FILESIZE (%d MiB)',
+                    $url,
+                    strlen($response->getBody()),
+                    intdiv($decodedLimit, 2 ** 20)
+                ));
+            }
+
             $cacheControl = $response->getHeader('cache-control');
             $directives = [];
             if (is_string($cacheControl) === true && $cacheControl !== '') {

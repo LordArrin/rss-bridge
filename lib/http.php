@@ -1039,14 +1039,21 @@ final class CurlHttpClient implements HttpClient
             $curlOptions[CURLOPT_TIMECONDITION] = CURL_TIMECOND_LASTMOD;
         }
 
+        // Decompression-bomb protection: HTTP_MAX_FILESIZE (bytes, set by
+        // getContents() from the env var in MiB) limits the DECODED body.
+        // curl transparently decodes when ENCODING='', so this counts bytes
+        // after gzip/brotli/zstd expansion. Two mechanisms, one choke point:
+        //   1. CURLOPT_MAXFILESIZE + XFERINFOFUNCTION abort early on the
+        //      compressed stream (cheap pre-decode exit).
+        //   2. CURLOPT_WRITEFUNCTION accumulates the decoded body and aborts
+        //      the transfer the moment the decoded length exceeds the limit,
+        //      returning 0 -> CURLE_WRITE_ERROR. Both are re-forced after the
+        //      caller-merge loop, so a rogue caller option cannot bypass them.
+        $maxFilesize = null;
         if ($config['max_filesize'] !== null) {
             $maxFilesize = self::toInt($config['max_filesize'], 0);
-            if ($maxFilesize > 0) {
-                $curlOptions[CURLOPT_MAXFILESIZE] = $maxFilesize;
-                $curlOptions[CURLOPT_NOPROGRESS] = false;
-                $curlOptions[CURLOPT_XFERINFOFUNCTION] = function ($ch, $downloadSize, $downloaded, $uploadSize, $uploaded) use ($maxFilesize) {
-                    return $downloaded > $maxFilesize ? 1 : 0;
-                };
+            if ($maxFilesize <= 0) {
+                $maxFilesize = null;
             }
         }
 
@@ -1087,11 +1094,36 @@ final class CurlHttpClient implements HttpClient
             return $len;
         };
 
+        // Force the choke-point write callback AFTER the caller-merge loop so
+        // a rogue caller option cannot bypass the size limit.
+        $bufferedBody = '';
+        $limitTripped = false;
+        $writeCallback = function (\CurlHandle $ch, string $data) use (&$bufferedBody, &$limitTripped, $maxFilesize) {
+            $bufferedBody .= $data;
+            if ($maxFilesize !== null && strlen($bufferedBody) > $maxFilesize) {
+                $limitTripped = true;
+                // Returning 0 (instead of expected length) aborts the transfer
+                // and surfaces as CURLE_WRITE_ERROR (23) in curl_errno().
+                return 0;
+            }
+            return strlen($data);
+        };
+        $curlOptions[CURLOPT_WRITEFUNCTION] = $writeCallback;
+        // Re-force the pre-decode early-out so a caller override cannot disable it.
+        if ($maxFilesize !== null) {
+            $curlOptions[CURLOPT_MAXFILESIZE] = $maxFilesize;
+            $curlOptions[CURLOPT_NOPROGRESS] = false;
+            $curlOptions[CURLOPT_XFERINFOFUNCTION] = static function ($ch, $downloadSize, $downloaded, $uploadSize, $uploaded) use ($maxFilesize) {
+                return $downloaded > $maxFilesize ? 1 : 0;
+            };
+        }
+        // Force transparent decoding so the write callback sees decoded bytes.
+        $curlOptions[CURLOPT_ENCODING] = '';
+
         $maxAttempts = 1 + $retryCount;
         $lastError = '';
         $lastErrno = 0;
-        $body = false;
-        $statusCode = 0;
+        $success = false;
 
         $transientErrnos = [
             CURLE_COULDNT_CONNECT,
@@ -1132,14 +1164,24 @@ final class CurlHttpClient implements HttpClient
             $attemptOptions[CURLOPT_HEADERFUNCTION] = $headerCallback;
 
             $responseHeaders = [];
+            $bufferedBody = '';
+            $limitTripped = false;
             $ch = $this->createHandle($url, $attemptOptions);
-            $body = curl_exec($ch);
+            // With CURLOPT_WRITEFUNCTION installed, curl_exec() returns true
+            // on success (the body lives in $bufferedBody) and false on error.
+            $execResult = curl_exec($ch);
             $statusCode = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
             $lastError = curl_error($ch);
             $lastErrno = curl_errno($ch);
             unset($ch);
 
-            if ($body !== false) {
+            if ($execResult === true) {
+                $success = true;
+                break;
+            }
+
+            if ($lastErrno === CURLE_WRITE_ERROR) {
+                // Deterministic abort from our write callback: no point retrying.
                 break;
             }
 
@@ -1185,7 +1227,20 @@ final class CurlHttpClient implements HttpClient
             usleep($delayUs);
         }
 
-        if ($body === false) {
+        if ($success === false) {
+            if ($lastErrno === CURLE_WRITE_ERROR) {
+                if ($limitTripped === true && $maxFilesize !== null) {
+                    throw new \HttpException(sprintf(
+                        'Response body for %s exceeds HTTP_MAX_FILESIZE limit (%d bytes after content decoding)',
+                        $url,
+                        $maxFilesize
+                    ));
+                }
+                throw new \HttpException(sprintf(
+                    'Failed to buffer response body for %s (cURL write callback error)',
+                    $url
+                ));
+            }
             throw new \HttpException(sprintf(
                 'cURL error %d: %s (see https://curl.se/libcurl/c/libcurl-errors.html) for %s',
                 $lastErrno,
@@ -1201,7 +1256,7 @@ final class CurlHttpClient implements HttpClient
             $originalParsed = self::parseHttpUrl($url);
 
             if ($originalParsed === null || $location === 'unknown') {
-                return new Response((string)$body, $statusCode, $responseHeaders);
+                return new Response($bufferedBody, $statusCode, $responseHeaders);
             }
 
             if (preg_match('#^[a-z][a-z0-9+\-.]*://#i', $location) === 0) {
@@ -1234,7 +1289,7 @@ final class CurlHttpClient implements HttpClient
             return $this->request($location, $config);
         }
 
-        return new Response((string)$body, $statusCode, $responseHeaders);
+        return new Response($bufferedBody, $statusCode, $responseHeaders);
     }
 }
 

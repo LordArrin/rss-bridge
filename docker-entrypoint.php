@@ -77,9 +77,8 @@ if (is_file('/config/.bridges') === true) {
     if (copy('/config/.bridges', '/app/.bridges') === false) {
         fail('cannot import /config/.bridges');
     }
-    @chown('/app/.bridges', 'nginx');
     @chgrp('/app/.bridges', 'nginx');
-    @chmod('/app/.bridges', 0644);
+    @chmod('/app/.bridges', 0640);
     out('Bridges config: imported from /config/.bridges');
 } else {
     out('Bridges config: using default (.bridges.default)');
@@ -106,8 +105,6 @@ if (is_dir('/config/bridges-v2') === true) {
         if (copy($file, $target) === false) {
             fail('cannot import bridge ' . $name);
         }
-        @chown($target, 'nginx');
-        @chgrp($target, 'nginx');
         @chmod($target, 0644);
         $bridgeCount++;
     }

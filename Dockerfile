@@ -1298,7 +1298,7 @@ RUN set -xe && \
     adduser -D -S -h /var/cache/nginx -s /sbin/nologin -G nginx nginx && \
     addgroup -S memcached && \
     adduser -D -S -h /var/cache/memcached -s /sbin/nologin -G memcached memcached && \
-    chown -R nginx:nginx /var/run /var/log/nginx /var/lib/nginx /run/php /app/cache /etc/nginx && \
+    chown -R nginx:nginx /var/run /var/log/nginx /var/lib/nginx /run/php /app/cache && \
     addgroup nginx memcached && \
     chown memcached:nginx /var/run/memcached && \
     chmod 750 /app/cache/opcache && \
@@ -1351,10 +1351,22 @@ COPY ./config/nginx.conf /etc/nginx/http.d/default.conf
 
 WORKDIR /app
 
-# ========================= GATE: no versioned PHP paths in configs =========================
+# ===================== GATE: W^X ownership + CSP hash + no versioned PHP paths =====================
+# Code is root-owned, read-only for the FPM user (nginx); only /app/cache is writable.
+# This contains the blast radius of a PHP/library RCE: no rewriting of index.php /
+# lib / vendor / bridges, no persistence. Real secrets (/app/.bridges) are imported
+# by docker-entrypoint.php as root:nginx 0640. If you edit the inline script in
+# templates/base.html.php, recompute the CSP sha256 in config/nginx.conf — the gate
+# below fails the build on drift instead of silently breaking the frontpage.
 RUN set -eux; \
-    chown -R nginx:nginx /app; \
-    chmod 750 /app/cache/opcache; \
+    mkdir -p /app/cache/opcache; \
+    chown -R root:root /app; \
+    chmod -R a+rX /app; \
+    chown -R nginx:nginx /app/cache; \
+    chmod 750 /app/cache /app/cache/opcache; \
+    CSP_HASH="$(php -r '$t = file_get_contents("/app/templates/base.html.php"); preg_match("~<script>(.*?)</script>~s", $t, $m); echo "sha256-" . base64_encode(hash("sha256", $m[1], true));')"; \
+    grep -qF "$CSP_HASH" /etc/nginx/http.d/default.conf \
+      || { echo "GATE FAILED: CSP script-src hash drift; expected $CSP_HASH in config/nginx.conf" >&2; exit 1; }; \
     ! grep -RInE '/etc/php8[0-9]|/run/php8[0-9]|php-fpm8[0-9]' \
       /app/config /app/bin /etc/nginx/http.d /etc/php \
       || { echo "GATE FAILED: versioned PHP path leaked into configs" >&2; exit 1; }
