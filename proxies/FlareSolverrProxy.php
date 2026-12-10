@@ -6,25 +6,37 @@ namespace RSSBridge\Proxies;
 
 final class FlareSolverrProxy extends ProxyAbstract
 {
-    private const SESSION_FLAG_PREFIX = 'flaresolverr_session_created_';
-    private const SESSION_FLAG_TTL = 86400;
-    private const CURL_TIMEOUT_HEADROOM = 30;
+    private const string SESSION_FLAG_PREFIX = 'flaresolverr_session_created_';
+    private const int SESSION_FLAG_TTL = 86400;
+    private const string SESSION_LOCK_PREFIX = 'flaresolverr_session_lock_';
+    private const int CURL_TIMEOUT_HEADROOM = 30;
+
+    private const int MIN_TIMEOUT_MS = 1000;
+    private const int MAX_TIMEOUT_MS = 600000;
+
+    private const int MAX_REDIRECTS = 5;
+    private const int HEALTH_TIMEOUT_SECONDS = 5;
 
     private string $baseUrl = '';
     private string $apiUrl = '';
     private string $sessionName = '';
     private int $maxTimeoutMs = 180000;
     private ?int $sessionTtlMinutes = null;
+    private bool $allowPrivateTargets = false;
 
     protected function initialize(): void
     {
         $this->baseUrl = rtrim(self::toString($this->config['url'] ?? ''), '/');
         $this->apiUrl = $this->baseUrl . '/v1';
         $this->sessionName = self::toString($this->config['session_name'] ?? 'rss_bridge_session', 'rss_bridge_session');
-        $this->maxTimeoutMs = max(1000, self::toInt($this->config['timeout'] ?? 180000, 180000));
+        $this->maxTimeoutMs = max(
+            self::MIN_TIMEOUT_MS,
+            min(self::MAX_TIMEOUT_MS, self::toInt($this->config['timeout'] ?? 180000, 180000))
+        );
         $this->timeout = intdiv($this->maxTimeoutMs, 1000) + self::CURL_TIMEOUT_HEADROOM;
         $ttlMinutes = self::toInt($this->config['session_ttl_minutes'] ?? 0, 0);
         $this->sessionTtlMinutes = $ttlMinutes > 0 ? $ttlMinutes : null;
+        $this->allowPrivateTargets = self::toBool($this->config['allow_private_targets'] ?? false, false);
     }
 
     public function getName(): string
@@ -39,7 +51,7 @@ final class FlareSolverrProxy extends ProxyAbstract
         }
 
         try {
-            $response = $this->request('GET', $this->baseUrl . '/health');
+            $response = $this->healthProbe($this->baseUrl . '/health');
             return ($response['status'] ?? '') === 'ok';
         } catch (\Exception $e) {
             $this->log('warning', 'FlareSolverr unavailable: ' . $e->getMessage());
@@ -79,6 +91,8 @@ final class FlareSolverrProxy extends ProxyAbstract
      */
     protected function fetchHtml(string $url, array $options): string
     {
+        $this->assertPublicUrl($url);
+
         $payload = $this->buildRequestPayload($url, $options, false);
         $response = $this->executeWithSessionRecovery($payload);
 
@@ -97,6 +111,7 @@ final class FlareSolverrProxy extends ProxyAbstract
     public function getBinary(string $url, array $options = []): array
     {
         $this->log('info', 'Fetching binary ' . $url . ' via FlareSolverr');
+        $this->assertPublicUrl($url);
 
         $payload = $this->buildRequestPayload($url, $options, true);
         $response = $this->executeWithSessionRecovery($payload);
@@ -107,9 +122,21 @@ final class FlareSolverrProxy extends ProxyAbstract
         }
 
         $userAgent = self::toString($solution['userAgent'] ?? '');
-        $cookieHeader = $this->buildCookieHeader($solution['cookies'] ?? null);
 
-        return $this->fetchBinaryDirect($url, $userAgent, $cookieHeader, $options);
+        $rawCookies = $solution['cookies'] ?? [];
+        $cookieList = [];
+        if (is_array($rawCookies) === true) {
+            foreach ($rawCookies as $c) {
+                if (is_array($c) === true) {
+                    $cookieList[] = $c;
+                }
+            }
+        }
+
+        // NOTE: cf_clearance is bound to FlareSolverr's IP + UA + TLS fingerprint.
+        // A direct curl fetch from RSS-Bridge differs in IP and TLS, so Cloudflare
+        // may re-challenge. For reliable CF-protected binaries prefer the Trawl MITM path.
+        return $this->fetchBinaryDirect($url, $userAgent, $cookieList, $options);
     }
 
     /**
@@ -137,7 +164,7 @@ final class FlareSolverrProxy extends ProxyAbstract
             }
         }
 
-        throw new \RuntimeException(sprintf('Proxy request failed after %d attempts: %s', $this->maxRetries, $lastError));
+        throwServerException(sprintf('Proxy request failed after %d attempts: %s', $this->maxRetries, $lastError));
     }
 
     /**
@@ -153,10 +180,11 @@ final class FlareSolverrProxy extends ProxyAbstract
         }
 
         $curlOptions = [
-            CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPHEADER => array_merge(['Content-Type: application/json'], $headers),
             CURLOPT_TIMEOUT => $this->curlTimeoutSeconds($payload),
             CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
         ];
 
         if ($method === 'POST') {
@@ -166,16 +194,28 @@ final class FlareSolverrProxy extends ProxyAbstract
 
         curl_setopt_array($ch, $curlOptions);
 
-        $response = curl_exec($ch);
+        // solution.response carries the whole page HTML inside the JSON envelope.
+        $limit = $this->resolveBodyLimit(0);
+        $buffer = '';
+        $tripped = false;
+        $responseHeaders = '';
+        $this->installBodyLimit($ch, $limit, $buffer, $tripped, $responseHeaders);
+
+        $execResult = curl_exec($ch);
         $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $error = curl_error($ch);
+        $curlErrno = curl_errno($ch);
 
-        if ($response === false) {
+        if ($tripped === true || $curlErrno === \CURLE_ABORTED_BY_CALLBACK || $curlErrno === \CURLE_FILESIZE_EXCEEDED) {
+            throwServerException(sprintf('FlareSolverr response size limit exceeded (%d bytes) for %s', $limit ?? 0, $url));
+        }
+
+        if ($execResult !== true || $curlErrno !== 0) {
             $this->log('error', 'FlareSolverr request failed', ['url' => $url, 'error' => $error]);
             throwServerException('FlareSolverr request failed: ' . ($error !== '' ? $error : 'no response'));
         }
 
-        $body = (string) $response;
+        $body = $buffer;
         $result = null;
 
         try {
@@ -197,9 +237,6 @@ final class FlareSolverrProxy extends ProxyAbstract
         if (($result['status'] ?? '') !== 'ok') {
             $apiMessage = self::toString($result['message'] ?? $result['error'] ?? 'Unknown error', 'Unknown error');
             $this->log('error', 'FlareSolverr API error', ['http_code' => $httpCode, 'message' => $apiMessage]);
-            if (stripos($apiMessage, 'session') !== false) {
-                $this->invalidateSessionFlag();
-            }
             throwServerException('FlareSolverr API error: ' . $apiMessage);
         }
 
@@ -217,11 +254,13 @@ final class FlareSolverrProxy extends ProxyAbstract
     private function buildRequestPayload(string $url, array $options, bool $returnOnlyCookies): array
     {
         $waitMs = $returnOnlyCookies === true ? 0 : $this->calculateWaitTime($url, $options);
+        $requestedTimeout = self::toInt($options['timeout'] ?? $this->maxTimeoutMs, $this->maxTimeoutMs);
+        $clampedTimeout = max(self::MIN_TIMEOUT_MS, min(self::MAX_TIMEOUT_MS, $requestedTimeout));
 
         $payload = [
             'cmd' => 'request.get',
             'url' => $url,
-            'maxTimeout' => self::toInt($options['timeout'] ?? $this->maxTimeoutMs, $this->maxTimeoutMs),
+            'maxTimeout' => $clampedTimeout,
             'waitInSeconds' => max(0, intdiv($waitMs, 1000)),
         ];
 
@@ -229,8 +268,8 @@ final class FlareSolverrProxy extends ProxyAbstract
             $payload['returnOnlyCookies'] = true;
         }
 
-        $cookies = $options['cookies'] ?? [];
-        if (is_array($cookies) === true && $cookies !== []) {
+        $cookies = $this->normalizeCookies($options['cookies'] ?? null);
+        if ($cookies !== []) {
             $payload['cookies'] = $cookies;
         }
 
@@ -250,12 +289,52 @@ final class FlareSolverrProxy extends ProxyAbstract
      */
     private function executeWithSessionRecovery(array $payload): array
     {
+        if ($this->sessionName === '') {
+            return $this->request('POST', $this->apiUrl, $payload);
+        }
+
         $this->ensureSession();
 
+        // FlareSolverr's shared WebDriver is not concurrency-safe (issue #1685).
+        // Serialize access with a cross-process lease; when another worker holds it,
+        // fall back to a temporary session-less instance instead of blocking.
+        if ($this->cache !== null) {
+            $lockKey = self::SESSION_LOCK_PREFIX . md5($this->sessionName);
+            $lockTtl = $this->curlTimeoutSeconds($payload) * 2 + 60;
+            if ($this->cache->acquireLock($lockKey, $lockTtl) === false) {
+                $this->log('info', 'FlareSolverr session busy, using a temporary instance');
+                return $this->request('POST', $this->apiUrl, $this->withoutSession($payload));
+            }
+            try {
+                return $this->scrapeWithSession($payload);
+            } finally {
+                $this->cache->releaseLock($lockKey);
+            }
+        }
+
+        return $this->request('POST', $this->apiUrl, $this->withoutSession($payload));
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function withoutSession(array $payload): array
+    {
+        unset($payload['session'], $payload['session_ttl_minutes']);
+        return $payload;
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function scrapeWithSession(array $payload): array
+    {
         try {
             return $this->request('POST', $this->apiUrl, $payload);
         } catch (\Exception $e) {
-            if ($this->sessionName === '' || stripos($e->getMessage(), 'session') === false) {
+            if (stripos($e->getMessage(), 'session') === false) {
                 throw $e;
             }
 
@@ -339,6 +418,8 @@ final class FlareSolverrProxy extends ProxyAbstract
             'Captcha detected',
             "Request parameter 'cmd'",
             "Request parameter 'url'",
+            'Timeout after',
+            'size limit exceeded',
         ];
 
         foreach ($markers as $marker) {
@@ -356,7 +437,8 @@ final class FlareSolverrProxy extends ProxyAbstract
     private function curlTimeoutSeconds(array $payload): int
     {
         if (isset($payload['maxTimeout']) === true) {
-            return intdiv(max(1000, self::toInt($payload['maxTimeout'], $this->maxTimeoutMs)), 1000) + self::CURL_TIMEOUT_HEADROOM;
+            $ms = max(self::MIN_TIMEOUT_MS, min(self::MAX_TIMEOUT_MS, self::toInt($payload['maxTimeout'], $this->maxTimeoutMs)));
+            return intdiv($ms, 1000) + self::CURL_TIMEOUT_HEADROOM;
         }
 
         return $this->timeout;
@@ -380,74 +462,167 @@ final class FlareSolverrProxy extends ProxyAbstract
         return $html;
     }
 
-    private function buildCookieHeader(mixed $cookies): string
-    {
-        if (is_array($cookies) === false) {
-            return '';
-        }
-
-        $pairs = [];
-        foreach ($cookies as $cookie) {
-            if (is_array($cookie) === false) {
-                continue;
-            }
-            $name = self::toString($cookie['name'] ?? '');
-            $value = self::toString($cookie['value'] ?? '');
-            if ($name !== '') {
-                $pairs[] = $name . '=' . $value;
-            }
-        }
-
-        return implode('; ', $pairs);
-    }
-
     /**
      * @param array<string, mixed> $options
+     * @param list<array<string, mixed>> $cookies
      * @return array{body: string, type: string}
      */
-    private function fetchBinaryDirect(string $url, string $userAgent, string $cookieHeader, array $options): array
+    private function fetchBinaryDirect(string $url, string $userAgent, array $cookies, array $options): array
     {
         $ch = curl_init($url);
         if ($ch === false) {
             throwServerException('Failed to initialize cURL');
         }
 
+        $curlHeaders = $this->buildCurlHeaders($options['headers'] ?? null);
+        $currentHost = (string) (parse_url($url, PHP_URL_HOST) ?? '');
+        $limit = $this->resolveBodyLimit(self::toInt($options['max_size'] ?? 0, 0));
+
         $curlOptions = [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_MAXREDIRS => 5,
+            CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_ENCODING => '',
             CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
         ];
 
         if ($userAgent !== '') {
             $curlOptions[CURLOPT_USERAGENT] = $userAgent;
         }
-        if ($cookieHeader !== '') {
-            $curlOptions[CURLOPT_COOKIE] = $cookieHeader;
-        }
-
-        $curlHeaders = $this->buildCurlHeaders($options['headers'] ?? null);
-        if ($curlHeaders !== []) {
-            $curlOptions[CURLOPT_HTTPHEADER] = $curlHeaders;
-        }
 
         curl_setopt_array($ch, $curlOptions);
 
-        $response = curl_exec($ch);
-        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $error = curl_error($ch);
-        $contentType = curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
+        $buffer = '';
+        $tripped = false;
+        $responseHeaders = '';
+        $this->installBodyLimit($ch, $limit, $buffer, $tripped, $responseHeaders);
 
-        if ($response === false || $httpCode < 200 || $httpCode >= 300) {
-            $this->log('error', 'Binary fetch failed', ['url' => $url, 'http_code' => $httpCode, 'error' => $error]);
-            throwServerException(sprintf('Binary fetch failed for %s: HTTP %d %s', $url, $httpCode, $error));
+        $currentUrl = $url;
+        $effectiveUrl = $url;
+        $finalCode = 0;
+        $finalBody = '';
+        $finalContentType = '';
+
+        for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
+            if ($currentUrl === '') {
+                throwServerException('Binary fetch: empty URL');
+            }
+            curl_setopt($ch, CURLOPT_URL, $currentUrl);
+
+            $hopHeaders = $curlHeaders;
+            $cookieHeader = $this->buildCookieHeader($cookies, $currentHost);
+            if ($cookieHeader !== '') {
+                $hopHeaders[] = 'Cookie: ' . $cookieHeader;
+            }
+            curl_setopt($ch, CURLOPT_HTTPHEADER, $hopHeaders);
+
+            $execResult = curl_exec($ch);
+            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $error = curl_error($ch);
+            $curlErrno = curl_errno($ch);
+            $contentType = curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
+            $effectiveUrl = (string) curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
+
+            if ($tripped === true || $curlErrno === \CURLE_ABORTED_BY_CALLBACK || $curlErrno === \CURLE_FILESIZE_EXCEEDED) {
+                throwServerException(sprintf('Binary size limit exceeded (%d bytes) for %s', $limit ?? 0, $url));
+            }
+
+            if ($execResult !== true || $curlErrno !== 0) {
+                $this->log('error', 'Binary fetch failed', ['url' => $currentUrl, 'http_code' => $httpCode, 'error' => $error]);
+                throwServerException(sprintf('Binary fetch failed for %s: HTTP %d %s', $currentUrl, $httpCode, $error));
+            }
+
+            if ($httpCode < 300 || $httpCode >= 400) {
+                $finalCode = $httpCode;
+                $finalBody = $buffer;
+                $finalContentType = is_string($contentType) === true ? $contentType : '';
+                break;
+            }
+
+            $location = curl_getinfo($ch, CURLINFO_REDIRECT_URL);
+            if (is_string($location) === false || $location === '') {
+                $finalCode = $httpCode;
+                $finalBody = $buffer;
+                $finalContentType = is_string($contentType) === true ? $contentType : '';
+                break;
+            }
+
+            $nextUrl = $this->resolveRedirectLocation($currentUrl, $location);
+            if ($nextUrl === null || $nextUrl === '') {
+                throwServerException(sprintf('Binary fetch: invalid redirect location %s', $location));
+            }
+
+            $currentHost = (string) (parse_url($nextUrl, PHP_URL_HOST) ?? '');
+            $currentUrl = $nextUrl;
         }
 
-        $type = is_string($contentType) === true && $contentType !== '' ? trim(explode(';', $contentType)[0]) : $this->mimeFromUrl($url);
+        if ($finalCode === 0) {
+            throwServerException(sprintf('Binary fetch exceeded %d redirects for %s', self::MAX_REDIRECTS, $url));
+        }
 
-        return ['body' => (string) $response, 'type' => $type];
+        if ($finalCode < 200 || $finalCode >= 300) {
+            $this->log('error', 'Binary fetch non-2xx', ['url' => $url, 'http_code' => $finalCode]);
+            throwServerException(sprintf('Binary fetch failed for %s: HTTP %d', $url, $finalCode));
+        }
+
+        $type = trim($finalContentType) !== '' ? trim(explode(';', $finalContentType)[0]) : $this->mimeFromUrl($effectiveUrl !== '' ? $effectiveUrl : $url);
+
+        return ['body' => $finalBody, 'type' => $type];
+    }
+
+    private function resolveRedirectLocation(string $baseUrl, string $location): ?string
+    {
+        if ($location === '') {
+            return null;
+        }
+        if (preg_match('#^https?://#i', $location) === 1) {
+            return $location;
+        }
+        $parsed = parse_url($baseUrl);
+        if (is_array($parsed) === false || isset($parsed['scheme'], $parsed['host']) === false) {
+            return null;
+        }
+        $scheme = $parsed['scheme'];
+        $host = $parsed['host'];
+        $port = isset($parsed['port']) === true ? ':' . $parsed['port'] : '';
+        if (str_starts_with($location, '//') === true) {
+            return $scheme . ':' . $location;
+        }
+        if (str_starts_with($location, '/') === true) {
+            return $scheme . '://' . $host . $port . $location;
+        }
+        $path = $parsed['path'] ?? '/';
+        $slash = strrpos($path, '/');
+        $dir = $slash === false ? '/' : substr($path, 0, $slash + 1);
+        return $scheme . '://' . $host . $port . $dir . $location;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $cookies
+     */
+    private function buildCookieHeader(array $cookies, string $host): string
+    {
+        if ($cookies === [] || $host === '') {
+            return '';
+        }
+
+        $host = strtolower($host);
+        $pairs = [];
+        foreach ($cookies as $cookie) {
+            $name = self::toString($cookie['name'] ?? '');
+            $value = self::toString($cookie['value'] ?? '');
+            if ($name === '') {
+                continue;
+            }
+            $domain = strtolower(ltrim(self::toString($cookie['domain'] ?? ''), '.'));
+            if ($domain !== '' && $host !== $domain && str_ends_with($host, '.' . $domain) === false) {
+                continue;
+            }
+            $pairs[] = $name . '=' . $value;
+        }
+
+        return implode('; ', $pairs);
     }
 
     /**
@@ -465,12 +640,20 @@ final class FlareSolverrProxy extends ProxyAbstract
             if ($valueStr === '') {
                 continue;
             }
+            $valueStr = $this->sanitizeHeaderValue($valueStr);
             if (is_string($key) === true) {
-                if ($key !== '') {
+                if ($key !== '' && $this->isValidHeaderName($key) === true) {
                     $curlHeaders[] = $key . ': ' . $valueStr;
                 }
             } else {
-                $curlHeaders[] = $valueStr;
+                if (str_contains($valueStr, ':') === false) {
+                    continue;
+                }
+                $parts = explode(':', $valueStr, 2);
+                $name = trim($parts[0]);
+                if ($this->isValidHeaderName($name) === true) {
+                    $curlHeaders[] = $name . ': ' . trim($parts[1]);
+                }
             }
         }
 
@@ -496,5 +679,203 @@ final class FlareSolverrProxy extends ProxyAbstract
         ];
 
         return $mimeMap[$extension] ?? 'application/octet-stream';
+    }
+
+    private function assertPublicUrl(string $url): void
+    {
+        if ($this->allowPrivateTargets === true) {
+            return;
+        }
+        if ($this->isPrivateUrl($url) === true) {
+            throwClientException('FlareSolverr proxy refuses private/loopback/link-local targets: ' . $url);
+        }
+    }
+
+    private function isPrivateUrl(string $url): bool
+    {
+        $parsed = parse_url($url);
+        if (is_array($parsed) === false || isset($parsed['host']) === false) {
+            return true;
+        }
+        $host = $parsed['host'];
+        if ($host === '') {
+            return true;
+        }
+
+        $lower = strtolower($host);
+        if ($lower === 'localhost' || str_ends_with($lower, '.localhost') === true || str_ends_with($lower, '.local') === true) {
+            return true;
+        }
+
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
+        }
+
+        $records = @dns_get_record($host, DNS_A | DNS_AAAA);
+        if (is_array($records) === false || $records === []) {
+            return false;
+        }
+
+        foreach ($records as $record) {
+            $ip = $record['ip'] ?? ($record['ipv6'] ?? null);
+            if (is_string($ip) === false || $ip === '') {
+                continue;
+            }
+            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function normalizeCookies(mixed $cookies): array
+    {
+        if (is_array($cookies) === false || $cookies === []) {
+            return [];
+        }
+
+        $normalized = [];
+        foreach ($cookies as $cookie) {
+            if (is_array($cookie) === false) {
+                continue;
+            }
+            $name = self::toString($cookie['name'] ?? '');
+            $value = self::toString($cookie['value'] ?? '');
+            if ($name === '') {
+                continue;
+            }
+
+            $entry = ['name' => $name, 'value' => $value];
+            $domain = self::toString($cookie['domain'] ?? '');
+            if ($domain !== '') {
+                $entry['domain'] = $domain;
+            }
+            $path = self::toString($cookie['path'] ?? '');
+            $entry['path'] = $path !== '' ? $path : '/';
+
+            $expiry = $cookie['expiry'] ?? $cookie['expires'] ?? null;
+            if ($expiry !== null && is_numeric($expiry) === true) {
+                $entry['expiry'] = (int) $expiry;
+            }
+            if (isset($cookie['secure']) === true) {
+                $entry['secure'] = (bool) $cookie['secure'];
+            }
+            if (isset($cookie['httpOnly']) === true) {
+                $entry['httpOnly'] = (bool) $cookie['httpOnly'];
+            }
+            $sameSite = self::toString($cookie['sameSite'] ?? '');
+            if (in_array($sameSite, ['Strict', 'Lax', 'None'], true) === true) {
+                $entry['sameSite'] = $sameSite;
+            }
+
+            $normalized[] = $entry;
+        }
+
+        return $normalized;
+    }
+
+    private function isValidHeaderName(string $name): bool
+    {
+        return preg_match('/^[!#$%&\'*+.^_`|~0-9a-z-]+$/i', $name) === 1;
+    }
+
+    private function sanitizeHeaderValue(string $value): string
+    {
+        return preg_replace('/[\x00\r\n]/', '', $value) ?? '';
+    }
+
+    /**
+     * Effective decoded-body limit in bytes. HTTP_MAX_FILESIZE is expressed in MiB,
+     * the same convention getContents() uses ((int) $value * 2 ** 20). A per-request
+     * max_size (bytes) only tightens it. Null when neither is set, matching getContents().
+     */
+    private function resolveBodyLimit(int $maxSize): ?int
+    {
+        $raw = getenv('HTTP_MAX_FILESIZE');
+        $httpBytes = null;
+        if ($raw !== false && $raw !== '' && (int) $raw > 0) {
+            $httpBytes = (int) $raw * 2 ** 20;
+        }
+
+        if ($maxSize > 0) {
+            return $httpBytes !== null ? min($maxSize, $httpBytes) : $maxSize;
+        }
+
+        return $httpBytes;
+    }
+
+    /**
+     * Decoded-body size guard mirroring CurlHttpClient: the write callback counts
+     * DECODED bytes and aborts as soon as the limit is crossed, so a decompression
+     * bomb cannot balloon in memory. MAXFILESIZE_LARGE + XFERINFOFUNCTION add a cheap
+     * pre-decode exit. The header callback resets the buffer on each HTTP status line
+     * so only the current response body is kept across redirects.
+     */
+    private function installBodyLimit(\CurlHandle $ch, ?int $limit, string &$buffer, bool &$tripped, string &$headers): void
+    {
+        $buffer = '';
+        $tripped = false;
+        $headers = '';
+
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, false);
+        curl_setopt($ch, CURLOPT_HEADERFUNCTION, static function ($ch, string $header) use (&$buffer, &$headers): int {
+            if (preg_match('#^HTTP/#', $header) === 1) {
+                $buffer = '';
+            }
+            $headers .= $header;
+            return strlen($header);
+        });
+        curl_setopt($ch, CURLOPT_WRITEFUNCTION, static function ($ch, string $data) use (&$buffer, &$tripped, $limit): int {
+            $buffer .= $data;
+            if ($limit !== null && strlen($buffer) > $limit) {
+                $tripped = true;
+                return 0;
+            }
+            return strlen($data);
+        });
+
+        if ($limit !== null) {
+            curl_setopt($ch, CURLOPT_MAXFILESIZE_LARGE, $limit);
+            curl_setopt($ch, CURLOPT_NOPROGRESS, false);
+            curl_setopt($ch, CURLOPT_XFERINFOFUNCTION, static function ($ch, $downloadSize, $downloaded, $uploadSize, $uploaded) use ($limit): int {
+                return $downloaded > $limit ? 1 : 0;
+            });
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function healthProbe(string $url): array
+    {
+        $ch = curl_init($url);
+        if ($ch === false) {
+            throwServerException('Failed to initialize cURL for health probe');
+        }
+
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => self::HEALTH_TIMEOUT_SECONDS,
+            CURLOPT_CONNECTTIMEOUT => self::HEALTH_TIMEOUT_SECONDS,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+        ]);
+
+        $response = curl_exec($ch);
+        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+
+        if ($response === false || $httpCode !== 200) {
+            throwServerException('FlareSolverr health probe failed (HTTP ' . $httpCode . ')');
+        }
+
+        $decoded = json_decode((string) $response, true, 512, JSON_THROW_ON_ERROR);
+        if (is_array($decoded) === false) {
+            throwServerException('FlareSolverr health probe returned non-array JSON');
+        }
+        return $decoded;
     }
 }

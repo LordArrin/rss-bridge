@@ -9,22 +9,22 @@ use RSSBridge\Http\FeedDeadline;
 
 final class TgWSProxy extends ProxyAbstract
 {
-    private const MAX_BUDGET_SECONDS = 45;
+    private const int MAX_BUDGET_SECONDS = 45;
 
-    private const BINARY_LOCK_TTL = 150;
-    private const BINARY_FLIGHT_WAIT_MS = 2000;
-    private const BINARY_FLIGHT_POLL_MS = 100;
+    private const int BINARY_LOCK_TTL = 150;
+    private const int BINARY_FLIGHT_WAIT_MS = 2000;
+    private const int BINARY_FLIGHT_POLL_MS = 100;
 
-    private const DEFAULT_LOW_SPEED_LIMIT = 16384;
-    private const DEFAULT_LOW_SPEED_TIME = 15;
+    private const int DEFAULT_LOW_SPEED_LIMIT = 16384;
+    private const int DEFAULT_LOW_SPEED_TIME = 15;
 
-    private const NON_IDENTITY_OPTIONS = ['cache_ttl', 'use_cache', 'timeout', 'max_size'];
+    private const array NON_IDENTITY_OPTIONS = ['cache_ttl', 'use_cache', 'timeout', 'max_size'];
 
-    private const CURL_MAX_ERRNO = 98;
+    private const int CURL_MAX_ERRNO = 98;
 
-    private const CURLE_PROXY = 97;
+    private const int CURLE_PROXY = 97;
 
-    private const CONNECTION_ERRNOS = [
+    private const array CONNECTION_ERRNOS = [
         \CURLE_COULDNT_CONNECT,
         \CURLE_OPERATION_TIMEDOUT,
         \CURLE_SSL_CONNECT_ERROR,
@@ -36,15 +36,11 @@ final class TgWSProxy extends ProxyAbstract
         \CURLE_COULDNT_RESOLVE_HOST,
     ];
 
-    private const RETRYABLE_HTTP_CODES = [429, 500, 502, 503, 504];
+    private const array RETRYABLE_HTTP_CODES = [429, 500, 502, 503, 504];
 
-    private const RETRYABLE_SOCKS_REPLIES = [1, 4];
+    private const array RETRYABLE_SOCKS_REPLIES = [1, 4];
 
-    private ?string $proxyUrl = null;
-
-    private ?\CurlHandle $handle = null;
-
-    private const FATAL_ERROR_PATTERNS = [
+    private const array FATAL_ERROR_PATTERNS = [
         'no authentication method was acceptable',
         'user was rejected by the socks5 server',
         'socks5 reply has wrong version',
@@ -56,7 +52,7 @@ final class TgWSProxy extends ProxyAbstract
         'size limit exceeded',
     ];
 
-    private const RETRYABLE_ERROR_PATTERNS = [
+    private const array RETRYABLE_ERROR_PATTERNS = [
         'timeout',
         'timed out',
         'connection reset',
@@ -71,6 +67,10 @@ final class TgWSProxy extends ProxyAbstract
         'eof',
         'ssl',
     ];
+
+    private ?string $proxyUrl = null;
+
+    private ?\CurlHandle $handle = null;
 
     protected function initialize(): void
     {
@@ -256,7 +256,7 @@ final class TgWSProxy extends ProxyAbstract
             $handle = curl_init();
 
             if ($handle === false) {
-                throw new \RuntimeException('Failed to initialize cURL handle');
+                throwServerException('Failed to initialize cURL handle');
             }
 
             $this->handle = $handle;
@@ -306,12 +306,15 @@ final class TgWSProxy extends ProxyAbstract
         curl_setopt_array($ch, $baseOptions);
     }
 
+    /**
+     * @param list<string> $headers
+     */
     private function applyRequestOptions(
         \CurlHandle $ch,
         string $url,
         int $connectTimeout,
         int $requestTimeout,
-        bool $includeHeaders
+        array $headers
     ): void {
         $this->setupBaseOptions($ch);
         assert($url !== '');
@@ -321,12 +324,76 @@ final class TgWSProxy extends ProxyAbstract
             CURLOPT_CONNECTTIMEOUT => $connectTimeout,
             CURLOPT_TIMEOUT        => $requestTimeout,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HEADER         => $includeHeaders,
+            CURLOPT_HEADER         => false,
             CURLOPT_HTTPGET        => true,
-            CURLOPT_HTTPHEADER     => [],
+            CURLOPT_HTTPHEADER     => $headers,
         ];
 
         curl_setopt_array($ch, $options);
+    }
+
+    /**
+     * Effective decoded-body limit in bytes.
+     *
+     * HTTP_MAX_FILESIZE is expressed in MiB - the exact convention getContents()
+     * uses ((int) $value * 2 ** 20). It is the framework-wide ceiling; a per-request
+     * max_size (bytes) only tightens it. When neither is set the limit is null
+     * (unlimited), matching getContents() behaviour.
+     */
+    private function resolveBodyLimit(int $maxSize): ?int
+    {
+        $raw = getenv('HTTP_MAX_FILESIZE');
+        $httpBytes = null;
+        if ($raw !== false && $raw !== '' && (int) $raw > 0) {
+            $httpBytes = (int) $raw * 2 ** 20;
+        }
+
+        if ($maxSize > 0) {
+            return $httpBytes !== null ? min($maxSize, $httpBytes) : $maxSize;
+        }
+
+        return $httpBytes;
+    }
+
+    /**
+     * Install a decoded-body size guard mirroring CurlHttpClient: a write callback
+     * counts DECODED bytes (CURLOPT_ENCODING='' decodes transparently) and aborts
+     * the moment the limit is crossed, so a decompression bomb cannot balloon in
+     * memory. MAXFILESIZE_LARGE + XFERINFOFUNCTION give a cheap pre-decode exit on
+     * the compressed stream. The header callback resets the body buffer on every
+     * HTTP status line so that, with FOLLOWLOCATION, only the final response body
+     * is kept (intermediate redirect bodies are discarded).
+     */
+    private function installBodyLimit(\CurlHandle $ch, ?int $limit, string &$buffer, bool &$tripped, string &$headers): void
+    {
+        $buffer = '';
+        $tripped = false;
+        $headers = '';
+
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, false);
+        curl_setopt($ch, CURLOPT_HEADERFUNCTION, static function ($ch, string $header) use (&$buffer, &$headers): int {
+            if (preg_match('#^HTTP/#', $header) === 1) {
+                $buffer = '';
+            }
+            $headers .= $header;
+            return strlen($header);
+        });
+        curl_setopt($ch, CURLOPT_WRITEFUNCTION, static function ($ch, string $data) use (&$buffer, &$tripped, $limit): int {
+            $buffer .= $data;
+            if ($limit !== null && strlen($buffer) > $limit) {
+                $tripped = true;
+                return 0;
+            }
+            return strlen($data);
+        });
+
+        if ($limit !== null) {
+            curl_setopt($ch, CURLOPT_MAXFILESIZE_LARGE, $limit);
+            curl_setopt($ch, CURLOPT_NOPROGRESS, false);
+            curl_setopt($ch, CURLOPT_XFERINFOFUNCTION, static function ($ch, $downloadSize, $downloaded, $uploadSize, $uploaded) use ($limit): int {
+                return $downloaded > $limit ? 1 : 0;
+            });
+        }
     }
 
     /**
@@ -350,7 +417,7 @@ final class TgWSProxy extends ProxyAbstract
         if ($maxSize > 0) {
             $curlOptions[CURLOPT_MAXFILESIZE] = $maxSize;
             $curlOptions[CURLOPT_NOPROGRESS] = false;
-            $curlOptions[CURLOPT_XFERINFOFUNCTION] = function ($ch, $downloadSize, $downloaded, $uploadSize, $uploaded) use ($maxSize): int {
+            $curlOptions[CURLOPT_XFERINFOFUNCTION] = static function ($ch, $downloadSize, $downloaded, $uploadSize, $uploaded) use ($maxSize): int {
                 return $downloaded > $maxSize ? 1 : 0;
             };
         }
@@ -359,11 +426,11 @@ final class TgWSProxy extends ProxyAbstract
         $body = $response->getBody();
 
         if ($body === '') {
-            throw new \RuntimeException('Empty response body from direct fallback');
+            throwServerException('Empty response body from direct fallback');
         }
 
         if ($maxSize > 0 && strlen($body) > $maxSize) {
-            throw new \RuntimeException(sprintf('Media exceeds size limit (%d bytes)', $maxSize));
+            throwServerException(sprintf('Media size limit exceeded (%d bytes)', $maxSize));
         }
 
         $headers = $response->getHeaders();
@@ -390,6 +457,9 @@ final class TgWSProxy extends ProxyAbstract
             }
             throw $e;
         }
+
+        $headers = $this->normalizeHeaders($options['headers'] ?? []);
+        $limit = $this->resolveBodyLimit(0);
 
         $connectTimeout = self::toInt($this->config['connect_timeout'] ?? 5, 5);
         $requestTimeout = self::toInt($this->config['request_timeout'] ?? 20, 20);
@@ -421,7 +491,6 @@ final class TgWSProxy extends ProxyAbstract
                     $baseDelay = min($attempt * 500000, 1500000);
                     $jitter = mt_rand(-100000, 100000);
                     $delayUs = max(200000, $baseDelay + $jitter);
-
                     $delayUs = min($delayUs, (int) (($remaining - 1.0) * 1000000));
 
                     $this->log('warning', sprintf(
@@ -438,15 +507,24 @@ final class TgWSProxy extends ProxyAbstract
                 $effConnect = max(1, min($connectTimeout, (int) floor($remaining)));
                 $effRequest = max(1, min($requestTimeout, (int) floor($remaining)));
 
-                $this->applyRequestOptions($ch, $url, $effConnect, $effRequest, false);
+                $this->applyRequestOptions($ch, $url, $effConnect, $effRequest, $headers);
 
-                $html = curl_exec($ch);
+                $buffer = '';
+                $tripped = false;
+                $responseHeaders = '';
+                $this->installBodyLimit($ch, $limit, $buffer, $tripped, $responseHeaders);
 
-                $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                $execResult = curl_exec($ch);
+
+                $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 $curlError = curl_error($ch);
                 $curlErrno = curl_errno($ch);
 
-                if ($html === false || $curlErrno !== 0) {
+                if ($tripped === true || $curlErrno === \CURLE_ABORTED_BY_CALLBACK || $curlErrno === \CURLE_FILESIZE_EXCEEDED) {
+                    throwServerException(sprintf('Response size limit exceeded (%d bytes) for %s', $limit ?? 0, $url));
+                }
+
+                if ($execResult !== true || $curlErrno !== 0) {
                     throw new \RuntimeException(sprintf(
                         'cURL error %d: %s (HTTP %d)',
                         $curlErrno,
@@ -459,7 +537,8 @@ final class TgWSProxy extends ProxyAbstract
                     throw new \RuntimeException(sprintf('HTTP %d for %s', $httpCode, $url));
                 }
 
-                if (is_string($html) === false || $html === '') {
+                $html = $buffer;
+                if ($html === '') {
                     throw new \RuntimeException('Empty response');
                 }
 
@@ -474,7 +553,6 @@ final class TgWSProxy extends ProxyAbstract
                 return $html;
             } catch (\Throwable $e) {
                 $lastException = $e;
-                $errorMsg = $e->getMessage();
                 $isRetryable = $this->isRetryableThrowable($e);
 
                 $this->log('warning', sprintf(
@@ -482,7 +560,7 @@ final class TgWSProxy extends ProxyAbstract
                     $attempt,
                     $maxRetries,
                     $url,
-                    $errorMsg,
+                    $e->getMessage(),
                     $isRetryable === true ? 'yes' : 'no'
                 ));
 
@@ -496,7 +574,7 @@ final class TgWSProxy extends ProxyAbstract
             }
         }
 
-        if (($this->config['fallback_direct'] ?? false) === true) {
+        if (($this->config['fallback_direct'] ?? false) === true && $lastException !== null && $this->shouldFallbackToDirect($lastException) === true) {
             $this->log('warning', sprintf(
                 'All proxy attempts failed for %s, falling back to direct connection',
                 $url
@@ -508,7 +586,7 @@ final class TgWSProxy extends ProxyAbstract
             }
         }
 
-        throw new \RuntimeException(sprintf(
+        throwServerException(sprintf(
             'TgWS request failed for %s after %d attempts: %s',
             $url,
             $maxRetries,
@@ -635,6 +713,8 @@ final class TgWSProxy extends ProxyAbstract
         $deadline = $this->applyFeedDeadline(microtime(true) + $budget);
 
         $maxSize = self::toInt($options['max_size'] ?? 0, 0);
+        $limit = $this->resolveBodyLimit($maxSize);
+        $headers = $this->normalizeHeaders($options['headers'] ?? []);
         $lowSpeedLimit = self::toInt($this->config['low_speed_limit'] ?? self::DEFAULT_LOW_SPEED_LIMIT, self::DEFAULT_LOW_SPEED_LIMIT);
         $lowSpeedTime = self::toInt($this->config['low_speed_time'] ?? self::DEFAULT_LOW_SPEED_TIME, self::DEFAULT_LOW_SPEED_TIME);
 
@@ -655,12 +735,6 @@ final class TgWSProxy extends ProxyAbstract
             try {
                 $ch = $this->resetHandle();
 
-                $responseHeaders = '';
-                $headerCallback = function ($ch, $header) use (&$responseHeaders): int {
-                    $responseHeaders .= $header;
-                    return strlen($header);
-                };
-
                 $effConnect = max(1, min($connectTimeout, (int) floor($remaining)));
                 $effRequest = max(1, (int) floor($remaining));
 
@@ -669,24 +743,19 @@ final class TgWSProxy extends ProxyAbstract
                     CURLOPT_URL            => $url,
                     CURLOPT_CONNECTTIMEOUT => $effConnect,
                     CURLOPT_TIMEOUT        => $effRequest,
-                    CURLOPT_RETURNTRANSFER => true,
                     CURLOPT_HEADER         => false,
-                    CURLOPT_HEADERFUNCTION => $headerCallback,
                     CURLOPT_HTTPGET        => true,
-                    CURLOPT_HTTPHEADER     => [],
+                    CURLOPT_HTTPHEADER     => $headers,
                     CURLOPT_LOW_SPEED_LIMIT => $lowSpeedLimit,
                     CURLOPT_LOW_SPEED_TIME => $lowSpeedTime,
                 ];
 
-                if ($maxSize > 0) {
-                    $curlOptions[CURLOPT_MAXFILESIZE_LARGE] = $maxSize;
-                    $curlOptions[CURLOPT_NOPROGRESS] = false;
-                    $curlOptions[CURLOPT_XFERINFOFUNCTION] = function ($ch, $downloadSize, $downloaded, $uploadSize, $uploaded) use ($maxSize): int {
-                        return $downloaded > $maxSize ? 1 : 0;
-                    };
-                }
-
                 curl_setopt_array($ch, $curlOptions);
+
+                $buffer = '';
+                $tripped = false;
+                $responseHeaders = '';
+                $this->installBodyLimit($ch, $limit, $buffer, $tripped, $responseHeaders);
 
                 if ($attempt > 1) {
                     $baseDelay = min($attempt * 500000, 1500000);
@@ -704,17 +773,17 @@ final class TgWSProxy extends ProxyAbstract
                     usleep($delayUs);
                 }
 
-                $body = curl_exec($ch);
+                $execResult = curl_exec($ch);
 
-                $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 $curlError = curl_error($ch);
                 $curlErrno = curl_errno($ch);
 
-                if ($maxSize > 0 && $curlErrno === \CURLE_ABORTED_BY_CALLBACK) {
-                    throw new \RuntimeException(sprintf('Media size limit exceeded (%d bytes) for %s', $maxSize, $url));
+                if ($tripped === true || $curlErrno === \CURLE_ABORTED_BY_CALLBACK || $curlErrno === \CURLE_FILESIZE_EXCEEDED) {
+                    throwServerException(sprintf('Media size limit exceeded (%d bytes) for %s', $limit ?? 0, $url));
                 }
 
-                if ($body === false || $curlErrno !== 0) {
+                if ($execResult !== true || $curlErrno !== 0) {
                     throw new \RuntimeException(sprintf(
                         'cURL error %d: %s (HTTP %d)',
                         $curlErrno,
@@ -727,12 +796,9 @@ final class TgWSProxy extends ProxyAbstract
                     throw new \RuntimeException(sprintf('HTTP %d for %s', $httpCode, $url));
                 }
 
-                if (is_string($body) === false || $body === '') {
+                $body = $buffer;
+                if ($body === '') {
                     throw new \RuntimeException('Empty response');
-                }
-
-                if ($maxSize > 0 && strlen($body) > $maxSize) {
-                    throw new \RuntimeException(sprintf('Media size limit exceeded (%d bytes) for %s', $maxSize, $url));
                 }
 
                 $contentType = 'application/octet-stream';
@@ -752,7 +818,6 @@ final class TgWSProxy extends ProxyAbstract
                 return ['body' => $body, 'type' => $contentType];
             } catch (\Throwable $e) {
                 $lastException = $e;
-                $errorMsg = $e->getMessage();
                 $isRetryable = $this->isRetryableThrowable($e);
 
                 $this->log('warning', sprintf(
@@ -760,7 +825,7 @@ final class TgWSProxy extends ProxyAbstract
                     $attempt,
                     $maxRetries,
                     $url,
-                    $errorMsg,
+                    $e->getMessage(),
                     $isRetryable === true ? 'yes' : 'no'
                 ));
 
@@ -774,7 +839,7 @@ final class TgWSProxy extends ProxyAbstract
             }
         }
 
-        if (($this->config['fallback_direct'] ?? false) === true) {
+        if (($this->config['fallback_direct'] ?? false) === true && $lastException !== null && $this->shouldFallbackToDirect($lastException) === true) {
             $this->log('warning', sprintf(
                 'All proxy attempts failed for binary %s, falling back to direct connection',
                 $url
@@ -786,7 +851,7 @@ final class TgWSProxy extends ProxyAbstract
             }
         }
 
-        throw new \RuntimeException(sprintf(
+        throwServerException(sprintf(
             'TgWS binary fetch failed for %s after %d attempts: %s',
             $url,
             $maxRetries,
@@ -801,7 +866,40 @@ final class TgWSProxy extends ProxyAbstract
      */
     protected function executeRequest(string $method, string $url, array $payload, array $headers): array
     {
-        throw new \RuntimeException('TgWSProxy does not use executeRequest()');
+        throwServerException('TgWSProxy does not use executeRequest()');
+    }
+
+    /**
+     * Fallback to direct only when the proxy/tunnel itself failed to deliver a
+     * response (transport cURL error or a non-fatal SOCKS5 proxy error). A target
+     * HTTP answer (4xx/5xx), a size-limit abort or a fatal proxy-config error must
+     * not trigger a fallback - direct would be pointless or leak the real IP.
+     */
+    private function shouldFallbackToDirect(\Throwable $e): bool
+    {
+        $message = strtolower($e->getMessage());
+
+        foreach (self::FATAL_ERROR_PATTERNS as $pattern) {
+            if (str_contains($message, $pattern) === true) {
+                return false;
+            }
+        }
+
+        $errno = $e->getCode();
+
+        if ($errno === self::CURLE_PROXY) {
+            return true;
+        }
+
+        if ($errno > 0 && $errno <= self::CURL_MAX_ERRNO) {
+            return in_array($errno, self::CONNECTION_ERRNOS, true) === true;
+        }
+
+        if (preg_match('/curl error (\d+)/', $message, $m) === 1) {
+            return in_array((int) $m[1], self::CONNECTION_ERRNOS, true) === true;
+        }
+
+        return false;
     }
 
     private function isRetryableThrowable(\Throwable $e): bool
@@ -812,6 +910,10 @@ final class TgWSProxy extends ProxyAbstract
             if (str_contains($errorMsg, $pattern) === true) {
                 return false;
             }
+        }
+
+        if (str_contains($errorMsg, 'certificate') === true || str_contains($errorMsg, 'ssl cert') === true) {
+            return false;
         }
 
         $errno = $e->getCode();
@@ -825,7 +927,7 @@ final class TgWSProxy extends ProxyAbstract
         }
 
         if (preg_match('/http (\d{3})/', $errorMsg, $m) === 1) {
-            return in_array((int) $m[1], self::RETRYABLE_HTTP_CODES, true);
+            return in_array((int) $m[1], self::RETRYABLE_HTTP_CODES, true) === true;
         }
 
         foreach (self::RETRYABLE_ERROR_PATTERNS as $pattern) {
@@ -857,7 +959,7 @@ final class TgWSProxy extends ProxyAbstract
     {
         $errno = $e->getCode();
         if ($errno > 0 && $errno <= self::CURL_MAX_ERRNO) {
-            return in_array($errno, self::CONNECTION_ERRNOS, true);
+            return in_array($errno, self::CONNECTION_ERRNOS, true) === true;
         }
 
         $errorMsgLower = strtolower($e->getMessage());
@@ -875,5 +977,50 @@ final class TgWSProxy extends ProxyAbstract
         }
 
         return false;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function normalizeHeaders(mixed $rawHeaders): array
+    {
+        if (is_array($rawHeaders) === false) {
+            return [];
+        }
+
+        $headers = [];
+        foreach ($rawHeaders as $key => $value) {
+            if (is_string($value) === false) {
+                continue;
+            }
+            $value = $this->sanitizeHeaderValue($value);
+
+            if (is_string($key) === true) {
+                if ($this->isValidHeaderName($key) === true) {
+                    $headers[] = $key . ': ' . $value;
+                }
+            } else {
+                if (str_contains($value, ':') === false) {
+                    continue;
+                }
+                $parts = explode(':', $value, 2);
+                $name = trim($parts[0]);
+                if ($this->isValidHeaderName($name) === true) {
+                    $headers[] = $name . ': ' . trim($parts[1]);
+                }
+            }
+        }
+
+        return $headers;
+    }
+
+    private function isValidHeaderName(string $name): bool
+    {
+        return preg_match('/^[!#$%&\'*+.^_`|~0-9a-z-]+$/i', $name) === 1;
+    }
+
+    private function sanitizeHeaderValue(string $value): string
+    {
+        return preg_replace('/[\x00\r\n]/', '', $value) ?? '';
     }
 }

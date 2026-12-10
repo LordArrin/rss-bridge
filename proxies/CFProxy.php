@@ -72,7 +72,7 @@ final class CFProxy extends ProxyAbstract
     {
         $proxyUrl = trim(self::toString($this->config['proxy_url'] ?? ''));
         if ($proxyUrl === '') {
-            throw new \RuntimeException('CFProxy requires proxy_url (PROXY_PROFILE_CF_PROXY_URL), e.g. socks5h://warp:1080');
+            throwServerException('CFProxy requires proxy_url (PROXY_PROFILE_CF_PROXY_URL), e.g. socks5h://warp:1080');
         }
 
         $scheme = strtolower(self::toString(parse_url($proxyUrl, PHP_URL_SCHEME)));
@@ -83,8 +83,9 @@ final class CFProxy extends ProxyAbstract
 
         $this->proxyType = match ($scheme) {
             'socks5', 'socks5h' => CURLPROXY_SOCKS5_HOSTNAME,
-            'http', 'https' => CURLPROXY_HTTP,
-            default => throw new \RuntimeException(sprintf(
+            'http' => CURLPROXY_HTTP,
+            'https' => CURLPROXY_HTTPS,
+            default => throwServerException(sprintf(
                 'CFProxy proxy_url scheme "%s" is not supported; use socks5h://, socks5://, http:// or https://',
                 $scheme
             )),
@@ -96,7 +97,7 @@ final class CFProxy extends ProxyAbstract
 
         $parsed = parse_url($proxyUrl);
         if ($parsed === false || isset($parsed['host']) === false || $parsed['host'] === '') {
-            throw new \RuntimeException('CFProxy proxy_url must contain a host, e.g. socks5h://warp:1080');
+            throwServerException('CFProxy proxy_url must contain a host, e.g. socks5h://warp:1080');
         }
 
         $this->proxyUrl = $proxyUrl;
@@ -163,13 +164,12 @@ final class CFProxy extends ProxyAbstract
     {
         $headers = $this->normalizeHeaders($options['headers'] ?? []);
 
-        if ($this->fallbackDirect === false) {
-            return getContents($url, $headers, $this->proxyCurlOptions($options));
-        }
-
         try {
             return getContents($url, $headers, $this->proxyCurlOptions($options));
         } catch (\Throwable $e) {
+            if ($this->fallbackDirect === false || $this->shouldFallbackToDirect($e) === false) {
+                throw $e;
+            }
             $this->log('warning', sprintf('CFProxy fetch failed for %s (%s), falling back to direct connection', $url, $e->getMessage()));
             return getContents($url, $headers, $this->baseCurlOptions($options));
         }
@@ -228,7 +228,7 @@ final class CFProxy extends ProxyAbstract
             }
         }
 
-        if ($this->fallbackDirect === true) {
+        if ($this->fallbackDirect === true && $lastException !== null && $this->shouldFallbackToDirect($lastException) === true) {
             $this->log('warning', sprintf('CFProxy proxy attempts failed for %s, falling back to direct connection', $url));
             $directOptions = $this->applySizeLimit($this->baseCurlOptions($options), $maxSize);
             $response = getContents($url, [], $directOptions, true);
@@ -239,7 +239,53 @@ final class CFProxy extends ProxyAbstract
             throw $lastException;
         }
 
-        throw new \RuntimeException(sprintf('CFProxy binary fetch failed for %s', $url));
+        throwServerException(sprintf('CFProxy binary fetch failed for %s', $url));
+    }
+
+    /**
+     * Decide whether a failure warrants a direct (non-proxy) retry.
+     *
+     * Only a transport-level cURL failure means the proxy/tunnel itself did not
+     * deliver a response - for the default socks5h:// mode SOCKS5 handshake and
+     * tunnel errors surface as cURL errnos, not HTTP codes. A target HTTP answer
+     * (4xx/5xx) is the origin's reply and would be identical over a direct
+     * connection, so it must not trigger a fallback. SSRF blocks, size limits,
+     * Cloudflare challenges and permanent proxy-config errors are excluded too:
+     * falling back would either be pointless or leak the real IP past WARP.
+     */
+    private function shouldFallbackToDirect(\Throwable $e): bool
+    {
+        if ($e instanceof \CloudFlareException) {
+            return false;
+        }
+
+        $message = $e->getMessage();
+        $lower = strtolower($message);
+
+        foreach (self::FATAL_PROXY_PATTERNS as $pattern) {
+            if (str_contains($lower, $pattern) === true) {
+                return false;
+            }
+        }
+
+        if (str_contains($message, 'SSRF') === true) {
+            return false;
+        }
+        if (str_contains($message, 'Media size limit exceeded') === true) {
+            return false;
+        }
+        if (str_contains($message, 'HTTP_MAX_FILESIZE') === true) {
+            return false;
+        }
+        if (str_contains($message, 'no time left within the request deadline') === true) {
+            return false;
+        }
+
+        if (preg_match('/cURL error (\d+)/', $message, $m) === 1) {
+            return in_array((int) $m[1], self::RETRYABLE_CURL_ERRNOS, true) === true;
+        }
+
+        return false;
     }
 
     /**
@@ -249,11 +295,11 @@ final class CFProxy extends ProxyAbstract
     {
         $body = $response->getBody();
         if ($body === '') {
-            throw new \RuntimeException(sprintf('Empty binary response for %s', $url));
+            throwServerException(sprintf('Empty binary response for %s', $url));
         }
 
         if ($maxSize > 0 && strlen($body) > $maxSize) {
-            throw new \RuntimeException(sprintf('Media size limit exceeded (%d bytes) for %s', $maxSize, $url));
+            throwServerException(sprintf('Media size limit exceeded (%d bytes) for %s', $maxSize, $url));
         }
 
         $contentType = $response->getHeader('content-type');
@@ -311,7 +357,7 @@ final class CFProxy extends ProxyAbstract
      */
     protected function executeRequest(string $method, string $url, array $payload, array $headers): array
     {
-        throw new \RuntimeException('CFProxy does not use executeRequest()');
+        throwServerException('CFProxy does not use executeRequest()');
     }
 
     /**
@@ -386,11 +432,35 @@ final class CFProxy extends ProxyAbstract
             if (is_string($value) === false) {
                 continue;
             }
+            $value = $this->sanitizeHeaderValue($value);
 
-            $headers[] = is_string($key) === true ? $key . ': ' . $value : $value;
+            if (is_string($key) === true) {
+                if ($this->isValidHeaderName($key) === true) {
+                    $headers[] = $key . ': ' . $value;
+                }
+            } else {
+                if (str_contains($value, ':') === false) {
+                    continue;
+                }
+                $parts = explode(':', $value, 2);
+                $name = trim($parts[0]);
+                if ($this->isValidHeaderName($name) === true) {
+                    $headers[] = $name . ': ' . trim($parts[1]);
+                }
+            }
         }
 
         return $headers;
+    }
+
+    private function isValidHeaderName(string $name): bool
+    {
+        return preg_match('/^[!#$%&\'*+.^_`|~0-9a-z-]+$/i', $name) === 1;
+    }
+
+    private function sanitizeHeaderValue(string $value): string
+    {
+        return preg_replace('/[\x00\r\n]/', '', $value) ?? '';
     }
 
     private function maskProxyUrl(string $url): string

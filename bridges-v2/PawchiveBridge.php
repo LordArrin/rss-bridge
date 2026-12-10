@@ -52,7 +52,7 @@ final class PawchiveBridge extends BridgeAbstract
             'type' => 'list',
             'defaultValue' => '',
             'values' => [
-                'No proxy' => '',
+                'Direct (no proxy)' => '',
                 'Cloudflare WARP' => 'cf',
             ],
             'title' => 'Route API requests and thumbnail checks through a server-side profile. Configure PROXY_PROFILE_CF_PROXY_URL first; "No proxy" uses the built-in HTTP client',
