@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace RSSBridge\Proxies;
 
+use RSSBridge\Http\FeedDeadline;
+
 final class TrawlProxy extends ProxyAbstract
 {
     private const int CURL_TIMEOUT_HEADROOM = 30;
+    private const int DEADLINE_RESERVE_SECONDS = 3;
     private const string SESSION_FLAG_PREFIX = 'trawl_session_created_';
     private const int SESSION_FLAG_TTL = 1800;
 
@@ -165,6 +168,46 @@ final class TrawlProxy extends ProxyAbstract
         return $this->getBinaryViaForwardProxy($url, $options);
     }
 
+    private function feedHardDeadline(): ?float
+    {
+        if (FeedDeadline::started() === false) {
+            return null;
+        }
+        $requestStart = $_SERVER['REQUEST_TIME_FLOAT'] ?? null;
+        $anchor = (is_float($requestStart) === true || is_int($requestStart) === true) ? (float) $requestStart : microtime(true);
+        return $anchor + FeedDeadline::hardBudgetSeconds();
+    }
+
+    private function clampSecondsToDeadline(int $seconds): int
+    {
+        $deadline = $this->feedHardDeadline();
+        if ($deadline === null) {
+            return $seconds;
+        }
+        $remaining = (int) floor($deadline - microtime(true)) - self::DEADLINE_RESERVE_SECONDS;
+        return max(1, min($seconds, $remaining));
+    }
+
+    private function clampTimeoutMs(int $timeoutMs): int
+    {
+        $deadline = $this->feedHardDeadline();
+        if ($deadline === null) {
+            return $timeoutMs;
+        }
+        $budgetMs = (int) floor(($deadline - microtime(true) - self::CURL_TIMEOUT_HEADROOM - self::DEADLINE_RESERVE_SECONDS) * 1000);
+        return max(self::MIN_TIMEOUT_MS, min($timeoutMs, $budgetMs));
+    }
+
+    private function hasTimeForRetry(int $delaySeconds): bool
+    {
+        $deadline = $this->feedHardDeadline();
+        if ($deadline === null) {
+            return true;
+        }
+        $needed = $delaySeconds + self::CURL_TIMEOUT_HEADROOM + self::DEADLINE_RESERVE_SECONDS + 1;
+        return $deadline - microtime(true) > $needed;
+    }
+
     /**
      * @param array<string, mixed> $payload
      * @param array<int, string> $headers
@@ -185,7 +228,11 @@ final class TrawlProxy extends ProxyAbstract
                 }
                 $attempt++;
                 if ($attempt < $this->maxRetries) {
-                    sleep($this->retryDelaySeconds($e, $attempt));
+                    $delay = $this->retryDelaySeconds($e, $attempt);
+                    if ($this->hasTimeForRetry($delay) === false) {
+                        break;
+                    }
+                    sleep($delay);
                 }
             }
         }
@@ -203,6 +250,10 @@ final class TrawlProxy extends ProxyAbstract
         $ch = curl_init($url);
         if ($ch === false) {
             throwServerException('Failed to initialize cURL');
+        }
+
+        if (isset($payload['maxTimeout']) === true) {
+            $payload['maxTimeout'] = $this->clampTimeoutMs(self::toInt($payload['maxTimeout'], $this->maxTimeoutMs));
         }
 
         $curlOptions = [
@@ -342,6 +393,9 @@ final class TrawlProxy extends ProxyAbstract
                 $message = $e->getMessage();
 
                 if ($sessionId !== null && (str_contains($message, '(HTTP 404)') === true || str_contains($message, '(HTTP 410)') === true)) {
+                    if ($this->hasTimeForRetry(0) === false) {
+                        throw $e;
+                    }
                     $this->log('warning', 'Trawl session expired, recreating and retrying: ' . $message);
                     if ($this->cache !== null) {
                         $this->cache->delete(self::SESSION_FLAG_PREFIX . md5($sessionId));
@@ -351,6 +405,9 @@ final class TrawlProxy extends ProxyAbstract
                 }
 
                 if ($sessionId !== null && $this->isSessionBusyError($message) === true && $attempt < self::BUSY_MAX_RETRIES) {
+                    if ($this->hasTimeForRetry(self::BUSY_RETRY_DELAY_SECONDS) === false) {
+                        throw $e;
+                    }
                     sleep(self::BUSY_RETRY_DELAY_SECONDS);
                     continue;
                 }
@@ -433,10 +490,10 @@ final class TrawlProxy extends ProxyAbstract
     {
         if (isset($payload['maxTimeout']) === true) {
             $ms = max(self::MIN_TIMEOUT_MS, min(self::MAX_TIMEOUT_MS, self::toInt($payload['maxTimeout'], $this->maxTimeoutMs)));
-            return intdiv($ms, 1000) + self::CURL_TIMEOUT_HEADROOM;
+            return $this->clampSecondsToDeadline(intdiv($ms, 1000) + self::CURL_TIMEOUT_HEADROOM);
         }
 
-        return $this->timeout;
+        return $this->clampSecondsToDeadline($this->timeout);
     }
 
     /**
@@ -534,12 +591,13 @@ final class TrawlProxy extends ProxyAbstract
         }
 
         $limit = $this->resolveBodyLimit(self::toInt($options['max_size'] ?? 0, 0));
+        $deadline = $this->feedHardDeadline();
 
         $curlOptions = [
             CURLOPT_PROXY => $proxyUrl,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_ENCODING => '',
-            CURLOPT_TIMEOUT => $this->timeout,
+            CURLOPT_TIMEOUT => $this->clampSecondsToDeadline($this->timeout),
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
@@ -568,10 +626,14 @@ final class TrawlProxy extends ProxyAbstract
         $finalContentType = '';
 
         for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
+            if ($deadline !== null && microtime(true) >= $deadline - self::DEADLINE_RESERVE_SECONDS) {
+                throwServerException(sprintf('Forward proxy exceeded the feed time budget for %s', $url));
+            }
             if ($currentUrl === '') {
                 throwServerException('Forward proxy: empty URL');
             }
             curl_setopt($ch, CURLOPT_URL, $currentUrl);
+            curl_setopt($ch, CURLOPT_TIMEOUT, $this->clampSecondsToDeadline($this->timeout));
 
             $hopHeaders = self::mergedCookieHeaders($options['headers'] ?? [], $options['cookies'] ?? [], $currentUrl);
             curl_setopt($ch, CURLOPT_HTTPHEADER, $hopHeaders);

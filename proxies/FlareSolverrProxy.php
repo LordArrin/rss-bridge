@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace RSSBridge\Proxies;
 
+use RSSBridge\Http\FeedDeadline;
+
 final class FlareSolverrProxy extends ProxyAbstract
 {
     private const string SESSION_FLAG_PREFIX = 'flaresolverr_session_created_';
     private const int SESSION_FLAG_TTL = 86400;
     private const string SESSION_LOCK_PREFIX = 'flaresolverr_session_lock_';
     private const int CURL_TIMEOUT_HEADROOM = 30;
+    private const int DEADLINE_RESERVE_SECONDS = 3;
 
     private const int MIN_TIMEOUT_MS = 1000;
     private const int MAX_TIMEOUT_MS = 600000;
@@ -142,6 +145,46 @@ final class FlareSolverrProxy extends ProxyAbstract
         return $this->fetchBinaryDirect($url, $userAgent, $cookieList, $options);
     }
 
+    private function feedHardDeadline(): ?float
+    {
+        if (FeedDeadline::started() === false) {
+            return null;
+        }
+        $requestStart = $_SERVER['REQUEST_TIME_FLOAT'] ?? null;
+        $anchor = (is_float($requestStart) === true || is_int($requestStart) === true) ? (float) $requestStart : microtime(true);
+        return $anchor + FeedDeadline::hardBudgetSeconds();
+    }
+
+    private function clampSecondsToDeadline(int $seconds): int
+    {
+        $deadline = $this->feedHardDeadline();
+        if ($deadline === null) {
+            return $seconds;
+        }
+        $remaining = (int) floor($deadline - microtime(true)) - self::DEADLINE_RESERVE_SECONDS;
+        return max(1, min($seconds, $remaining));
+    }
+
+    private function clampTimeoutMs(int $timeoutMs): int
+    {
+        $deadline = $this->feedHardDeadline();
+        if ($deadline === null) {
+            return $timeoutMs;
+        }
+        $budgetMs = (int) floor(($deadline - microtime(true) - self::CURL_TIMEOUT_HEADROOM - self::DEADLINE_RESERVE_SECONDS) * 1000);
+        return max(self::MIN_TIMEOUT_MS, min($timeoutMs, $budgetMs));
+    }
+
+    private function hasTimeForRetry(int $delaySeconds): bool
+    {
+        $deadline = $this->feedHardDeadline();
+        if ($deadline === null) {
+            return true;
+        }
+        $needed = $delaySeconds + self::CURL_TIMEOUT_HEADROOM + self::DEADLINE_RESERVE_SECONDS + 1;
+        return $deadline - microtime(true) > $needed;
+    }
+
     /**
      * @param array<string, mixed> $payload
      * @param array<int, string> $headers
@@ -162,7 +205,11 @@ final class FlareSolverrProxy extends ProxyAbstract
                 }
                 $attempt++;
                 if ($attempt < $this->maxRetries) {
-                    sleep(2 ** ($attempt - 1));
+                    $delay = 2 ** ($attempt - 1);
+                    if ($this->hasTimeForRetry($delay) === false) {
+                        break;
+                    }
+                    sleep($delay);
                 }
             }
         }
@@ -180,6 +227,10 @@ final class FlareSolverrProxy extends ProxyAbstract
         $ch = curl_init($url);
         if ($ch === false) {
             throwServerException('Failed to initialize cURL');
+        }
+
+        if (isset($payload['maxTimeout']) === true) {
+            $payload['maxTimeout'] = $this->clampTimeoutMs(self::toInt($payload['maxTimeout'], $this->maxTimeoutMs));
         }
 
         $curlOptions = [
@@ -441,10 +492,10 @@ final class FlareSolverrProxy extends ProxyAbstract
     {
         if (isset($payload['maxTimeout']) === true) {
             $ms = max(self::MIN_TIMEOUT_MS, min(self::MAX_TIMEOUT_MS, self::toInt($payload['maxTimeout'], $this->maxTimeoutMs)));
-            return intdiv($ms, 1000) + self::CURL_TIMEOUT_HEADROOM;
+            return $this->clampSecondsToDeadline(intdiv($ms, 1000) + self::CURL_TIMEOUT_HEADROOM);
         }
 
-        return $this->timeout;
+        return $this->clampSecondsToDeadline($this->timeout);
     }
 
     /**
@@ -480,11 +531,12 @@ final class FlareSolverrProxy extends ProxyAbstract
         $callerCookies = self::mergedCookies($options['cookies'] ?? null, $options['headers'] ?? null, $url);
         $allCookies = array_merge($cookies, $callerCookies);
         $limit = $this->resolveBodyLimit(self::toInt($options['max_size'] ?? 0, 0));
+        $deadline = $this->feedHardDeadline();
 
         $curlOptions = [
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_ENCODING => '',
-            CURLOPT_TIMEOUT => $this->timeout,
+            CURLOPT_TIMEOUT => $this->clampSecondsToDeadline($this->timeout),
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
@@ -508,10 +560,14 @@ final class FlareSolverrProxy extends ProxyAbstract
         $finalContentType = '';
 
         for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
+            if ($deadline !== null && microtime(true) >= $deadline - self::DEADLINE_RESERVE_SECONDS) {
+                throwServerException(sprintf('Binary fetch exceeded the feed time budget for %s', $url));
+            }
             if ($currentUrl === '') {
                 throwServerException('Binary fetch: empty URL');
             }
             curl_setopt($ch, CURLOPT_URL, $currentUrl);
+            curl_setopt($ch, CURLOPT_TIMEOUT, $this->clampSecondsToDeadline($this->timeout));
 
             $hopHeaders = self::mergedCookieHeaders($options['headers'] ?? [], $allCookies, $currentUrl);
             curl_setopt($ch, CURLOPT_HTTPHEADER, $hopHeaders);

@@ -6,7 +6,15 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function e;
+use function extract_css_background_image;
 use function html_remove_prefix;
+use function matches_keyword_rules;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
+use function sanitize_inline_css;
+use function strip_invisible_unicode;
 
 final class Telegram2Bridge extends BridgeAbstract
 {
@@ -41,7 +49,7 @@ final class Telegram2Bridge extends BridgeAbstract
         'use_proxy' => [
             'name' => 'Use proxy',
             'type' => 'checkbox',
-            'defaultValue' => 'checked',
+            'defaultValue' => true,
             'title' => 'Route requests through the selected proxy profile configured on the server',
         ],
         'proxy_profile' => [
@@ -70,13 +78,13 @@ TXT,
         'skip_unsupported' => [
             'name' => 'Skip unsupported content',
             'type' => 'checkbox',
-            'defaultValue' => 'checked',
+            'defaultValue' => true,
             'title' => 'Hide unsupported content, skip posts that contain only unsupported media',
         ],
         'hide_hashtags' => [
             'name' => 'Hide hashtags',
             'type' => 'checkbox',
-            'defaultValue' => 'checked',
+            'defaultValue' => true,
             'title' => 'Remove hashtags from post text and assign them as feed item categories',
         ],
         'hide_external_links' => [
@@ -328,7 +336,7 @@ CSS,
                 if ($hasContent === false && $notSupported === null) {
                     continue;
                 }
-                if ($hasContent === false && $this->getInput('skip_unsupported') === true) {
+                if ($hasContent === false && (bool) $this->getInput('skip_unsupported') === true) {
                     continue;
                 }
                 if ($notSupported !== null && $hasContent === true && mb_strlen($plain, 'UTF-8') <= self::SHORT_POST_MAX_LENGTH) {
@@ -338,7 +346,7 @@ CSS,
                 if ($hasContent === false) {
                     $item['title'] = $notSupported['type'] === self::UNSUPPORTED_TYPE_VIDEO ? 'Unsupported media' : 'Unsupported content';
                     $item['content'] = $this->renderUnsupported((string) ($item['uri'] ?? '#'), $this->unsupportedLabel($message, $notSupported['type']));
-                } elseif ($notSupported !== null && $this->getInput('skip_unsupported') === false) {
+                } elseif ($notSupported !== null && (bool) $this->getInput('skip_unsupported') === false) {
                     $stub = $this->renderUnsupported((string) ($item['uri'] ?? '#'), $this->unsupportedLabel($message, $notSupported['type']));
                     $item['content'] = $this->appendInsideWrapper((string) $item['content'], $stub);
                 }
@@ -392,15 +400,10 @@ CSS,
     }
 
     /**
-     * @param mixed $url
      * @return array<string, string>|null
      */
-    public function detectParameters(mixed $url): ?array
+    public function detectParameters(string $url): ?array
     {
-        if (is_string($url) === false) {
-            return null;
-        }
-
         $re = '/^https?:\/\/(?:(?:t|telegram)\.me\/(?:s\/)?([\w]{5,32})|([\w]{5,32})\.t\.me)\/?$/';
         if (preg_match($re, $url, $m) !== 1) {
             return null;
@@ -438,7 +441,7 @@ CSS,
         if ((bool) $this->getInput('use_proxy') === true) {
             $profile = $this->getProfile();
             try {
-                return parseHtmlDocument(getProtectedContents($url, $profile));
+                return parseHtmlDocument(getProtectedContents($url, $profile, ['cache_ttl' => self::CACHE_TIMEOUT]));
             } catch (\Throwable $e) {
                 $this->logger?->warning(sprintf('Proxy profile "%s" failed for %s: %s, falling back to direct', $profile, $url, $e->getMessage()));
             }
@@ -482,7 +485,7 @@ CSS,
         |> $this->embedMediaInHtml(...)
         |> $this->sanitizeContent(...);
 
-        if ($this->getInput('hide_hashtags') === true && $contentResult['hashtags'] !== []) {
+        if ((bool) $this->getInput('hide_hashtags') === true && $contentResult['hashtags'] !== []) {
             $item['categories'] = $contentResult['hashtags'];
         }
 
@@ -1212,7 +1215,7 @@ CSS,
                 if ($val === '') {
                     return '';
                 }
-                return sprintf(' style="%s"', htmlspecialchars($val, ENT_QUOTES));
+                return sprintf(' style="%s"', e($val));
             },
             $html
         ) ?? $html;
@@ -1275,11 +1278,11 @@ CSS,
         if ($embedMaxSize === '') {
             $embedMaxSize = '32m';
         }
-        $maxSize = \media_embed_parse_size($embedMaxSize);
+        $maxSize = media_embed_parse_size($embedMaxSize);
 
         $useProxy = (bool) $this->getInput('use_proxy');
 
-        return \media_embed_url_to_data_uri(
+        return media_embed_url_to_data_uri(
             url: $url,
             cache: $this->cache,
             cacheTtl: self::MEDIA_CACHE_TTL,
@@ -1297,7 +1300,7 @@ CSS,
     private function isBlocked(array $item, string $plain): bool
     {
         if (
-            $this->getInput('hide_external_links') === true
+            (bool) $this->getInput('hide_external_links') === true
             && $this->hasExternalTelegramLinks($item) === true
         ) {
             return true;

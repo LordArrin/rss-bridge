@@ -1341,7 +1341,7 @@ git update-index --chmod=-x bridges-v2/YourBridge.php
 - [ ] Stable `uid` (no `uniqid`/pre-hash); int `timestamp` (no index hacks)
 - [ ] `getContents()` typed correctly; `getProtectedBinary()` null-checked
 - [ ] `loadCacheValue()` mixed narrowed; binary base64-wrapped; `Response` top-level only
-- [ ] No `?:`; `->prop ?? $x` for properties; `?->method() ?? $x` for methods on nullable; no `|>`; single-line ternaries
+- [ ] No `?:`; `->prop ?? $x` for properties; `?->method() ?? $x` for methods on nullable;
 - [ ] `phpcs` and PHPStan level 8 (all three custom rules) pass
 - [ ] Tested with real data in Docker; enabled via `ENABLED_BRIDGES`
 
