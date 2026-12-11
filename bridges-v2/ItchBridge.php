@@ -7,6 +7,7 @@ namespace RSSBridge\Bridges;
 use RSSBridge\BridgeAbstract;
 
 use function e;
+use function video_embed_iframe;
 
 final class ItchBridge extends BridgeAbstract
 {
@@ -26,9 +27,7 @@ final class ItchBridge extends BridgeAbstract
         'img' => 'display: block; float: none; clear: both; max-width: 1400px; max-height: 800px; width: auto; height: auto; margin: 16px 0; padding: 0;',
     ];
 
-    private const string CACHE_PREFIX_YT_THUMBNAIL = 'yt_thumb_';
-
-    private string $proxyProfile = 'none';
+    private const int PROXY_TIMEOUT_MS = 120000;
 
     public const PARAMETERS = [
         '' => [
@@ -53,18 +52,27 @@ final class ItchBridge extends BridgeAbstract
             ],
         ],
         'global' => [
-            'proxy_profile' => [
+            'proxy' => [
                 'name' => 'Proxy profile',
                 'type' => 'list',
+                'defaultValue' => 'direct',
                 'values' => [
-                    'None (fastest, no proxy)' => 'none',
+                    'FlareSolverr' => 'flaresolverr',
                     'Trawl' => 'trawl',
+                    'Cloudflare WARP' => 'cf',
+                    'Direct (no proxy)' => 'direct',
                 ],
-                'required' => true,
-                'defaultValue' => 'none',
+                'title' => 'Server-side profile used to bypass Cloudflare. To use them, you first need to set them up.',
             ],
         ],
     ];
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return in_array($profile, ['flaresolverr', 'trawl', 'cf', 'direct'], true) === true ? $profile : 'direct';
+    }
 
     private function resolveToken(): string
     {
@@ -82,7 +90,8 @@ final class ItchBridge extends BridgeAbstract
     private function buildProxyOptions(): array
     {
         $options = [
-            'cache_ttl' => 3600,
+            'cache_ttl' => self::CACHE_TIMEOUT,
+            'timeout' => self::PROXY_TIMEOUT_MS,
         ];
 
         $token = $this->resolveToken();
@@ -102,19 +111,7 @@ final class ItchBridge extends BridgeAbstract
      */
     private function fetchHtml(string $url, array $options, string $context = ''): string
     {
-        if ($this->proxyProfile === 'none') {
-            $headers = [];
-            $token = $this->resolveToken();
-            if ($token !== '') {
-                $headers = [
-                    'Cookie: itchio=' . $token . '; itchio_age=1; itchio_key=' . $token,
-                ];
-            }
-
-            $html = getContents($url, $headers);
-        } else {
-            $html = getProtectedContents($url, $this->proxyProfile, $options);
-        }
+        $html = getProtectedContents($url, $this->getProfile(), $options);
 
         if ($html === '') {
             throwServerException('Empty response for ' . $context . ' from ' . $url);
@@ -123,59 +120,21 @@ final class ItchBridge extends BridgeAbstract
         return $html;
     }
 
-    private function checkYouTubeThumbnail(string $videoId): string
-    {
-        $cacheKey = self::CACHE_PREFIX_YT_THUMBNAIL . $videoId;
-        $cached = $this->loadCacheValue($cacheKey);
-
-        if (is_string($cached) === true) {
-            return $cached;
-        }
-
-        $maxResUrl = "https://img.youtube.com/vi/{$videoId}/maxresdefault.jpg";
-        $fallbackUrl = "https://img.youtube.com/vi/{$videoId}/hqdefault.jpg";
-        $thumbnailUrl = $fallbackUrl;
-
-        try {
-            $curlOptions = [
-                CURLOPT_RANGE => 'bytes=0-0',
-                CURLOPT_TIMEOUT => 5,
-                CURLOPT_CONNECTTIMEOUT => 3,
-            ];
-
-            $response = getContents($maxResUrl, [], $curlOptions, true);
-            $code = $response->getCode();
-            if ($code >= 200 && $code < 400) {
-                $thumbnailUrl = $maxResUrl;
-            }
-        } catch (\HttpException) {
-            // Fallback to hqdefault when maxres is unavailable.
-        }
-
-        $this->saveCacheValue($cacheKey, $thumbnailUrl, 604800);
-
-        return $thumbnailUrl;
-    }
-
     private function processYouTubeIframes(string $html): string
     {
         $result = preg_replace_callback(
             '/<iframe[^>]*src=["\'](?:https?:)?\/\/(?:www\.)?youtube\.com\/embed\/([a-zA-Z0-9_-]+)[^"\']*["\'][^>]*>/i',
-            function (array $matches): string {
+            static function (array $matches): string {
                 $videoId = $matches[1];
-                $thumbnailUrl = $this->checkYouTubeThumbnail($videoId);
-                $videoUrl = "https://www.youtube.com/watch?v={$videoId}";
+                $videoUrl = 'https://www.youtube.com/watch?v=' . $videoId;
+
+                $player = video_embed_iframe($videoUrl);
+                if ($player !== '') {
+                    return $player;
+                }
 
                 $escapedVideoUrl = e($videoUrl);
-                $escapedThumbnailUrl = e($thumbnailUrl);
-
-                $linkOpen = '<a href="' . $escapedVideoUrl . '" target="_blank" rel="noopener">';
-                $img = '<img src="' . $escapedThumbnailUrl . '" style="' . self::CSS['img'] . '" alt="YouTube Video" />';
-                $linkClose = '</a>';
-                $linkStyle = 'display: inline-block; text-align: left; margin: 0 0 16px 0; font-size: 0.5em;';
-                $textLink = '<a href="' . $escapedVideoUrl . '" target="_blank" rel="noopener" style="' . $linkStyle . '">Watch on YouTube</a>';
-
-                return '<p>' . $linkOpen . $img . $linkClose . $textLink . '</p>';
+                return '<p><a href="' . $escapedVideoUrl . '" target="_blank" rel="noopener">Watch on YouTube</a></p>';
             },
             $html
         );
@@ -273,9 +232,6 @@ final class ItchBridge extends BridgeAbstract
         $limit = (int) ($this->getInput('limit') ?? 10);
         $fetchFull = (bool) $this->getInput('fetch_full');
 
-        $proxyInput = (string) $this->getInput('proxy_profile');
-        $this->proxyProfile = $proxyInput !== '' ? $proxyInput : 'none';
-
         if (preg_match('/^https?:\/\/([a-z0-9-]+)\.itch\.io(?:\/([a-z0-9-]+))?/', $url, $matches) !== 1) {
             throwClientException('Invalid Itch.io URL. Please provide a valid developer or game URL.');
         }
@@ -289,6 +245,8 @@ final class ItchBridge extends BridgeAbstract
 
         try {
             $xmlString = $this->fetchHtml($rssUrl, $options, 'RSS feed');
+        } catch (\HttpException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             throwServerException('Failed to fetch RSS feed from Itch.io: ' . $e->getMessage());
         }

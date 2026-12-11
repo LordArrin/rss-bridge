@@ -37,11 +37,26 @@ final class Rule34Bridge extends GelbooruBase
                 'title' => 'Maximum number of posts to fetch (API hard limit is 1000)',
                 'defaultValue' => 10,
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
             'embed_images' => [
                 'name' => 'Embed images',
-                'type' => 'checkbox',
-                'defaultValue' => false,
-                'title' => 'Download images and embed them as data URIs in the feed (larger feed size)',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images and embed them as data URIs, so readers need no direct access to the site. Auto enables this whenever a proxy profile is selected',
             ],
             'exclude_ai' => [
                 'name' => 'Exclude AI-generated content',
@@ -64,6 +79,7 @@ final class Rule34Bridge extends GelbooruBase
 
     private const int EMBED_CACHE_TTL = 604800;
     private const string EMBED_MAX_SIZE = '2m';
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
     private const string CREDENTIALS_HINT = 'Set api_key and user_id in the [Rule34Bridge] section of /config/.bridges and restart the container. Get the values from your account options at https://api.rule34.xxx/';
 
     private string $apiKey = '';
@@ -86,7 +102,22 @@ final class Rule34Bridge extends GelbooruBase
             throwServerException('Rule34 API credentials are empty: ' . implode(', ', $missing) . '. ' . self::CREDENTIALS_HINT);
         }
 
-        parent::collectData();
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            parent::collectData();
+            return;
+        }
+
+        $content = getProtectedContents($this->getFullURI(), $profile, ['cache_ttl' => self::CACHE_TIMEOUT]);
+        if ($content === '') {
+            throwServerException('Empty response from the imageboard API');
+        }
+
+        $this->processResponse($content);
+
+        if ($this->items === []) {
+            throwClientException('No posts found for the given criteria. Check your tags.');
+        }
     }
 
     public function getName(): string
@@ -127,9 +158,16 @@ final class Rule34Bridge extends GelbooruBase
      */
     protected function extractPosts(mixed $data): array
     {
-        if ($data instanceof \stdClass && ($data->success ?? null) === false) {
-            $message = self::str($data->message ?? null);
-            throwServerException('API error: ' . ($message !== '' ? $message : 'Unknown error'));
+        if (is_string($data) === true && $data !== '') {
+            throwServerException('Rule34 API error: ' . $data);
+        }
+
+        if ($data instanceof \stdClass) {
+            $success = $data->success ?? null;
+            if ($success === false || $success === 'false') {
+                $message = self::str($data->message ?? null);
+                throwServerException('Rule34 API error: ' . ($message !== '' ? $message : 'Unknown error'));
+            }
         }
 
         return parent::extractPosts($data);
@@ -155,13 +193,14 @@ final class Rule34Bridge extends GelbooruBase
             $imageUrl = $this->buildThumbnailURI($element);
         }
 
-        if ($imageUrl !== '' && (bool) $this->getInput('embed_images') === true) {
+        if ($imageUrl !== '' && $this->shouldEmbedImages() === true) {
+            $profile = $this->getProfile();
             $imageUrl = media_embed_url_to_data_uri(
                 $imageUrl,
                 $this->cache,
                 self::EMBED_CACHE_TTL,
                 media_embed_parse_size(self::EMBED_MAX_SIZE),
-                null,
+                $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
                 $this->logger,
                 2
             );
@@ -207,6 +246,24 @@ final class Rule34Bridge extends GelbooruBase
         }
 
         return $item;
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return in_array($profile, ['cf'], true) === true ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
     }
 
     private function credential(string $name): string

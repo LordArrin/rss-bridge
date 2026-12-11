@@ -7,6 +7,8 @@ namespace RSSBridge\Bridges;
 use RSSBridge\BridgeAbstract;
 use RSSBridge\Utils\Json;
 
+use function e;
+
 final class LiveTennisApiBridge extends BridgeAbstract
 {
     public const NAME = 'Live Tennis API';
@@ -27,7 +29,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
                 'name' => 'API Key',
                 'type' => 'text',
                 'required' => false,
-                'title' => 'Your Live Tennis API key. Leave empty to use server default'
+                'title' => 'Your Live Tennis API key. Leave empty to use server default',
             ],
         ],
         '' => [
@@ -86,71 +88,53 @@ final class LiveTennisApiBridge extends BridgeAbstract
         ],
     ];
 
-    private const API_BASE = 'https://api.livetennisapi.com/api/public/v1';
+    private const string API_BASE = 'https://api.livetennisapi.com/api/public/v1';
 
     public function collectData(): void
     {
         $apiKey = $this->resolveCredential('api_key');
         if ($apiKey === '') {
             throwClientException(sprintf(
-                'This bridge needs a Live Tennis API key. Provide it in the bridge parameters or in config.ini.php as %s. Keys are issued at %s',
-                '[LiveTennisApiBridge] api_key = "yourkey"',
-                'https://livetennisapi.com/'
+                'This bridge needs a Live Tennis API key. Provide it in the bridge parameters or in the [LiveTennisApiBridge] section of /config/.bridges as api_key = "yourkey". Keys are issued at %s',
+                self::URI
             ));
         }
 
-        $mode = (string)$this->getInput('mode');
+        $mode = (string) $this->getInput('mode');
         if ($mode === '') {
             $mode = 'live';
         }
 
-        $query = [];
-        if ($mode === 'fixtures') {
-            $path = '/fixtures';
-        } else {
-            $path = '/matches';
-            $today = gmdate('Y-m-d');
-            if ($mode === 'today') {
-                $query['status'] = 'upcoming';
-                $query['from'] = $today;
-                $query['to'] = $today;
-            } elseif ($mode === 'results') {
-                $query['status'] = 'completed';
-                $query['from'] = $today;
-                $query['to'] = $today;
-            } else {
-                $query['status'] = 'live';
-            }
-        }
+        $today = gmdate('Y-m-d');
+        $path = $mode === 'fixtures' ? '/fixtures' : '/matches';
+        $query = match ($mode) {
+            'today' => ['status' => 'upcoming', 'from' => $today, 'to' => $today],
+            'results' => ['status' => 'completed', 'from' => $today, 'to' => $today],
+            'fixtures' => [],
+            default => ['status' => 'live'],
+        };
 
-        $tour = (string)$this->getInput('tour');
-        if ($tour === '') {
-            $tour = 'all';
-        }
-        if ($tour !== 'all') {
+        $tour = (string) $this->getInput('tour');
+        if ($tour !== '' && $tour !== 'all') {
             $query['tour'] = $tour;
         }
 
-        $draw = (string)$this->getInput('draw');
-        if ($draw === '') {
-            $draw = 'all';
-        }
-        if ($draw !== 'all') {
+        $draw = (string) $this->getInput('draw');
+        if ($draw !== '' && $draw !== 'all') {
             $query['draw'] = $draw;
         }
 
         $query['limit'] = $this->getLimit();
 
         $rows = $this->fetchList($path, $query, $apiKey);
-        $nameFilter = trim((string)$this->getInput('player'));
+        $nameFilter = trim((string) $this->getInput('player'));
+        $isFixture = $mode === 'fixtures';
 
         foreach ($rows as $row) {
             if (is_array($row) === false) {
                 continue;
             }
-            $isFixture = ($mode === 'fixtures');
-            $containsName = self::namesContain($row, $isFixture, $nameFilter);
-            if ($nameFilter !== '' && $containsName === false) {
+            if ($nameFilter !== '' && self::namesContain($row, $isFixture, $nameFilter) === false) {
                 continue;
             }
             $item = $isFixture === true ? $this->fixtureToItem($row) : $this->matchToItem($row);
@@ -165,12 +149,12 @@ final class LiveTennisApiBridge extends BridgeAbstract
     {
         $input = $this->getInput($name);
         if ($input !== null && $input !== '') {
-            return (string)$input;
+            return (string) $input;
         }
 
         $option = $this->getOption($name);
         if ($option !== null && $option !== '') {
-            return (string)$option;
+            return (string) $option;
         }
 
         return '';
@@ -188,17 +172,14 @@ final class LiveTennisApiBridge extends BridgeAbstract
             $names = [self::playerName($players['p1'] ?? null), self::playerName($players['p2'] ?? null)];
         }
 
-        $found = array_find($names, fn(string $name): bool => $name !== '' && stripos($name, $needle) !== false);
-        return $found !== null;
+        return array_any($names, static fn(string $name): bool => $name !== '' && stripos($name, $needle) !== false);
     }
 
     private function getLimit(): int
     {
-        $limit = $this->getInput('limit');
-        if (is_numeric($limit) === false) {
-            return 50;
-        }
-        return max(1, min(200, (int)$limit));
+        $limit = (int) ($this->getInput('limit') ?? 10);
+
+        return max(1, min(200, $limit));
     }
 
     /**
@@ -216,7 +197,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
         try {
             $body = getContents($url, $headers);
         } catch (\HttpException $e) {
-            throw self::apiException($e);
+            throw $this->apiException($e);
         }
 
         try {
@@ -228,10 +209,11 @@ final class LiveTennisApiBridge extends BridgeAbstract
         if (is_array($json) === false || isset($json['data']) === false || is_array($json['data']) === false) {
             throwServerException('The Live Tennis API response carried no data array');
         }
+
         return array_values($json['data']);
     }
 
-    private static function apiException(\HttpException $e): \Exception
+    private function apiException(\HttpException $e): \HttpException
     {
         $code = $e->getCode();
         $error = '';
@@ -244,8 +226,10 @@ final class LiveTennisApiBridge extends BridgeAbstract
                     $detail = isset($decoded['detail']) === true && is_string($decoded['detail']) === true ? $decoded['detail'] : '';
                 }
             } catch (\JsonException $jsonException) {
+                $this->logger?->info('livetennisapi: error response body was not valid JSON: ' . $jsonException->getMessage());
             }
         }
+
         $suffix = '';
         if ($detail !== '') {
             $suffix = ' The api said: ' . $detail;
@@ -253,26 +237,16 @@ final class LiveTennisApiBridge extends BridgeAbstract
             $suffix = ' The api said: ' . $error;
         }
 
-        return match ($code) {
-            401 => new \Exception('The Live Tennis API rejected the configured api_key (401). Check your API key.' . $suffix),
-            403 => new \Exception('This feed is not included in the plan the configured api_key holds (403).' . $suffix),
-            429 => self::rateLimitException($e->response, $suffix),
-            400 => new \Exception('The Live Tennis API rejected the query (400).' . $suffix),
-            default => new \Exception(sprintf('The Live Tennis API request failed with status %s.%s', $code, $suffix)),
-        };
-    }
+        $retryAfter = $e->retryAfter;
+        $retrySuffix = $retryAfter !== null ? ' Retry after ' . $retryAfter . ' seconds.' : '';
 
-    private static function rateLimitException(mixed $response, string $suffix): \Exception
-    {
-        $retryAfter = null;
-        if (is_object($response) === true && method_exists($response, 'getHeader') === true) {
-            $retryAfter = $response->getHeader('retry-after');
-        }
-        $message = 'Rate limited by the Live Tennis API (429).';
-        if (is_string($retryAfter) === true && $retryAfter !== '') {
-            $message .= ' Retry after ' . $retryAfter . ' seconds.';
-        }
-        throwRateLimitException($message . $suffix);
+        return match ($code) {
+            400 => new \ClientException('The Live Tennis API rejected the query (400).' . $suffix, 400, $e->response),
+            401 => new \ClientException('The Live Tennis API rejected the configured api_key (401). Check your API key.' . $suffix, 401, $e->response),
+            403 => new \ClientException('This feed is not included in the plan the configured api_key holds (403).' . $suffix, 403, $e->response),
+            429 => new \RateLimitException('Rate limited by the Live Tennis API (429).' . $retrySuffix . $suffix, $retryAfter ?? 3600, $e->response),
+            default => $code === 0 ? $e : new \HttpException(sprintf('The Live Tennis API request failed with status %d.%s', $code, $suffix), $code, $e->response),
+        };
     }
 
     /**
@@ -285,7 +259,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
         if (is_numeric($id) === false) {
             return null;
         }
-        $id = (int)$id;
+        $id = (int) $id;
 
         $players = isset($match['players']) === true && is_array($match['players']) === true ? $match['players'] : [];
         $p1 = self::playerName($players['p1'] ?? null, 'Player 1');
@@ -305,15 +279,21 @@ final class LiveTennisApiBridge extends BridgeAbstract
             $title .= ' — ' . $tournament;
         }
 
-        return [
+        $item = [
             'title' => $title,
             'uri' => self::API_BASE . '/matches/' . $id,
             'uid' => 'livetennisapi:match:' . $id,
-            'timestamp' => self::matchTimestamp($match, $score),
             'author' => $tournament !== '' ? $tournament : 'Live Tennis API',
             'categories' => self::categories($match),
             'content' => self::matchContent($match, $score, $p1, $p2, $status, $gamesText),
         ];
+
+        $timestamp = self::matchTimestamp($match, $score);
+        if ($timestamp !== null) {
+            $item['timestamp'] = $timestamp;
+        }
+
+        return $item;
     }
 
     /**
@@ -326,7 +306,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
         if (is_numeric($id) === false) {
             return null;
         }
-        $id = (int)$id;
+        $id = (int) $id;
 
         $p1 = self::text($fixture['player1_name'] ?? null, 'Player 1');
         $p2 = self::text($fixture['player2_name'] ?? null, 'Player 2');
@@ -363,14 +343,23 @@ final class LiveTennisApiBridge extends BridgeAbstract
         }
         $rows['Players'] = $p1 . ' v ' . $p2;
 
-        return [
+        $item = [
             'title' => $title,
             'uri' => self::API_BASE . '/matches/' . $id,
             'uid' => 'livetennisapi:fixture:' . $id,
-            'timestamp' => $startTime !== '' ? $startTime : $eventDate,
             'author' => $tournament !== '' ? $tournament : 'Live Tennis API',
             'content' => self::renderRows($rows),
         ];
+
+        $timestamp = self::parseInstant($startTime);
+        if ($timestamp === null) {
+            $timestamp = self::parseInstant($eventDate);
+        }
+        if ($timestamp !== null) {
+            $item['timestamp'] = $timestamp;
+        }
+
+        return $item;
     }
 
     /**
@@ -387,7 +376,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
         }
         $surface = self::text($match['surface'] ?? null);
         if ($surface !== '') {
-            $indoor = isset($match['indoor']) === true ? (bool)$match['indoor'] : false;
+            $indoor = isset($match['indoor']) === true ? (bool) $match['indoor'] : false;
             $rows['Surface'] = $surface . ($indoor === true ? ' (indoor)' : '');
         }
         $draw = self::text($match['draw'] ?? null);
@@ -406,7 +395,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
         if ($score !== null) {
             $sets = $score['sets'] ?? null;
             if (is_array($sets) === true && isset($sets[0]) === true && isset($sets[1]) === true && is_numeric($sets[0]) === true && is_numeric($sets[1]) === true) {
-                $rows['Sets'] = (int)$sets[0] . '-' . (int)$sets[1];
+                $rows['Sets'] = (int) $sets[0] . '-' . (int) $sets[1];
             }
             if ($gamesText !== '') {
                 $rows['Games by set'] = $gamesText;
@@ -414,7 +403,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
 
             $points = self::formatPoints($score);
             if ($points !== '') {
-                $isTiebreak = isset($score['is_tiebreak']) === true ? (bool)$score['is_tiebreak'] : false;
+                $isTiebreak = isset($score['is_tiebreak']) === true ? (bool) $score['is_tiebreak'] : false;
                 $rows[$isTiebreak === true ? 'Tiebreak' : 'Current game'] = $points;
             }
 
@@ -456,7 +445,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
         if ($score === null) {
             return false;
         }
-        $isTiebreak = isset($score['is_tiebreak']) === true ? (bool)$score['is_tiebreak'] : false;
+        $isTiebreak = isset($score['is_tiebreak']) === true ? (bool) $score['is_tiebreak'] : false;
         if ($isTiebreak === true) {
             return false;
         }
@@ -480,6 +469,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
             return false;
         }
         $validServerPoints = ['0', '15', '30'];
+
         return in_array($serverPoints, $validServerPoints, true) === true;
     }
 
@@ -495,7 +485,8 @@ final class LiveTennisApiBridge extends BridgeAbstract
         if (is_numeric($server) === false) {
             return null;
         }
-        $server = (int)$server;
+        $server = (int) $server;
+
         return ($server === 1 || $server === 2) ? $server : null;
     }
 
@@ -514,8 +505,9 @@ final class LiveTennisApiBridge extends BridgeAbstract
             if (is_numeric($a) === false || is_numeric($b) === false) {
                 continue;
             }
-            $sets[] = (int)$a . '-' . (int)$b;
+            $sets[] = (int) $a . '-' . (int) $b;
         }
+
         return implode(' ', $sets);
     }
 
@@ -533,6 +525,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
         if (is_string($a) === false || is_string($b) === false || $a === '' || $b === '') {
             return '';
         }
+
         return $a . '-' . $b;
     }
 
@@ -550,21 +543,23 @@ final class LiveTennisApiBridge extends BridgeAbstract
             if ($status === 'cancelled') {
                 return $eventStatus !== '' ? 'cancelled, ' . strtolower($eventStatus) : 'cancelled';
             }
+
             return $status !== '' ? $status : 'unknown';
         }
 
         $winner = $match['winner'] ?? null;
         $winnerName = '';
         if (is_numeric($winner) === true) {
-            $winnerName = ((int)$winner) === 1 ? $p1 : $p2;
+            $winnerName = ((int) $winner) === 1 ? $p1 : $p2;
         }
         $withdrew = $match['withdrew'] ?? null;
         $withdrewName = '';
         if (is_numeric($withdrew) === true) {
-            $withdrewName = ((int)$withdrew) === 1 ? $p1 : $p2;
+            $withdrewName = ((int) $withdrew) === 1 ? $p1 : $p2;
         }
 
         $outcome = self::text($match['outcome'] ?? null);
+
         return match ($outcome) {
             'retired' => $withdrewName !== '' ? $withdrewName . ' retired' : 'retired',
             'walkover' => $winnerName !== '' ? 'walkover to ' . $winnerName : 'walkover',
@@ -579,19 +574,33 @@ final class LiveTennisApiBridge extends BridgeAbstract
      * @param array<string, mixed> $match
      * @param array<string, mixed>|null $score
      */
-    private static function matchTimestamp(array $match, ?array $score): string
+    private static function matchTimestamp(array $match, ?array $score): ?int
     {
+        $candidates = [];
         if ($score !== null) {
-            $stamp = self::text($score['timestamp'] ?? null);
-            if ($stamp !== '') {
-                return $stamp;
+            $candidates[] = self::text($score['timestamp'] ?? null);
+        }
+        $candidates[] = self::text($match['live_at'] ?? null);
+        $candidates[] = self::text($match['scheduled_time'] ?? null);
+
+        foreach ($candidates as $candidate) {
+            $timestamp = self::parseInstant($candidate);
+            if ($timestamp !== null) {
+                return $timestamp;
             }
         }
-        $liveAt = self::text($match['live_at'] ?? null);
-        if ($liveAt !== '') {
-            return $liveAt;
+
+        return null;
+    }
+
+    private static function parseInstant(string $instant): ?int
+    {
+        if ($instant === '') {
+            return null;
         }
-        return self::text($match['scheduled_time'] ?? null);
+        $parsed = strtotime($instant);
+
+        return $parsed !== false ? $parsed : null;
     }
 
     /**
@@ -607,6 +616,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
                 $categories[] = $value;
             }
         }
+
         return $categories;
     }
 
@@ -615,6 +625,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
         if (is_array($player) === false) {
             return $fallback;
         }
+
         return self::text($player['name'] ?? null, $fallback);
     }
 
@@ -630,8 +641,9 @@ final class LiveTennisApiBridge extends BridgeAbstract
         }
         $ranking = $player['ranking'] ?? null;
         if (is_numeric($ranking) === true) {
-            $notes[] = 'no. ' . (int)$ranking;
+            $notes[] = 'no. ' . (int) $ranking;
         }
+
         return $notes === [] ? $name : $name . ' (' . implode(', ', $notes) . ')';
     }
 
@@ -641,6 +653,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
         if ($timestamp === false) {
             return $instant;
         }
+
         return gmdate('Y-m-d H:i', $timestamp) . ' UTC';
     }
 
@@ -654,8 +667,9 @@ final class LiveTennisApiBridge extends BridgeAbstract
             if ($value === '') {
                 continue;
             }
-            $html .= sprintf('<li><strong>%s:</strong> %s</li>', e((string)$label), e($value));
+            $html .= sprintf('<li><strong>%s:</strong> %s</li>', e($label), e($value));
         }
+
         return '<ul>' . $html . '</ul>';
     }
 
@@ -670,8 +684,9 @@ final class LiveTennisApiBridge extends BridgeAbstract
             return trim($value);
         }
         if (is_int($value) === true || is_float($value) === true) {
-            return (string)$value;
+            return (string) $value;
         }
+
         return $fallback;
     }
 }

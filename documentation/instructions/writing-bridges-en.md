@@ -1132,11 +1132,13 @@ All three accept an optional third parameter `array $options = []`.
 |---|---|---|---|
 | `cache_ttl` | 3600 (HTML) / 86400 (binary) | all | Proxy-level cache TTL |
 | `use_cache` | true | all | Disable to force a fresh fetch |
-| `cookies` | `[]` | all | List of `{name, value, domain}` |
-| `headers` | `[]` | all | Extra request headers |
+| `cookies` | `[]` | all | List of `{name, value, domain}`; merged with any `Cookie` header into a single credential set |
+| `headers` | `[]` | all | Extra request headers; a `Cookie` header is folded into `cookies` (structured entries win on name conflicts) |
 | `session_id` | — | Trawl/FlareSolverr | Reuse a proxy session |
 | `max_tier` | 4 | Trawl | Escalation tier cap |
-| `timeout` | proxy default | Trawl | Max scrape timeout (ms); ignored by other profiles |
+| `timeout` | proxy default | Trawl/Direct/CF | Max scrape timeout (ms) for Trawl; curl timeout for Direct/CF; ignored by FlareSolverr HTML and TgWS |
+
+**Credential channels.** `cookies` and a `Cookie` header in `headers` are equivalent inputs: pick either one. curl-based profiles (`direct`, `cf`, `tgws`, and the Trawl/FlareSolverr binary paths) send exactly one merged `Cookie` header, filtered by the domain of the current URL (including redirect hops). Browser-based profiles (`trawl`, `flaresolverr` HTML) inject the merged set into the browser cookie jar, because their upstream APIs do not accept arbitrary request headers. Trawl still strips `Authorization`, `User-Agent`, `Host`, `Content-Length` and `sec-*` from forwarded headers — the scraper owns its fingerprint.
 
 **Failure behavior:** an unconfigured profile makes `getProtectedContents()`/`getProtectedSimpleHTMLDOM()` throw `ServerException` (mapped to **502**, see the error table). A network/fetch failure throws `ServiceUnavailableException` (→ 502). **`getProtectedBinary()` returns `null` on failure** (it logs a warning) — it does not throw. Proxies already retry internally with exponential backoff, stale-while-revalidate, and single-flight locks; do not add manual retry/sleep loops in bridges. Trawl binary fetch requires the forward proxy (`PROXY_PROFILE_TRAWL_USE_FORWARD_PROXY=true`).
 

@@ -7,6 +7,9 @@ namespace RSSBridge\Bridges;
 use RSSBridge\BridgeAbstract;
 use RSSBridge\GithubClient;
 
+use function break_annoying_html_tags;
+use function e;
+
 final class GithubIssueBridge extends BridgeAbstract
 {
     public const NAME = 'GitHub Issues';
@@ -44,8 +47,7 @@ final class GithubIssueBridge extends BridgeAbstract
         ],
     ];
 
-    private const SEARCH_TYPE_QUALIFIER = 'is:issue';
-    private const ALLOWED_TAGS = '<a><p><br><strong><em><code><pre><blockquote><ul><ol><li><table><thead><tbody><tr><th><td><img><h1><h2><h3><h4><h5><h6><hr><del><details><summary>';
+    private const string SEARCH_TYPE_QUALIFIER = 'is:issue';
 
     public function getName(): string
     {
@@ -53,7 +55,7 @@ final class GithubIssueBridge extends BridgeAbstract
         $repo = (string) $this->getInput('repo');
 
         if ($owner !== '' && $repo !== '') {
-            return self::NAME . 's for ' . $owner . '/' . $repo;
+            return self::NAME . ' for ' . $owner . '/' . $repo;
         }
 
         return parent::getName();
@@ -61,11 +63,11 @@ final class GithubIssueBridge extends BridgeAbstract
 
     public function getURI(): string
     {
-        $owner = $this->getInput('owner');
-        $repo = $this->getInput('repo');
+        $owner = (string) $this->getInput('owner');
+        $repo = (string) $this->getInput('repo');
 
-        if ($owner !== null && $repo !== null) {
-            return self::URI . $owner . '/' . $repo . '/issues';
+        if ($owner !== '' && $repo !== '') {
+            return self::URI . rawurlencode($owner) . '/' . rawurlencode($repo) . '/issues';
         }
 
         return parent::getURI();
@@ -103,6 +105,8 @@ final class GithubIssueBridge extends BridgeAbstract
 
         try {
             $result = $client->searchIssues($params);
+        } catch (\HttpException $e) {
+            throw $e;
         } catch (\Exception $e) {
             throwServerException('GitHub API error: ' . $e->getMessage());
         }
@@ -124,26 +128,38 @@ final class GithubIssueBridge extends BridgeAbstract
      */
     private function buildIssueItem(array $issue, string $owner, string $repo): array
     {
-        $labels = array_map(function ($label) {
-            return is_array($label) === true ? ($label['name'] ?? '') : (string) $label;
-        }, $issue['labels'] ?? []);
+        $labels = [];
+        $rawLabels = $issue['labels'] ?? null;
+        if (is_array($rawLabels) === true) {
+            foreach ($rawLabels as $label) {
+                $name = is_array($label) === true ? ($label['name'] ?? null) : $label;
+                if (is_string($name) === true && $name !== '') {
+                    $labels[] = $name;
+                }
+            }
+        }
 
         $content = GithubClient::renderGitHubMarkdown((string) ($issue['body'] ?? ''), $owner, $repo);
 
-        if (count($labels) > 0) {
-            $labelsHtml = '<p><strong>Labels:</strong> ' . htmlspecialchars(implode(', ', $labels)) . '</p>';
-            $content = $labelsHtml . $content;
+        if ($labels !== []) {
+            $content = '<p><strong>Labels:</strong> ' . e(implode(', ', $labels)) . '</p>' . $content;
         }
 
-        $timestamp = strtotime((string) $issue['created_at']);
+        $content = break_annoying_html_tags($content);
+
+        $createdAt = $issue['created_at'] ?? null;
+        $timestamp = is_string($createdAt) === true ? strtotime($createdAt) : false;
+
+        $user = $issue['user'] ?? null;
+        $author = is_array($user) === true && isset($user['login']) === true && is_string($user['login']) === true ? $user['login'] : '';
 
         return [
-            'uri' => (string) $issue['html_url'],
-            'title' => (string) $issue['title'],
-            'author' => (string) ($issue['user']['login'] ?? ''),
+            'uri' => (string) ($issue['html_url'] ?? ''),
+            'title' => (string) ($issue['title'] ?? ''),
+            'author' => $author,
             'timestamp' => $timestamp !== false ? $timestamp : time(),
-            'content' => strip_tags($content, self::ALLOWED_TAGS),
-            'uid' => (string) $issue['id'],
+            'content' => $content,
+            'uid' => (string) ($issue['id'] ?? ''),
         ];
     }
 
@@ -155,26 +171,26 @@ final class GithubIssueBridge extends BridgeAbstract
         $sort = null;
         $order = null;
 
-        $query = (string) preg_replace_callback(
-            '/\bsort:([a-zA-Z\-]+)\b/',
-            function ($m) use (&$sort, &$order) {
-                $value = $m[1];
-                if (str_ends_with($value, '-desc') === true) {
-                    $sort = substr($value, 0, -5);
-                    $order = 'desc';
-                } elseif (str_ends_with($value, '-asc') === true) {
-                    $sort = substr($value, 0, -4);
-                    $order = 'asc';
-                } else {
-                    $sort = $value;
-                }
-                return '';
-            },
-            $query
-        );
+        $count = preg_match_all('/\bsort:([a-zA-Z\-]+)\b/', $query, $matches);
+        if ($count !== false && $count > 0) {
+            $value = $matches[1][$count - 1];
+            if (str_ends_with($value, '-desc') === true) {
+                $sort = substr($value, 0, -5);
+                $order = 'desc';
+            } elseif (str_ends_with($value, '-asc') === true) {
+                $sort = substr($value, 0, -4);
+                $order = 'asc';
+            } else {
+                $sort = $value;
+            }
+        }
+
+        $stripped = preg_replace('/\bsort:[a-zA-Z\-]+\b/', '', $query);
+        $query = is_string($stripped) === true ? $stripped : $query;
+        $collapsed = preg_replace('/\s+/', ' ', $query);
 
         return [
-            'q' => trim((string) preg_replace('/\s+/', ' ', $query)),
+            'q' => trim(is_string($collapsed) === true ? $collapsed : $query),
             'sort' => $sort,
             'order' => $order,
         ];

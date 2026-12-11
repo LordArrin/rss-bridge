@@ -152,7 +152,7 @@ final class TgWSProxy extends ProxyAbstract
 
         $parsed = parse_url($url);
 
-        if ($parsed === false || isset($parsed['host']) === false) {
+        if ($parsed === false) {
             return '***';
         }
 
@@ -162,7 +162,7 @@ final class TgWSProxy extends ProxyAbstract
             $masked .= '***:***@';
         }
 
-        $masked .= $parsed['host'];
+        $masked .= $parsed['host'] ?? '***';
 
         if (isset($parsed['port']) === true) {
             $masked .= ':' . $parsed['port'];
@@ -336,7 +336,7 @@ final class TgWSProxy extends ProxyAbstract
      * Effective decoded-body limit in bytes.
      *
      * HTTP_MAX_FILESIZE is expressed in MiB - the exact convention getContents()
-     * uses ((int) $value * 2 ** 20). It is the framework-wide ceiling; a per-request
+     * uses ((int) $value * 2 ** 20). The framework-wide ceiling; a per-request
      * max_size (bytes) only tightens it. When neither is set the limit is null
      * (unlimited), matching getContents() behaviour.
      */
@@ -358,11 +358,11 @@ final class TgWSProxy extends ProxyAbstract
     /**
      * Install a decoded-body size guard mirroring CurlHttpClient: a write callback
      * counts DECODED bytes (CURLOPT_ENCODING='' decodes transparently) and aborts
-     * the moment the limit is crossed, so a decompression bomb cannot balloon in
-     * memory. MAXFILESIZE_LARGE + XFERINFOFUNCTION give a cheap pre-decode exit on
-     * the compressed stream. The header callback resets the body buffer on every
-     * HTTP status line so that, with FOLLOWLOCATION, only the final response body
-     * is kept (intermediate redirect bodies are discarded).
+     * the moment the decoded length exceeds the limit, so a decompression bomb
+     * cannot balloon in memory. MAXFILESIZE_LARGE + XFERINFOFUNCTION give a cheap
+     * pre-decode exit on the compressed stream. The header callback resets the body
+     * buffer on every HTTP status line so that, with FOLLOWLOCATION, only the final
+     * response body is kept (intermediate redirect bodies are discarded).
      */
     private function installBodyLimit(\CurlHandle $ch, ?int $limit, string &$buffer, bool &$tripped, string &$headers): void
     {
@@ -412,6 +412,7 @@ final class TgWSProxy extends ProxyAbstract
     private function directBinaryFallback(string $url, array $options): array
     {
         $maxSize = self::toInt($options['max_size'] ?? 0, 0);
+        $requestHeaders = self::mergedCookieHeaders($options['headers'] ?? [], $options['cookies'] ?? [], $url);
 
         $curlOptions = [];
         if ($maxSize > 0) {
@@ -422,7 +423,7 @@ final class TgWSProxy extends ProxyAbstract
             };
         }
 
-        $response = getContents($url, [], $curlOptions, true);
+        $response = getContents($url, $requestHeaders, $curlOptions, true);
         $body = $response->getBody();
 
         if ($body === '') {
@@ -458,7 +459,7 @@ final class TgWSProxy extends ProxyAbstract
             throw $e;
         }
 
-        $headers = $this->normalizeHeaders($options['headers'] ?? []);
+        $headers = self::mergedCookieHeaders($options['headers'] ?? [], $options['cookies'] ?? [], $url);
         $limit = $this->resolveBodyLimit(0);
 
         $connectTimeout = self::toInt($this->config['connect_timeout'] ?? 5, 5);
@@ -714,7 +715,7 @@ final class TgWSProxy extends ProxyAbstract
 
         $maxSize = self::toInt($options['max_size'] ?? 0, 0);
         $limit = $this->resolveBodyLimit($maxSize);
-        $headers = $this->normalizeHeaders($options['headers'] ?? []);
+        $headers = self::mergedCookieHeaders($options['headers'] ?? [], $options['cookies'] ?? [], $url);
         $lowSpeedLimit = self::toInt($this->config['low_speed_limit'] ?? self::DEFAULT_LOW_SPEED_LIMIT, self::DEFAULT_LOW_SPEED_LIMIT);
         $lowSpeedTime = self::toInt($this->config['low_speed_time'] ?? self::DEFAULT_LOW_SPEED_TIME, self::DEFAULT_LOW_SPEED_TIME);
 
@@ -977,50 +978,5 @@ final class TgWSProxy extends ProxyAbstract
         }
 
         return false;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function normalizeHeaders(mixed $rawHeaders): array
-    {
-        if (is_array($rawHeaders) === false) {
-            return [];
-        }
-
-        $headers = [];
-        foreach ($rawHeaders as $key => $value) {
-            if (is_string($value) === false) {
-                continue;
-            }
-            $value = $this->sanitizeHeaderValue($value);
-
-            if (is_string($key) === true) {
-                if ($this->isValidHeaderName($key) === true) {
-                    $headers[] = $key . ': ' . $value;
-                }
-            } else {
-                if (str_contains($value, ':') === false) {
-                    continue;
-                }
-                $parts = explode(':', $value, 2);
-                $name = trim($parts[0]);
-                if ($this->isValidHeaderName($name) === true) {
-                    $headers[] = $name . ': ' . trim($parts[1]);
-                }
-            }
-        }
-
-        return $headers;
-    }
-
-    private function isValidHeaderName(string $name): bool
-    {
-        return preg_match('/^[!#$%&\'*+.^_`|~0-9a-z-]+$/i', $name) === 1;
-    }
-
-    private function sanitizeHeaderValue(string $value): string
-    {
-        return preg_replace('/[\x00\r\n]/', '', $value) ?? '';
     }
 }

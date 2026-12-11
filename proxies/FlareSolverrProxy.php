@@ -31,7 +31,10 @@ final class FlareSolverrProxy extends ProxyAbstract
         $this->sessionName = self::toString($this->config['session_name'] ?? 'rss_bridge_session', 'rss_bridge_session');
         $this->maxTimeoutMs = max(
             self::MIN_TIMEOUT_MS,
-            min(self::MAX_TIMEOUT_MS, self::toInt($this->config['timeout'] ?? 180000, 180000))
+            min(
+                self::MAX_TIMEOUT_MS,
+                self::toInt($this->config['timeout'] ?? 180000, 180000)
+            )
         );
         $this->timeout = intdiv($this->maxTimeoutMs, 1000) + self::CURL_TIMEOUT_HEADROOM;
         $ttlMinutes = self::toInt($this->config['session_ttl_minutes'] ?? 0, 0);
@@ -110,7 +113,7 @@ final class FlareSolverrProxy extends ProxyAbstract
      */
     public function getBinary(string $url, array $options = []): array
     {
-        $this->log('info', 'Fetching binary ' . $url . ' via FlareSolverr');
+        $this->log('info', 'Fetching binary %s via FlareSolverr');
         $this->assertPublicUrl($url);
 
         $payload = $this->buildRequestPayload($url, $options, true);
@@ -268,7 +271,7 @@ final class FlareSolverrProxy extends ProxyAbstract
             $payload['returnOnlyCookies'] = true;
         }
 
-        $cookies = $this->normalizeCookies($options['cookies'] ?? null);
+        $cookies = $this->normalizeCookies(self::mergedCookies($options['cookies'] ?? null, $options['headers'] ?? null, $url));
         if ($cookies !== []) {
             $payload['cookies'] = $cookies;
         }
@@ -474,8 +477,8 @@ final class FlareSolverrProxy extends ProxyAbstract
             throwServerException('Failed to initialize cURL');
         }
 
-        $curlHeaders = $this->buildCurlHeaders($options['headers'] ?? null);
-        $currentHost = (string) (parse_url($url, PHP_URL_HOST) ?? '');
+        $callerCookies = self::mergedCookies($options['cookies'] ?? null, $options['headers'] ?? null, $url);
+        $allCookies = array_merge($cookies, $callerCookies);
         $limit = $this->resolveBodyLimit(self::toInt($options['max_size'] ?? 0, 0));
 
         $curlOptions = [
@@ -510,11 +513,7 @@ final class FlareSolverrProxy extends ProxyAbstract
             }
             curl_setopt($ch, CURLOPT_URL, $currentUrl);
 
-            $hopHeaders = $curlHeaders;
-            $cookieHeader = $this->buildCookieHeader($cookies, $currentHost);
-            if ($cookieHeader !== '') {
-                $hopHeaders[] = 'Cookie: ' . $cookieHeader;
-            }
+            $hopHeaders = self::mergedCookieHeaders($options['headers'] ?? [], $allCookies, $currentUrl);
             curl_setopt($ch, CURLOPT_HTTPHEADER, $hopHeaders);
 
             $execResult = curl_exec($ch);
@@ -553,7 +552,6 @@ final class FlareSolverrProxy extends ProxyAbstract
                 throwServerException(sprintf('Binary fetch: invalid redirect location %s', $location));
             }
 
-            $currentHost = (string) (parse_url($nextUrl, PHP_URL_HOST) ?? '');
             $currentUrl = $nextUrl;
         }
 
@@ -596,68 +594,6 @@ final class FlareSolverrProxy extends ProxyAbstract
         $slash = strrpos($path, '/');
         $dir = $slash === false ? '/' : substr($path, 0, $slash + 1);
         return $scheme . '://' . $host . $port . $dir . $location;
-    }
-
-    /**
-     * @param list<array<string, mixed>> $cookies
-     */
-    private function buildCookieHeader(array $cookies, string $host): string
-    {
-        if ($cookies === [] || $host === '') {
-            return '';
-        }
-
-        $host = strtolower($host);
-        $pairs = [];
-        foreach ($cookies as $cookie) {
-            $name = self::toString($cookie['name'] ?? '');
-            $value = self::toString($cookie['value'] ?? '');
-            if ($name === '') {
-                continue;
-            }
-            $domain = strtolower(ltrim(self::toString($cookie['domain'] ?? ''), '.'));
-            if ($domain !== '' && $host !== $domain && str_ends_with($host, '.' . $domain) === false) {
-                continue;
-            }
-            $pairs[] = $name . '=' . $value;
-        }
-
-        return implode('; ', $pairs);
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function buildCurlHeaders(mixed $headers): array
-    {
-        if (is_array($headers) === false) {
-            return [];
-        }
-
-        $curlHeaders = [];
-        foreach ($headers as $key => $value) {
-            $valueStr = self::toString($value);
-            if ($valueStr === '') {
-                continue;
-            }
-            $valueStr = $this->sanitizeHeaderValue($valueStr);
-            if (is_string($key) === true) {
-                if ($key !== '' && $this->isValidHeaderName($key) === true) {
-                    $curlHeaders[] = $key . ': ' . $valueStr;
-                }
-            } else {
-                if (str_contains($valueStr, ':') === false) {
-                    continue;
-                }
-                $parts = explode(':', $valueStr, 2);
-                $name = trim($parts[0]);
-                if ($this->isValidHeaderName($name) === true) {
-                    $curlHeaders[] = $name . ': ' . trim($parts[1]);
-                }
-            }
-        }
-
-        return $curlHeaders;
     }
 
     private function mimeFromUrl(string $url): string
@@ -778,16 +714,6 @@ final class FlareSolverrProxy extends ProxyAbstract
         return $normalized;
     }
 
-    private function isValidHeaderName(string $name): bool
-    {
-        return preg_match('/^[!#$%&\'*+.^_`|~0-9a-z-]+$/i', $name) === 1;
-    }
-
-    private function sanitizeHeaderValue(string $value): string
-    {
-        return preg_replace('/[\x00\r\n]/', '', $value) ?? '';
-    }
-
     /**
      * Effective decoded-body limit in bytes. HTTP_MAX_FILESIZE is expressed in MiB,
      * the same convention getContents() uses ((int) $value * 2 ** 20). A per-request
@@ -810,10 +736,11 @@ final class FlareSolverrProxy extends ProxyAbstract
 
     /**
      * Decoded-body size guard mirroring CurlHttpClient: the write callback counts
-     * DECODED bytes and aborts as soon as the limit is crossed, so a decompression
-     * bomb cannot balloon in memory. MAXFILESIZE_LARGE + XFERINFOFUNCTION add a cheap
-     * pre-decode exit. The header callback resets the buffer on each HTTP status line
-     * so only the current response body is kept across redirects.
+     * DECODED bytes (CURLOPT_ENCODING='' decodes transparently) and aborts as soon
+     * as the limit is crossed, so a decompression bomb cannot balloon in memory.
+     * MAXFILESIZE_LARGE + XFERINFOFUNCTION add a cheap pre-decode exit. The header
+     * callback resets the buffer on each HTTP status line so only the final response
+     * body is kept across redirects.
      */
     private function installBodyLimit(\CurlHandle $ch, ?int $limit, string &$buffer, bool &$tripped, string &$headers): void
     {

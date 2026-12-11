@@ -155,7 +155,7 @@ final class TrawlProxy extends ProxyAbstract
      */
     public function getBinary(string $url, array $options = []): array
     {
-        $this->log('info', 'Fetching binary ' . $url . ' via Trawl');
+        $this->log('info', 'Fetching binary %s via Trawl');
 
         if ($this->useForwardProxy === false) {
             throwServerException('Trawl binary fetch requires the forward proxy: set PROXY_PROFILE_TRAWL_USE_FORWARD_PROXY=true and MITM_ENABLED=true on the Trawl server');
@@ -290,7 +290,7 @@ final class TrawlProxy extends ProxyAbstract
     {
         $maxTier = max(1, min(4, self::toInt($options['max_tier'] ?? 4, 4)));
 
-        $cookies = $this->normalizeCookies($options['cookies'] ?? null, $url);
+        $cookies = $this->normalizeCookies(self::mergedCookies($options['cookies'] ?? null, $options['headers'] ?? null, $url), $url);
         if ($sessionId !== null || $cookies !== []) {
             $maxTier = max(3, $maxTier);
         }
@@ -395,6 +395,7 @@ final class TrawlProxy extends ProxyAbstract
         }
 
         $message = $e->getMessage();
+
         if (str_contains($message, 'size limit exceeded') === true) {
             return false;
         }
@@ -461,34 +462,15 @@ final class TrawlProxy extends ProxyAbstract
      */
     private function normalizeApiHeaders(mixed $headers): array
     {
-        if (is_array($headers) === false) {
-            return [];
-        }
-
         $normalized = [];
-        foreach ($headers as $key => $value) {
-            $valueStr = self::toString($value);
-            if ($valueStr === '') {
+        foreach (self::normalizeHeaders($headers) as $header) {
+            $parts = explode(':', $header, 2);
+            if (count($parts) !== 2) {
                 continue;
             }
-            $valueStr = $this->sanitizeHeaderValue($valueStr);
-
-            if (is_string($key) === true) {
-                $name = trim($key);
-                $headerValue = $valueStr;
-            } else {
-                if (str_contains($valueStr, ':') === false) {
-                    continue;
-                }
-                $parts = explode(':', $valueStr, 2);
-                $name = trim($parts[0]);
-                $headerValue = trim($parts[1]);
-            }
-
+            $name = trim($parts[0]);
+            $headerValue = trim($parts[1]);
             if ($name === '' || $headerValue === '') {
-                continue;
-            }
-            if ($this->isValidHeaderName($name) === false) {
                 continue;
             }
 
@@ -551,8 +533,6 @@ final class TrawlProxy extends ProxyAbstract
             throwServerException('Failed to initialize cURL for forward proxy');
         }
 
-        $curlHeaders = $this->buildCurlHeaders($options['headers'] ?? null);
-        $currentHost = (string) (parse_url($url, PHP_URL_HOST) ?? '');
         $limit = $this->resolveBodyLimit(self::toInt($options['max_size'] ?? 0, 0));
 
         $curlOptions = [
@@ -593,11 +573,7 @@ final class TrawlProxy extends ProxyAbstract
             }
             curl_setopt($ch, CURLOPT_URL, $currentUrl);
 
-            $hopHeaders = $curlHeaders;
-            $cookieHeader = $this->buildCookieHeader($options['cookies'] ?? null, $currentHost);
-            if ($cookieHeader !== '') {
-                $hopHeaders[] = 'Cookie: ' . $cookieHeader;
-            }
+            $hopHeaders = self::mergedCookieHeaders($options['headers'] ?? [], $options['cookies'] ?? [], $currentUrl);
             curl_setopt($ch, CURLOPT_HTTPHEADER, $hopHeaders);
 
             $execResult = curl_exec($ch);
@@ -636,7 +612,6 @@ final class TrawlProxy extends ProxyAbstract
                 throwServerException(sprintf('Forward proxy: invalid redirect location %s', $location));
             }
 
-            $currentHost = (string) (parse_url($nextUrl, PHP_URL_HOST) ?? '');
             $currentUrl = $nextUrl;
         }
 
@@ -767,68 +742,6 @@ final class TrawlProxy extends ProxyAbstract
         return $destination;
     }
 
-    /**
-     * @return list<string>
-     */
-    private function buildCurlHeaders(mixed $headers): array
-    {
-        if (is_array($headers) === false) {
-            return [];
-        }
-
-        $curlHeaders = [];
-        foreach ($headers as $key => $value) {
-            $valueStr = self::toString($value);
-            if ($valueStr === '') {
-                continue;
-            }
-            $valueStr = $this->sanitizeHeaderValue($valueStr);
-            if (is_string($key) === true) {
-                if ($key !== '' && $this->isValidHeaderName($key) === true) {
-                    $curlHeaders[] = $key . ': ' . $valueStr;
-                }
-            } else {
-                if (str_contains($valueStr, ':') === false) {
-                    continue;
-                }
-                $parts = explode(':', $valueStr, 2);
-                $name = trim($parts[0]);
-                if ($this->isValidHeaderName($name) === true) {
-                    $curlHeaders[] = $name . ': ' . trim($parts[1]);
-                }
-            }
-        }
-
-        return $curlHeaders;
-    }
-
-    private function buildCookieHeader(mixed $cookies, string $host): string
-    {
-        if (is_array($cookies) === false || $host === '') {
-            return '';
-        }
-
-        $host = strtolower($host);
-        $pairs = [];
-        foreach ($cookies as $cookie) {
-            if (is_array($cookie) === false) {
-                continue;
-            }
-            $name = self::toString($cookie['name'] ?? '');
-            $value = self::toString($cookie['value'] ?? '');
-            if ($name === '') {
-                continue;
-            }
-            $domain = strtolower(ltrim(self::toString($cookie['domain'] ?? ''), '.'));
-            if ($domain !== '' && $host !== $domain && str_ends_with($host, '.' . $domain) === false) {
-                continue;
-            }
-            $pairs[] = $name . '=' . $value;
-        }
-
-        return implode('; ', $pairs);
-    }
-
     private function mimeFromUrl(string $url): string
     {
         $urlPath = parse_url($url, PHP_URL_PATH);
@@ -910,7 +823,7 @@ final class TrawlProxy extends ProxyAbstract
             throwClientException('Trawl accepts at most 200 cookies per request');
         }
 
-        $defaultDomain = (string) (parse_url($url, PHP_URL_HOST) ?? '');
+        $defaultDomain = self::toString(parse_url($url, PHP_URL_HOST));
         $chars = 0;
         $normalized = [];
 
@@ -982,16 +895,6 @@ final class TrawlProxy extends ProxyAbstract
         return preg_match(self::SESSION_ID_PATTERN, $id) === 1;
     }
 
-    private function isValidHeaderName(string $name): bool
-    {
-        return preg_match('/^[!#$%&\'*+.^_`|~0-9a-z-]+$/i', $name) === 1;
-    }
-
-    private function sanitizeHeaderValue(string $value): string
-    {
-        return preg_replace('/[\x00\r\n]/', '', $value) ?? '';
-    }
-
     /**
      * Effective decoded-body limit in bytes. HTTP_MAX_FILESIZE is expressed in MiB,
      * the same convention getContents() uses ((int) $value * 2 ** 20). A per-request
@@ -1017,8 +920,8 @@ final class TrawlProxy extends ProxyAbstract
      * DECODED bytes (CURLOPT_ENCODING='' decodes transparently) and aborts as soon
      * as the limit is crossed, so a decompression bomb cannot balloon in memory.
      * MAXFILESIZE_LARGE + XFERINFOFUNCTION add a cheap pre-decode exit. The header
-     * callback resets the buffer on each HTTP status line so only the current
-     * response body is kept across redirects.
+     * callback resets the buffer on each HTTP status line so only the final response
+     * body is kept across redirects.
      */
     private function installBodyLimit(\CurlHandle $ch, ?int $limit, string &$buffer, bool &$tripped, string &$headers): void
     {

@@ -45,7 +45,7 @@ final class DirectProxy extends ProxyAbstract
      */
     protected function fetchHtml(string $url, array $options): string
     {
-        $headers = $this->normalizeHeaders($options['headers'] ?? []);
+        $headers = self::mergedCookieHeaders($options['headers'] ?? [], $options['cookies'] ?? [], $url);
 
         try {
             return getContents($url, $headers, $this->curlOptions($options));
@@ -70,6 +70,7 @@ final class DirectProxy extends ProxyAbstract
     {
         $maxSize = self::toInt($options['max_size'] ?? 0, 0);
         $curlOptions = $this->curlOptions($options);
+        $headers = self::mergedCookieHeaders($options['headers'] ?? [], $options['cookies'] ?? [], $url);
 
         if ($maxSize > 0) {
             $curlOptions[CURLOPT_MAXFILESIZE] = $maxSize;
@@ -79,7 +80,7 @@ final class DirectProxy extends ProxyAbstract
             };
         }
 
-        $response = getContents($url, [], $curlOptions, true);
+        $response = getContents($url, $headers, $curlOptions, true);
         $body = $response->getBody();
 
         if ($body === '') {
@@ -122,50 +123,5 @@ final class DirectProxy extends ProxyAbstract
         }
 
         return [];
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function normalizeHeaders(mixed $rawHeaders): array
-    {
-        if (is_array($rawHeaders) === false) {
-            return [];
-        }
-
-        $headers = [];
-        foreach ($rawHeaders as $key => $value) {
-            if (is_string($value) === false) {
-                continue;
-            }
-            $value = $this->sanitizeHeaderValue($value);
-
-            if (is_string($key) === true) {
-                if ($this->isValidHeaderName($key) === true) {
-                    $headers[] = $key . ': ' . $value;
-                }
-            } else {
-                if (str_contains($value, ':') === false) {
-                    continue;
-                }
-                $parts = explode(':', $value, 2);
-                $name = trim($parts[0]);
-                if ($this->isValidHeaderName($name) === true) {
-                    $headers[] = $name . ': ' . trim($parts[1]);
-                }
-            }
-        }
-
-        return $headers;
-    }
-
-    private function isValidHeaderName(string $name): bool
-    {
-        return preg_match('/^[!#$%&\'*+.^_`|~0-9a-z-]+$/i', $name) === 1;
-    }
-
-    private function sanitizeHeaderValue(string $value): string
-    {
-        return preg_replace('/[\x00\r\n]/', '', $value) ?? '';
     }
 }

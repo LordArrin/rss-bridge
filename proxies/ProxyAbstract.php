@@ -16,6 +16,7 @@ use RSSBridge\Logger\Logger;
  * - Unified logging interface
  * - Response validation hooks
  * - Safe scalar coercion helpers for mixed config/option values
+ * - Header normalization and cookie-channel merging (options 'cookies' + Cookie headers)
  */
 abstract class ProxyAbstract implements ProxyInterface
 {
@@ -115,6 +116,200 @@ abstract class ProxyAbstract implements ProxyInterface
             return filter_var($lower, FILTER_VALIDATE_BOOLEAN);
         }
         return $default;
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected static function normalizeHeaders(mixed $rawHeaders): array
+    {
+        if (is_array($rawHeaders) === false) {
+            return [];
+        }
+
+        $headers = [];
+        foreach ($rawHeaders as $key => $value) {
+            if (is_string($value) === false) {
+                continue;
+            }
+            $value = self::sanitizeHeaderValue($value);
+
+            if (is_string($key) === true) {
+                if (self::isValidHeaderName($key) === true) {
+                    $headers[] = $key . ': ' . $value;
+                }
+            } else {
+                if (str_contains($value, ':') === false) {
+                    continue;
+                }
+                $parts = explode(':', $value, 2);
+                $name = trim($parts[0]);
+                if (self::isValidHeaderName($name) === true) {
+                    $headers[] = $name . ': ' . trim($parts[1]);
+                }
+            }
+        }
+
+        return $headers;
+    }
+
+    private static function isValidHeaderName(string $name): bool
+    {
+        return preg_match('/^[!#$%&\'*+.^_`|~0-9a-z-]+$/i', $name) === 1;
+    }
+
+    private static function sanitizeHeaderValue(string $value): string
+    {
+        return preg_replace('/[\x00\r\n]/', '', $value) ?? '';
+    }
+
+    private static function cookieDomainMatches(string $domain, string $host): bool
+    {
+        $domain = strtolower(ltrim($domain, '.'));
+        if ($domain === '') {
+            return true;
+        }
+        $host = strtolower($host);
+
+        return $host === $domain || str_ends_with($host, '.' . $domain) === true;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private static function cookiePairsFromHeaders(mixed $rawHeaders): array
+    {
+        if (is_array($rawHeaders) === false) {
+            return [];
+        }
+
+        $pairs = [];
+        foreach ($rawHeaders as $key => $value) {
+            if (is_string($value) === false) {
+                continue;
+            }
+            $value = self::sanitizeHeaderValue($value);
+
+            if (is_string($key) === true) {
+                if (strtolower(trim($key)) !== 'cookie') {
+                    continue;
+                }
+                $cookieValue = $value;
+            } else {
+                $parts = explode(':', $value, 2);
+                if (count($parts) !== 2 || strtolower(trim($parts[0])) !== 'cookie') {
+                    continue;
+                }
+                $cookieValue = $parts[1];
+            }
+
+            foreach (explode(';', $cookieValue) as $segment) {
+                $segment = trim($segment);
+                if ($segment === '') {
+                    continue;
+                }
+                $eq = strpos($segment, '=');
+                if ($eq === false) {
+                    continue;
+                }
+                $name = trim(substr($segment, 0, $eq));
+                $pairValue = trim(substr($segment, $eq + 1));
+                if ($name === '') {
+                    continue;
+                }
+                $pairs[$name] = $pairValue;
+            }
+        }
+
+        return $pairs;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private static function cookiePairsForUrl(mixed $cookies, mixed $rawHeaders, string $url): array
+    {
+        $pairs = self::cookiePairsFromHeaders($rawHeaders);
+
+        if (is_array($cookies) === true) {
+            $host = self::toString(parse_url($url, PHP_URL_HOST));
+            foreach ($cookies as $cookie) {
+                if (is_array($cookie) === false) {
+                    continue;
+                }
+                $name = self::toString($cookie['name'] ?? '');
+                if ($name === '') {
+                    continue;
+                }
+                $domain = self::toString($cookie['domain'] ?? '');
+                if ($domain !== '' && self::cookieDomainMatches($domain, $host) === false) {
+                    continue;
+                }
+                $pairs[$name] = self::sanitizeHeaderValue(self::toString($cookie['value'] ?? ''));
+            }
+        }
+
+        return $pairs;
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected static function mergedCookieHeaders(mixed $rawHeaders, mixed $cookies, string $url): array
+    {
+        $headers = [];
+        foreach (self::normalizeHeaders($rawHeaders) as $header) {
+            $parts = explode(':', $header, 2);
+            if (strtolower(trim($parts[0])) === 'cookie') {
+                continue;
+            }
+            $headers[] = $header;
+        }
+
+        $pairs = self::cookiePairsForUrl($cookies, $rawHeaders, $url);
+        if ($pairs !== []) {
+            $segments = [];
+            foreach ($pairs as $name => $value) {
+                $segments[] = $name . '=' . $value;
+            }
+            $headers[] = 'Cookie: ' . implode('; ', $segments);
+        }
+
+        return $headers;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    protected static function mergedCookies(mixed $cookies, mixed $rawHeaders, string $url): array
+    {
+        $merged = [];
+        $names = [];
+
+        if (is_array($cookies) === true) {
+            foreach ($cookies as $cookie) {
+                if (is_array($cookie) === false) {
+                    continue;
+                }
+                /** @var array<string, mixed> $cookie */
+                $name = self::toString($cookie['name'] ?? '');
+                if ($name === '') {
+                    continue;
+                }
+                $merged[] = $cookie;
+                $names[$name] = true;
+            }
+        }
+
+        $host = self::toString(parse_url($url, PHP_URL_HOST));
+        foreach (self::cookiePairsFromHeaders($rawHeaders) as $name => $value) {
+            if (isset($names[$name]) === true) {
+                continue;
+            }
+            $merged[] = ['name' => $name, 'value' => $value, 'domain' => $host, 'path' => '/'];
+        }
+
+        return $merged;
     }
 
     /**
@@ -323,7 +518,7 @@ abstract class ProxyAbstract implements ProxyInterface
     /**
      * Validates that a cached value is a proper binary payload.
      *
-     * @param mixed $value The cached value to validate
+     * @param mixed $value The value to validate
      * @return bool True if the value is a valid ['body' => string, 'type' => string] array
      */
     protected function isValidBinaryPayload(mixed $value): bool

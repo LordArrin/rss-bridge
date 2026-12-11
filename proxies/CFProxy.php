@@ -162,7 +162,7 @@ final class CFProxy extends ProxyAbstract
      */
     protected function fetchHtml(string $url, array $options): string
     {
-        $headers = $this->normalizeHeaders($options['headers'] ?? []);
+        $headers = self::mergedCookieHeaders($options['headers'] ?? [], $options['cookies'] ?? [], $url);
 
         try {
             return getContents($url, $headers, $this->proxyCurlOptions($options));
@@ -186,6 +186,7 @@ final class CFProxy extends ProxyAbstract
         $budget = min(max(1, self::toInt($this->config['budget_seconds'] ?? self::MAX_BUDGET_SECONDS, self::MAX_BUDGET_SECONDS)), self::MAX_BUDGET_SECONDS);
         $deadline = microtime(true) + $budget;
         $lastException = null;
+        $headers = self::mergedCookieHeaders($options['headers'] ?? [], $options['cookies'] ?? [], $url);
 
         for ($attempt = 1; $attempt <= $maxRetries; $attempt++) {
             $remaining = $deadline - microtime(true);
@@ -209,7 +210,7 @@ final class CFProxy extends ProxyAbstract
 
             try {
                 $proxyOptions = $this->applySizeLimit($this->proxyCurlOptions($options, $remaining), $maxSize);
-                $response = getContents($url, [], $proxyOptions, true);
+                $response = getContents($url, $headers, $proxyOptions, true);
                 return $this->buildBinaryPayload($response, $url, $maxSize);
             } catch (\Throwable $e) {
                 $lastException = $e;
@@ -231,7 +232,7 @@ final class CFProxy extends ProxyAbstract
         if ($this->fallbackDirect === true && $lastException !== null && $this->shouldFallbackToDirect($lastException) === true) {
             $this->log('warning', sprintf('CFProxy proxy attempts failed for %s, falling back to direct connection', $url));
             $directOptions = $this->applySizeLimit($this->baseCurlOptions($options), $maxSize);
-            $response = getContents($url, [], $directOptions, true);
+            $response = getContents($url, $headers, $directOptions, true);
             return $this->buildBinaryPayload($response, $url, $maxSize);
         }
 
@@ -326,15 +327,12 @@ final class CFProxy extends ProxyAbstract
         if (str_contains($message, 'no time left within the request deadline') === true) {
             return false;
         }
-
         if (str_contains($message, 'SSRF') === true) {
             return false;
         }
-
         if (str_contains($message, 'Media size limit exceeded') === true) {
             return false;
         }
-
         if (str_contains($lower, 'empty binary response') === true) {
             return true;
         }
@@ -416,51 +414,6 @@ final class CFProxy extends ProxyAbstract
         }
 
         return $curlOptions;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function normalizeHeaders(mixed $rawHeaders): array
-    {
-        if (is_array($rawHeaders) === false) {
-            return [];
-        }
-
-        $headers = [];
-        foreach ($rawHeaders as $key => $value) {
-            if (is_string($value) === false) {
-                continue;
-            }
-            $value = $this->sanitizeHeaderValue($value);
-
-            if (is_string($key) === true) {
-                if ($this->isValidHeaderName($key) === true) {
-                    $headers[] = $key . ': ' . $value;
-                }
-            } else {
-                if (str_contains($value, ':') === false) {
-                    continue;
-                }
-                $parts = explode(':', $value, 2);
-                $name = trim($parts[0]);
-                if ($this->isValidHeaderName($name) === true) {
-                    $headers[] = $name . ': ' . trim($parts[1]);
-                }
-            }
-        }
-
-        return $headers;
-    }
-
-    private function isValidHeaderName(string $name): bool
-    {
-        return preg_match('/^[!#$%&\'*+.^_`|~0-9a-z-]+$/i', $name) === 1;
-    }
-
-    private function sanitizeHeaderValue(string $value): string
-    {
-        return preg_replace('/[\x00\r\n]/', '', $value) ?? '';
     }
 
     private function maskProxyUrl(string $url): string
