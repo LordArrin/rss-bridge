@@ -93,10 +93,6 @@ final class FlickrBridge extends BridgeAbstract
     {
         switch ($this->queriedContext) {
             case 'Explore':
-                $filter = 'photo-lite-models';
-                $html = getContents($this->getURI());
-                break;
-
             case 'By keyword':
                 $filter = 'photo-lite-models';
                 $html = getContents($this->getURI());
@@ -199,7 +195,7 @@ final class FlickrBridge extends BridgeAbstract
             case 'Explore':
                 return 'Explore - ' . self::NAME;
             case 'By keyword':
-                return (string)$this->getInput('q') . ' - keyword - ' . self::NAME;
+                return $this->getInput('q') . ' - keyword - ' . self::NAME;
             case 'By username':
                 if ($this->getInput('content') === 'faves') {
                     return $this->username . ' - favorites - ' . self::NAME;

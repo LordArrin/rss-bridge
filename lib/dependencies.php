@@ -29,49 +29,31 @@ $container = new Container();
 
 // === Actions ===
 
-$container[ConnectivityAction::class] = function ($c) {
-    return new ConnectivityAction($c['bridge_factory'], $c['safe_bridge_loader']);
-};
+$container[ConnectivityAction::class] = (fn($c): \RSSBridge\Actions\ConnectivityAction => new ConnectivityAction($c['bridge_factory'], $c['safe_bridge_loader']));
 
-$container[DisplayAction::class] = function ($c) {
-    return new DisplayAction($c['cache'], $c['logger'], $c['bridge_factory'], $c['safe_bridge_loader']);
-};
+$container[DisplayAction::class] = (fn($c): \RSSBridge\Actions\DisplayAction => new DisplayAction($c['cache'], $c['logger'], $c['bridge_factory'], $c['safe_bridge_loader']));
 
-$container[FrontpageAction::class] = function ($c) {
-    return new FrontpageAction(
-        $c['bridge_factory'],
-        $c['safe_bridge_loader'],
-        $c['bridge_metadata_cache']
-    );
-};
+$container[FrontpageAction::class] = (fn($c): \RSSBridge\Actions\FrontpageAction => new FrontpageAction(
+    $c['bridge_factory'],
+    $c['safe_bridge_loader'],
+    $c['bridge_metadata_cache']
+));
 
-$container[HealthAction::class] = function ($c) {
-    return new HealthAction($c['safe_bridge_loader'], $c['cache'], $c['bridge_metadata_cache']);
-};
+$container[HealthAction::class] = (fn($c): \RSSBridge\Actions\HealthAction => new HealthAction($c['safe_bridge_loader'], $c['cache'], $c['bridge_metadata_cache']));
 
-$container[ListAction::class] = function ($c) {
-    return new ListAction($c['bridge_factory'], $c['safe_bridge_loader']);
-};
+$container[ListAction::class] = (fn($c): \RSSBridge\Actions\ListAction => new ListAction($c['bridge_factory'], $c['safe_bridge_loader']));
 
 // === Core Services ===
 
-$container['bridge_factory'] = function ($c) {
-    return new BridgeFactory($c['cache'], $c['logger']);
-};
+$container['bridge_factory'] = (fn($c): \RSSBridge\BridgeFactory => new BridgeFactory($c['cache'], $c['logger']));
 
-$container['safe_bridge_loader'] = function ($c) {
-    return new SafeBridgeLoader($c['bridge_factory'], $c['logger'], $c['cache']);
-};
+$container['safe_bridge_loader'] = (fn($c): \RSSBridge\SafeBridgeLoader => new SafeBridgeLoader($c['bridge_factory'], $c['logger'], $c['cache']));
 
-$container['http_client'] = function () {
-    return new CurlHttpClient();
-};
+$container['http_client'] = (fn(): \RSSBridge\Http\CurlHttpClient => new CurlHttpClient());
 
-$container['cache_factory'] = function ($c) {
-    return new CacheFactory($c['logger']);
-};
+$container['cache_factory'] = (fn($c): \RSSBridge\Caches\CacheFactory => new CacheFactory($c['logger']));
 
-$container['logger'] = function () {
+$container['logger'] = function (): \RSSBridge\Logger\SimpleLogger {
     $logger = new SimpleLogger('rssbridge');
 
     $appEnv = getenv('APP_ENV');
@@ -101,39 +83,25 @@ $container['cache'] = function ($c) {
     return $cacheFactory->create(null);
 };
 
-$container['bridge_metadata_cache'] = function ($c) {
-    return new BridgeMetadataCache(
-        $c['cache'],
-        [
-            __DIR__ . '/../bridges-v2',
-        ]
-    );
-};
+$container['bridge_metadata_cache'] = (fn($c): \RSSBridge\BridgeMetadataCache => new BridgeMetadataCache(
+    $c['cache'],
+    [
+        __DIR__ . '/../bridges-v2',
+    ]
+));
 
 // === Middlewares ===
 
-$container[BasicAuthMiddleware::class] = function () {
-    return new BasicAuthMiddleware();
-};
+$container[BasicAuthMiddleware::class] = (fn(): \RSSBridge\Middlewares\BasicAuthMiddleware => new BasicAuthMiddleware());
 
-$container[CacheMiddleware::class] = function ($c) {
-    return new CacheMiddleware($c['cache']);
-};
+$container[CacheMiddleware::class] = (fn($c): \RSSBridge\Middlewares\CacheMiddleware => new CacheMiddleware($c['cache']));
 
-$container[ExceptionMiddleware::class] = function ($c) {
-    return new ExceptionMiddleware($c['logger']);
-};
+$container[ExceptionMiddleware::class] = (fn($c): \RSSBridge\Middlewares\ExceptionMiddleware => new ExceptionMiddleware($c['logger']));
 
-$container[MaintenanceMiddleware::class] = function () {
-    return new MaintenanceMiddleware();
-};
+$container[MaintenanceMiddleware::class] = (fn(): \RSSBridge\Middlewares\MaintenanceMiddleware => new MaintenanceMiddleware());
 
-$container[SecurityMiddleware::class] = function () {
-    return new SecurityMiddleware();
-};
+$container[SecurityMiddleware::class] = (fn(): \RSSBridge\Middlewares\SecurityMiddleware => new SecurityMiddleware());
 
-$container[TokenAuthenticationMiddleware::class] = function () {
-    return new TokenAuthenticationMiddleware();
-};
+$container[TokenAuthenticationMiddleware::class] = (fn(): \RSSBridge\Middlewares\TokenAuthenticationMiddleware => new TokenAuthenticationMiddleware());
 
 return $container;

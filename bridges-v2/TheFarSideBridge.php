@@ -83,7 +83,7 @@ final class TheFarSideBridge extends BridgeAbstract
             'title' => $title,
             'timestamp' => $timestamp,
             'content' => $content,
-            'uid' => md5($title . (string) $timestamp),
+            'uid' => md5($title . $timestamp),
         ];
     }
 
@@ -95,8 +95,6 @@ final class TheFarSideBridge extends BridgeAbstract
             throwServerException('Failed to fetch ' . $url);
         }
 
-        $dom = parseHtmlDocument($html);
-
-        return $dom;
+        return parseHtmlDocument($html);
     }
 }

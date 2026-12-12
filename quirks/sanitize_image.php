@@ -175,7 +175,7 @@ function sanitize_image_available_memory(): int
     $candidates = [];
 
     // 1. PHP memory_limit headroom.
-    $limit = sanitize_image_parse_bytes((string) ini_get('memory_limit'));
+    $limit = sanitize_image_parse_bytes(ini_get('memory_limit'));
     if ($limit > 0) {
         $candidates[] = $limit - memory_get_usage(true);
     }
@@ -219,5 +219,5 @@ function sanitize_image_available_memory(): int
 function sanitize_image_placeholder(): string
 {
     // PHPStan strict rules require the second parameter ($strict) to be explicitly set.
-    return (string) base64_decode('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', true);
+    return base64_decode('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', true);
 }

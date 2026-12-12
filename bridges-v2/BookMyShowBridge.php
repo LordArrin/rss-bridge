@@ -140,8 +140,6 @@ final class BookMyShowBridge extends BridgeAbstract
         if (is_array($data) === false) {
             throwServerException('Failed to parse JSON response');
         }
-
-        $events = [];
         if ($category === self::MOVIES) {
             $events = $data['moviesData']['BookMyShow']['arrEvents'] ?? [];
         } else {

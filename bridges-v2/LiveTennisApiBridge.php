@@ -352,9 +352,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
         ];
 
         $timestamp = self::parseInstant($startTime);
-        if ($timestamp === null) {
-            $timestamp = self::parseInstant($eventDate);
-        }
+        $timestamp ??= self::parseInstant($eventDate);
         if ($timestamp !== null) {
             $item['timestamp'] = $timestamp;
         }
@@ -376,7 +374,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
         }
         $surface = self::text($match['surface'] ?? null);
         if ($surface !== '') {
-            $indoor = isset($match['indoor']) === true ? (bool) $match['indoor'] : false;
+            $indoor = isset($match['indoor']) === true && (bool) $match['indoor'];
             $rows['Surface'] = $surface . ($indoor === true ? ' (indoor)' : '');
         }
         $draw = self::text($match['draw'] ?? null);
@@ -403,7 +401,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
 
             $points = self::formatPoints($score);
             if ($points !== '') {
-                $isTiebreak = isset($score['is_tiebreak']) === true ? (bool) $score['is_tiebreak'] : false;
+                $isTiebreak = isset($score['is_tiebreak']) === true && (bool) $score['is_tiebreak'];
                 $rows[$isTiebreak === true ? 'Tiebreak' : 'Current game'] = $points;
             }
 
@@ -445,7 +443,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
         if ($score === null) {
             return false;
         }
-        $isTiebreak = isset($score['is_tiebreak']) === true ? (bool) $score['is_tiebreak'] : false;
+        $isTiebreak = isset($score['is_tiebreak']) === true && (bool) $score['is_tiebreak'];
         if ($isTiebreak === true) {
             return false;
         }

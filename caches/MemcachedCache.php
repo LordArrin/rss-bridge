@@ -309,10 +309,8 @@ final class MemcachedCache extends AbstractCache
         }
 
         if ($this->conn->set($cacheKey, $itemJson, $serverExpiresAt) === false) {
-            if ($chunkKeys !== []) {
-                foreach ($chunkKeys as $chunkKey) {
-                    $this->conn->delete($chunkKey);
-                }
+            foreach ($chunkKeys as $chunkKey) {
+                $this->conn->delete($chunkKey);
             }
             $this->logStoreFailure($cacheKey, strlen($itemJson));
             return;

@@ -79,11 +79,11 @@ final class RutubeBridge extends BridgeAbstract
         $s = $this->getInput('s');
 
         if ($c !== null) {
-            return self::URI . '/channel/' . (string) $c . '/videos/';
+            return self::URI . '/channel/' . $c . '/videos/';
         }
 
         if ($p !== null) {
-            return self::URI . '/plst/' . (string) $p . '/';
+            return self::URI . '/plst/' . $p . '/';
         }
 
         if ($s !== null && $s !== '') {

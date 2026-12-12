@@ -23,7 +23,6 @@ interface HttpClient
      *
      * @param string $url The URL to request
      * @param array<string, mixed> $config Optional configuration
-     * @return Response
      * @throws \HttpException
      */
     public function request(string $url, array $config = []): Response;
@@ -171,9 +170,6 @@ final class IpResolver
                     unset(self::$cache[$name]);
                 }
             }
-        }
-
-        if (count(self::$cache) > self::MAX_CACHE_ENTRIES) {
             uasort(self::$cache, static fn (array $a, array $b): int => $a['time'] <=> $b['time']);
             self::$cache = array_slice(self::$cache, -self::MAX_CACHE_ENTRIES, null, true);
         }
@@ -858,9 +854,7 @@ final class CurlHttpClient implements HttpClient
         }
 
         $ssrfCheck = $config['ssrf_check'] ?? null;
-        if ($ssrfCheck === null) {
-            $ssrfCheck = self::isSsrfCheckEnabled();
-        }
+        $ssrfCheck ??= self::isSsrfCheckEnabled();
 
         $callerOptions = self::normalizeCurlOptions($config['curl_options'] ?? []);
         $viaProxy = self::scalarToString($callerOptions[CURLOPT_PROXY] ?? '') !== '';
@@ -1073,7 +1067,7 @@ final class CurlHttpClient implements HttpClient
 
         /** @var array<string, list<string>> $responseHeaders */
         $responseHeaders = [];
-        $headerCallback = function ($ch, $rawHeader) use (&$responseHeaders) {
+        $headerCallback = function ($ch, $rawHeader) use (&$responseHeaders): int {
             $len = strlen($rawHeader);
             if ($rawHeader === "\r\n") {
                 return $len;
@@ -1098,7 +1092,7 @@ final class CurlHttpClient implements HttpClient
         // a rogue caller option cannot bypass the size limit.
         $bufferedBody = '';
         $limitTripped = false;
-        $writeCallback = function (\CurlHandle $ch, string $data) use (&$bufferedBody, &$limitTripped, $maxFilesize) {
+        $writeCallback = function (\CurlHandle $ch, string $data) use (&$bufferedBody, &$limitTripped, $maxFilesize): int {
             $bufferedBody .= $data;
             if ($maxFilesize !== null && strlen($bufferedBody) > $maxFilesize) {
                 $limitTripped = true;
@@ -1113,9 +1107,7 @@ final class CurlHttpClient implements HttpClient
         if ($maxFilesize !== null) {
             $curlOptions[CURLOPT_MAXFILESIZE] = $maxFilesize;
             $curlOptions[CURLOPT_NOPROGRESS] = false;
-            $curlOptions[CURLOPT_XFERINFOFUNCTION] = static function ($ch, $downloadSize, $downloaded, $uploadSize, $uploaded) use ($maxFilesize) {
-                return $downloaded > $maxFilesize ? 1 : 0;
-            };
+            $curlOptions[CURLOPT_XFERINFOFUNCTION] = (static fn($ch, $downloadSize, $downloaded, $uploadSize, $uploaded): int => $downloaded > $maxFilesize ? 1 : 0);
         }
         // Force transparent decoding so the write callback sees decoded bytes.
         $curlOptions[CURLOPT_ENCODING] = '';

@@ -47,9 +47,7 @@ final class NikonDownloadCenterBridge extends BridgeAbstract
             $desc = trim($linkNode->textContent ?? '');
             $href = $linkNode->getAttribute('href');
 
-            if ($productType === null) {
-                $productType = 'product';
-            }
+            $productType ??= 'product';
 
             if ($href === null || $href === '') {
                 continue;
@@ -90,8 +88,6 @@ final class NikonDownloadCenterBridge extends BridgeAbstract
             throwServerException('Failed to fetch ' . $url);
         }
 
-        $dom = parseHtmlDocument($html);
-
-        return $dom;
+        return parseHtmlDocument($html);
     }
 }

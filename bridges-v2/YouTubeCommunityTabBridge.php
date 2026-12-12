@@ -250,9 +250,7 @@ final class YouTubeCommunityTabBridge extends BridgeAbstract
 
     private function formatUrls(string $content, ?string $url): string
     {
-        if ($url === null) {
-            $url = $content;
-        }
+        $url ??= $content;
 
         if (str_starts_with($url, '/') === true) {
             $url = self::URI . $url;

@@ -139,7 +139,7 @@ final class WirecutterDealsBridge extends BridgeAbstract
 
         $imgLink = $deal->image->source ?? null;
         if ($imgLink !== null && $imgLink !== '') {
-            $imgUrl = self::IMAGE_BASE_URL . (string)$imgLink . self::IMAGE_PARAMS;
+            $imgUrl = self::IMAGE_BASE_URL . $imgLink . self::IMAGE_PARAMS;
             $content .= '<p><img src="' . e($imgUrl) . '" style="' . self::CSS['image'] . '" /></p>';
         }
 

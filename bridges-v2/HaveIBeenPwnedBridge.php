@@ -87,7 +87,7 @@ final class HaveIBeenPwnedBridge extends BridgeAbstract
 
             $item['dateAdded'] = $addedDateRaw;
             $item['breachDate'] = $breachDateRaw;
-            $item['uri'] = self::URI . '/breach/' . (string) ($breach['Name'] ?? '');
+            $item['uri'] = self::URI . '/breach/' . ($breach['Name'] ?? '');
 
             $description = (string) ($breach['Description'] ?? '');
             $item['content'] = '<p>' . $description . '</p>';

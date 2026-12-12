@@ -87,15 +87,13 @@ final class FeedParser
                 $rel = $this->getNodeAttr($link, 'rel');
                 if ($rel === 'alternate' || $rel === null || $rel === '') {
                     $href = $this->getNodeAttr($link, 'href');
-                    $feed['uri'] = $href !== null ? $href : '';
+                    $feed['uri'] = $href ?? '';
                     break;
                 }
             }
 
             $iconNode = $root->querySelector('icon');
-            if ($iconNode === null) {
-                $iconNode = $root->querySelector('logo');
-            }
+            $iconNode ??= $root->querySelector('logo');
             if ($iconNode !== null) {
                 $feed['icon'] = $this->getNodeText($iconNode);
             }
@@ -294,12 +292,8 @@ final class FeedParser
         $mediaCredit = $mediaCreditList->item(0);
 
         $authorNode = $feedItem->querySelector('author');
-        if ($authorNode === null) {
-            $authorNode = $dcCreator instanceof \Dom\Element ? $dcCreator : null;
-        }
-        if ($authorNode === null) {
-            $authorNode = $mediaCredit instanceof \Dom\Element ? $mediaCredit : null;
-        }
+        $authorNode ??= $dcCreator instanceof \Dom\Element ? $dcCreator : null;
+        $authorNode ??= $mediaCredit instanceof \Dom\Element ? $mediaCredit : null;
         if ($authorNode instanceof \Dom\Element) {
             $item['author'] = $this->getNodeText($authorNode);
         }
@@ -308,7 +302,7 @@ final class FeedParser
         $dcDate = $dcDateList->item(0);
 
         $pubDate = $feedItem->querySelector('pubDate');
-        $dateNode = $pubDate !== null ? $pubDate : ($dcDate instanceof \Dom\Element ? $dcDate : null);
+        $dateNode = $pubDate ?? ($dcDate instanceof \Dom\Element ? $dcDate : null);
         if ($dateNode instanceof \Dom\Element) {
             $timestamp = strtotime($this->getNodeText($dateNode));
             $item['timestamp'] = $timestamp !== false ? $timestamp : '';

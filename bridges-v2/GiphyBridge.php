@@ -166,7 +166,7 @@ final class GiphyBridge extends BridgeAbstract
                 continue;
             }
 
-            $this->getGiphyItems(array_values(array_filter($data, fn($v) => is_object($v))));
+            $this->getGiphyItems(array_values(array_filter($data, fn($v): bool => is_object($v))));
         }
 
         usort($this->items, function (array $a, array $b): int {

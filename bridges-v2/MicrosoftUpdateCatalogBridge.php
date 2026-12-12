@@ -101,7 +101,7 @@ final class MicrosoftUpdateCatalogBridge extends BridgeAbstract
             $this->items[] = [
                 'title' => $title,
                 'uri' => self::URI . 'ScopedView.aspx?updateid=' . $guid,
-                'content' => $this->buildContent($row, $classification, $timestamp, $guid, $files),
+                'content' => $this->buildContent($row, $classification, $guid, $files),
                 'timestamp' => $timestamp,
                 'uid' => $guid,
                 'categories' => $classification !== '' ? [$classification] : [],
@@ -219,7 +219,7 @@ final class MicrosoftUpdateCatalogBridge extends BridgeAbstract
     /**
      * @param list<array{url: string, name: string}> $files
      */
-    private function buildContent(\Dom\Element $row, string $classification, int $timestamp, string $guid, array $files): string
+    private function buildContent(\Dom\Element $row, string $classification, string $guid, array $files): string
     {
         $meta = [];
 

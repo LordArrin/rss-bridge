@@ -584,7 +584,7 @@ final class BoostyBridge extends BridgeAbstract
             foreach (['RUB', 'USD'] as $currency) {
                 $value = $currencyPrices[$currency] ?? null;
                 if (is_scalar($value) === true && (string) $value !== '') {
-                    return (string) $value . ' ' . $currency;
+                    return $value . ' ' . $currency;
                 }
             }
         }

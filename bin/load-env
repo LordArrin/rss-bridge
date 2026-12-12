@@ -71,9 +71,7 @@ $normalizationRules = [
     'PHP_OPCACHE_MEMORY'     => [
         'type' => 'memory',
         'fallback' => '256',
-        'canonicalize' => static function (int $bytes): string {
-            return (string)max(8, (int)round($bytes / 1048576));
-        },
+        'canonicalize' => static fn(int $bytes): string => (string)max(8, (int)round($bytes / 1048576)),
     ],
 
     // Memcached (server tuning, not client settings)
@@ -81,9 +79,7 @@ $normalizationRules = [
         'type' => 'memory',
         'fallback' => '512m',
         'containerCap' => 0.49,
-        'canonicalize' => static function (int $bytes): string {
-            return max(1, (int)round($bytes / 1048576)) . 'm';
-        },
+        'canonicalize' => static fn(int $bytes): string => max(1, (int)round($bytes / 1048576)) . 'm',
     ],
     'MEMCACHED_CONNECTIONS' => ['type' => 'int', 'fallback' => '1024', 'min' => 10,   'max' => 100000],
     'MEMCACHED_THREADS'     => ['type' => 'int', 'fallback' => '4',    'min' => 1,    'max' => 256],
@@ -477,8 +473,7 @@ function parseDuration(string $value): ?int
  */
 function parseBoolValue(string $value): ?bool
 {
-    $result = filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
-    return $result;
+    return filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
 }
 
 /**
@@ -934,9 +929,7 @@ function validateSystemMessages(string $value): ?string
             }
 
             $level = (isset($item['level']) === true && is_string($item['level']) === true) ? validateMessageLevel($item['level']) : 'info';
-            if ($level === null) {
-                $level = 'info';
-            }
+            $level ??= 'info';
 
             $entry = ['text' => $text, 'level' => $level];
 
@@ -1158,9 +1151,7 @@ function normalizeEnv(array &$env, array $rules): array
                 }
 
                 if ($parsed !== null && $parsed > 0 && isset($rule['containerCap']) === true) {
-                    if ($containerMb === null) {
-                        $containerMb = getContainerMemoryMb();
-                    }
+                    $containerMb ??= getContainerMemoryMb();
                     if ($containerMb !== null && $containerMb > 0) {
                         $maxSafeMb = (int)floor($containerMb * $rule['containerCap']);
                         $requestedMb = (int)round($parsed / 1048576);
@@ -1524,7 +1515,7 @@ foreach ($finalEnv as $key => $value) {
     if (preg_match('/^[A-Za-z0-9_]+$/', (string)$key) !== 1) {
         continue;
     }
-    if (atomicWrite(S6_ENV_DIR . '/' . $key, (string)$value . "\n") === false) {
+    if (atomicWrite(S6_ENV_DIR . '/' . $key, $value . "\n") === false) {
         exit(1);
     }
 }

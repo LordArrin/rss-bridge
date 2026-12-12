@@ -111,9 +111,7 @@ final class BastaBridge extends BridgeAbstract
         }
 
         $content = $dom->querySelector('.o-main-content.o-content');
-        if ($content === null) {
-            $content = $dom->querySelector('div.texte');
-        }
+        $content ??= $dom->querySelector('div.texte');
         if ($content === null) {
             return ['content' => '', 'author' => $author];
         }

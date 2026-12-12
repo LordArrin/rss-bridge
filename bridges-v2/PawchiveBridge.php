@@ -248,7 +248,6 @@ TXT,
     }
 
     /**
-     * @param mixed $url
      * @return array<string, string>|null
      */
     public function detectParameters(mixed $url): ?array

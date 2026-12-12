@@ -370,9 +370,7 @@ final class AO3Bridge extends BridgeAbstract
             return null;
         }
 
-        $newDom = parseHtmlDocument($html);
-
-        return $newDom;
+        return parseHtmlDocument($html);
     }
 
     private function resolveRelativeUrls(?\Dom\Element $container): void
@@ -402,7 +400,7 @@ final class AO3Bridge extends BridgeAbstract
 
     public function getName(): string
     {
-        $name = parent::getName() . ' ' . (string) $this->queriedContext;
+        $name = parent::getName() . ' ' . $this->queriedContext;
         if ($this->title !== null && $this->title !== '') {
             $name .= ' - ' . $this->title;
         }

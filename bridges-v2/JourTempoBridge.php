@@ -144,7 +144,7 @@ final class JourTempoBridge extends BridgeAbstract
 
     private function formatTimestamp(int $timestamp, string $pattern): string
     {
-        $date = (new \DateTimeImmutable('@' . (string) $timestamp))->setTimezone(new \DateTimeZone(self::TIMEZONE));
+        $date = (new \DateTimeImmutable('@' . $timestamp))->setTimezone(new \DateTimeZone(self::TIMEZONE));
         $formatter = new \IntlDateFormatter('fr_FR', \IntlDateFormatter::FULL, \IntlDateFormatter::NONE, self::TIMEZONE, null, $pattern);
         $formatted = $formatter->format($date);
 

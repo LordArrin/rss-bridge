@@ -30,11 +30,9 @@ final class NasaApodBridge extends FeedExpander
         $media = '';
         $hdurl = (string) ($apod['hdurl'] ?? '');
 
-        if ($hdurl === '') {
-        } else {
+        if ($hdurl !== '') {
             $imageUri = htmlspecialchars($hdurl, ENT_QUOTES, 'UTF-8');
             $imageAlt = htmlspecialchars((string) ($apod['alt'] ?? ''), ENT_QUOTES, 'UTF-8');
-
             $media = sprintf(
                 '<a href="%s"><img src="%s" alt="%s" /></a><br />',
                 $imageUri,

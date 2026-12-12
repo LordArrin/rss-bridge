@@ -390,9 +390,7 @@ final class TgWSProxy extends ProxyAbstract
         if ($limit !== null) {
             curl_setopt($ch, CURLOPT_MAXFILESIZE_LARGE, $limit);
             curl_setopt($ch, CURLOPT_NOPROGRESS, false);
-            curl_setopt($ch, CURLOPT_XFERINFOFUNCTION, static function ($ch, $downloadSize, $downloaded, $uploadSize, $uploaded) use ($limit): int {
-                return $downloaded > $limit ? 1 : 0;
-            });
+            curl_setopt($ch, CURLOPT_XFERINFOFUNCTION, static fn($ch, $downloadSize, $downloaded, $uploadSize, $uploaded): int => $downloaded > $limit ? 1 : 0);
         }
     }
 
@@ -418,9 +416,7 @@ final class TgWSProxy extends ProxyAbstract
         if ($maxSize > 0) {
             $curlOptions[CURLOPT_MAXFILESIZE] = $maxSize;
             $curlOptions[CURLOPT_NOPROGRESS] = false;
-            $curlOptions[CURLOPT_XFERINFOFUNCTION] = static function ($ch, $downloadSize, $downloaded, $uploadSize, $uploaded) use ($maxSize): int {
-                return $downloaded > $maxSize ? 1 : 0;
-            };
+            $curlOptions[CURLOPT_XFERINFOFUNCTION] = (static fn($ch, $downloadSize, $downloaded, $uploadSize, $uploaded): int => $downloaded > $maxSize ? 1 : 0);
         }
 
         $response = getContents($url, $requestHeaders, $curlOptions, true);
@@ -517,7 +513,7 @@ final class TgWSProxy extends ProxyAbstract
 
                 $execResult = curl_exec($ch);
 
-                $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 $curlError = curl_error($ch);
                 $curlErrno = curl_errno($ch);
 
@@ -776,7 +772,7 @@ final class TgWSProxy extends ProxyAbstract
 
                 $execResult = curl_exec($ch);
 
-                $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 $curlError = curl_error($ch);
                 $curlErrno = curl_errno($ch);
 

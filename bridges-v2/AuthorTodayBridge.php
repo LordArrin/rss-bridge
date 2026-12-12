@@ -245,9 +245,7 @@ final class AuthorTodayBridge extends BridgeAbstract
             throwServerException("Unable to load page: {$url}");
         }
 
-        $dom = parseHtmlDocument($html);
-
-        return $dom;
+        return parseHtmlDocument($html);
     }
 
     private function extractFeedTitle(\Dom\HTMLDocument $html): string

@@ -47,7 +47,7 @@ final class HonkaiImpact3rdBridge extends HoyoBase
 
     protected function getBannerUrl(array $jsonExt): string
     {
-        foreach ($jsonExt as $key => $value) {
+        foreach ($jsonExt as $value) {
             if (is_array($value) === true && isset($value[0]['url']) === true && $value[0]['url'] !== '') {
                 return (string) $value[0]['url'];
             }

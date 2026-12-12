@@ -256,7 +256,7 @@ final class FlareSolverrProxy extends ProxyAbstract
         $this->installBodyLimit($ch, $limit, $buffer, $tripped, $responseHeaders);
 
         $execResult = curl_exec($ch);
-        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $error = curl_error($ch);
         $curlErrno = curl_errno($ch);
 
@@ -573,11 +573,11 @@ final class FlareSolverrProxy extends ProxyAbstract
             curl_setopt($ch, CURLOPT_HTTPHEADER, $hopHeaders);
 
             $execResult = curl_exec($ch);
-            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
             $error = curl_error($ch);
             $curlErrno = curl_errno($ch);
             $contentType = curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
-            $effectiveUrl = (string) curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
+            $effectiveUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
 
             if ($tripped === true || $curlErrno === \CURLE_ABORTED_BY_CALLBACK || $curlErrno === \CURLE_FILESIZE_EXCEEDED) {
                 throwServerException(sprintf('Binary size limit exceeded (%d bytes) for %s', $limit ?? 0, $url));
@@ -824,9 +824,7 @@ final class FlareSolverrProxy extends ProxyAbstract
         if ($limit !== null) {
             curl_setopt($ch, CURLOPT_MAXFILESIZE_LARGE, $limit);
             curl_setopt($ch, CURLOPT_NOPROGRESS, false);
-            curl_setopt($ch, CURLOPT_XFERINFOFUNCTION, static function ($ch, $downloadSize, $downloaded, $uploadSize, $uploaded) use ($limit): int {
-                return $downloaded > $limit ? 1 : 0;
-            });
+            curl_setopt($ch, CURLOPT_XFERINFOFUNCTION, static fn($ch, $downloadSize, $downloaded, $uploadSize, $uploaded): int => $downloaded > $limit ? 1 : 0);
         }
     }
 
@@ -849,7 +847,7 @@ final class FlareSolverrProxy extends ProxyAbstract
         ]);
 
         $response = curl_exec($ch);
-        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
 
         if ($response === false || $httpCode !== 200) {
             throwServerException('FlareSolverr health probe failed (HTTP ' . $httpCode . ')');

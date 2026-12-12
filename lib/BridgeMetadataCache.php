@@ -346,9 +346,7 @@ final class BridgeMetadataCache
      */
     private function currentHash(): string
     {
-        if ($this->cachedHash === null) {
-            $this->cachedHash = $this->computeDirectoryHash();
-        }
+        $this->cachedHash ??= $this->computeDirectoryHash();
         return $this->cachedHash;
     }
 

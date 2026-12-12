@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "99665c007c2ca21f44c8136783ed3cc8",
+    "content-hash": "e431c6187c69cd644cb6ecee0e3a551c",
     "packages": [
         {
             "name": "busybee/urljoin",
@@ -450,12 +450,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/PHPCompatibility/PHPCompatibility.git",
-                "reference": "6cb554bd248207f14823706948d87aaa03488a65"
+                "reference": "58690801e3a173ab21040ce6bc013b889ee82312"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/PHPCompatibility/PHPCompatibility/zipball/6cb554bd248207f14823706948d87aaa03488a65",
-                "reference": "6cb554bd248207f14823706948d87aaa03488a65",
+                "url": "https://api.github.com/repos/PHPCompatibility/PHPCompatibility/zipball/58690801e3a173ab21040ce6bc013b889ee82312",
+                "reference": "58690801e3a173ab21040ce6bc013b889ee82312",
                 "shasum": ""
             },
             "require": {
@@ -533,7 +533,7 @@
                     "type": "thanks_dev"
                 }
             ],
-            "time": "2026-12-06T03:50:25+00:00"
+            "time": "2026-12-12T05:16:57+00:00"
         },
         {
             "name": "phpcsstandards/phpcsutils",
@@ -1313,6 +1313,64 @@
                 }
             ],
             "time": "2026-12-08T13:06:29+00:00"
+        },
+        {
+            "name": "rector/rector",
+            "version": "2.9.4",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/rectorphp/rector.git",
+                "reference": "7c28bf98472657d5ab645fcaeea680917727fd28"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/rectorphp/rector/zipball/7c28bf98472657d5ab645fcaeea680917727fd28",
+                "reference": "7c28bf98472657d5ab645fcaeea680917727fd28",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^7.4|^8.0",
+                "phpstan/phpstan": "^2.4"
+            },
+            "conflict": {
+                "rector/rector-doctrine": "*",
+                "rector/rector-downgrade-php": "*",
+                "rector/rector-pest": "*",
+                "rector/rector-phpunit": "*",
+                "rector/rector-symfony": "*"
+            },
+            "bin": [
+                "bin/rector"
+            ],
+            "type": "library",
+            "autoload": {
+                "files": [
+                    "bootstrap.php"
+                ]
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "description": "Instant Upgrade and Automated Refactoring of any PHP code",
+            "homepage": "https://getrector.com/",
+            "keywords": [
+                "automation",
+                "dev",
+                "migration",
+                "refactoring"
+            ],
+            "support": {
+                "issues": "https://github.com/rectorphp/rector/issues",
+                "source": "https://github.com/rectorphp/rector/tree/2.9.4"
+            },
+            "funding": [
+                {
+                    "url": "https://github.com/tomasvotruba",
+                    "type": "github"
+                }
+            ],
+            "time": "2026-12-07T22:25:11+00:00"
         },
         {
             "name": "sebastian/cli-parser",

@@ -58,17 +58,11 @@ function render(string $template, array $context = []): string
         $msgBody = $message['body'] ?? null;
         $body = is_string($msgBody) === true ? strip_tags($msgBody) : '';
 
-        switch ($level) {
-            case 'warning':
-                notify_warning($body, null, 'admin');
-                break;
-            case 'error':
-                notify_error($body, null, 'admin');
-                break;
-            default:
-                notify_info($body, null, 'admin');
-                break;
-        }
+        match ($level) {
+            'warning' => notify_warning($body, null, 'admin'),
+            'error' => notify_error($body, null, 'admin'),
+            default => notify_info($body, null, 'admin'),
+        };
     }
 
     // Admin-defined system messages from environment variables (unified notifications).

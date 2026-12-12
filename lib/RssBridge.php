@@ -60,9 +60,7 @@ final class RssBridge
         // attributes set by the action (e.g. the resolved cache TTL in
         // DisplayAction) are visible to middlewares like CacheMiddleware
         // when it decorates the response on the way back out.
-        return $this->processMiddlewares($middlewares, $request, function (Request $sharedRequest) use ($actionHandler): Response {
-            return $actionHandler($sharedRequest);
-        });
+        return $this->processMiddlewares($middlewares, $request, fn(Request $sharedRequest): Response => $actionHandler($sharedRequest));
     }
 
     /**

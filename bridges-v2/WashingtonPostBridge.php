@@ -76,7 +76,7 @@ final class WashingtonPostBridge extends BridgeAbstract
             throw new \Exception('Invalid JSON response from Washington Post API');
         }
 
-        $mains = array_filter($listJson['regions'][0]['items'], fn($item) => isset($item['items']) === true);
+        $mains = array_filter($listJson['regions'][0]['items'], fn($item): bool => isset($item['items']) === true);
         $list = [];
 
         foreach ($mains as $main) {

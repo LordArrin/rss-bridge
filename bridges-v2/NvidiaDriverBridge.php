@@ -197,12 +197,10 @@ final class NvidiaDriverBridge extends BridgeAbstract
             $html
         ) ?? $html;
 
-        $html = preg_replace(
+        return preg_replace(
             '/<li([^>]*)>/i',
             '<li$1 style="' . self::CSS['li'] . '">',
             $html
         ) ?? $html;
-
-        return $html;
     }
 }

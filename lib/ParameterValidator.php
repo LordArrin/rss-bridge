@@ -19,7 +19,7 @@ class ParameterValidator
 
         foreach ($input as $name => $value) {
             $registered = false;
-            foreach ($parameters as $contextName => $contextParameters) {
+            foreach ($parameters as $contextParameters) {
                 if (array_key_exists($name, $contextParameters) === false) {
                     continue;
                 }
@@ -71,7 +71,6 @@ class ParameterValidator
     /**
      * @param array<string, mixed> $input
      * @param array<string, array<string, mixed>> $parameters
-     * @return string|int|false|null
      */
     public function getQueriedContext(array $input, array $parameters): string|int|false|null
     {

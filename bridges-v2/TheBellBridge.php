@@ -53,7 +53,7 @@ final class TheBellBridge extends BridgeAbstract
         $category = $this->getInput('category');
         if ($category !== null && $category !== '') {
             // ИСПРАВЛЕНИЕ: Фильтруем null значения, так как array_flip требует int|string
-            $values = array_filter(self::PARAMETERS[0]['category']['values'], fn($v) => $v !== null);
+            $values = array_filter(self::PARAMETERS[0]['category']['values'], fn($v): bool => $v !== null);
             $labels = array_flip($values);
             $label = $labels[$category] ?? $category;
             return self::NAME . ' - ' . $label;
@@ -181,7 +181,6 @@ GQL;
     }
 
     /**
-     * @param mixed $url
      * @return array<string, string>|null
      */
     public function detectParameters(mixed $url): ?array
@@ -254,8 +253,6 @@ GQL;
             return '';
         }
 
-        $processed = str_replace(self::STORAGE_PATH, self::URI . self::STORAGE_PATH, $content);
-
-        return $processed;
+        return str_replace(self::STORAGE_PATH, self::URI . self::STORAGE_PATH, $content);
     }
 }

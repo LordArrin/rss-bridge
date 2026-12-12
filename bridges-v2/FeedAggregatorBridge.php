@@ -107,7 +107,7 @@ final class FeedAggregatorBridge extends BridgeAbstract
                         }
 
                         $originalId = $uri !== '' ? $uri : ($title . $content);
-                        $uid = md5($jsonUrl . '|' . (string) $originalId);
+                        $uid = md5($jsonUrl . '|' . $originalId);
 
                         $allItems[] = [
                             'title' => $title,

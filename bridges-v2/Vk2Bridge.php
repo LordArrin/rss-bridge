@@ -79,7 +79,6 @@ final class Vk2Bridge extends BridgeAbstract
     }
 
     /**
-     * @param mixed $url
      * @return array<string, string>|null
      */
     public function detectParameters(mixed $url): ?array
@@ -361,18 +360,10 @@ final class Vk2Bridge extends BridgeAbstract
         $dom = parseHtmlDocument($html);
 
         $articleBlock = $dom->querySelector('[id^="article_view_"]');
-        if ($articleBlock === null) {
-            $articleBlock = $dom->querySelector('.article_content');
-        }
-        if ($articleBlock === null) {
-            $articleBlock = $dom->querySelector('.article__content');
-        }
-        if ($articleBlock === null) {
-            $articleBlock = $dom->querySelector('[class*="article"]');
-        }
-        if ($articleBlock === null) {
-            $articleBlock = $dom->querySelector('article');
-        }
+        $articleBlock ??= $dom->querySelector('.article_content');
+        $articleBlock ??= $dom->querySelector('.article__content');
+        $articleBlock ??= $dom->querySelector('[class*="article"]');
+        $articleBlock ??= $dom->querySelector('article');
         if ($articleBlock === null) {
             return null;
         }
@@ -1166,7 +1157,7 @@ final class Vk2Bridge extends BridgeAbstract
         if ($images === []) {
             return '';
         }
-        usort($images, fn($a, $b) => ($b['width'] ?? 0) <=> ($a['width'] ?? 0));
+        usort($images, fn($a, $b): int => ($b['width'] ?? 0) <=> ($a['width'] ?? 0));
         $url = $images[0]['url'] ?? '';
         return $url !== '' ? "<p>{$this->image($url, 'Sticker')}</p>" : '';
     }
@@ -1288,9 +1279,7 @@ final class Vk2Bridge extends BridgeAbstract
         $originalLine = trim($lines[$meaningfulIndex]);
         $cleanLine = preg_replace('/\[([^\]|]+)\|([^\]]+)\]/u', '$2', $originalLine);
 
-        if ($cleanLine === null) {
-            $cleanLine = $originalLine;
-        }
+        $cleanLine ??= $originalLine;
 
         if (trim($cleanLine) === '') {
             return ['', $text];
@@ -1416,7 +1405,7 @@ final class Vk2Bridge extends BridgeAbstract
             if (is_int($id) === false) {
                 continue;
             }
-            $this->ownerNames[$id] = trim((string) ($profile['first_name'] ?? '') . ' ' . (string) ($profile['last_name'] ?? ''));
+            $this->ownerNames[$id] = trim(($profile['first_name'] ?? '') . ' ' . ($profile['last_name'] ?? ''));
             if ($id === $ownerId) {
                 $photo = $profile['photo_100'] ?? $profile['photo_50'] ?? null;
                 if (is_string($photo) === true && $photo !== '') {

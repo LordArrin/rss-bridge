@@ -395,7 +395,6 @@ abstract class ProxyAbstract implements ProxyInterface
     }
 
     /**
-     * @param string $url
      * @param array<string, mixed> $options
      * @return array{body: string, type: string}
      * @throws \RuntimeException If fetch fails and no stale data is available

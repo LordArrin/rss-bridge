@@ -186,7 +186,7 @@ final class GitHubPullRequestBridge extends BridgeAbstract
             '[@$1](https://github.com/$1)',
             $markdown
         );
-        $markdown = $result !== null ? $result : $markdown;
+        $markdown = $result ?? $markdown;
 
         // Convert #issue references to links
         $repoUrl = sprintf('%s%s/%s/issues', self::URI, rawurlencode($owner), rawurlencode($repo));
@@ -195,12 +195,12 @@ final class GitHubPullRequestBridge extends BridgeAbstract
             '[#$1](' . $repoUrl . '/$1)',
             $markdown
         );
-        $markdown = $result !== null ? $result : $markdown;
+        $markdown = $result ?? $markdown;
 
         // Remove emoji shortcodes (must start with letter/symbol, not digit)
         // Prevents stripping time-like sequences such as 05:02:49
         $result = preg_replace('/:[a-zA-Z_+\-][a-zA-Z0-9_+\-]*:/', '', $markdown);
-        $markdown = $result !== null ? $result : $markdown;
+        $markdown = $result ?? $markdown;
 
         $parsedown = new \Parsedown();
         $parsedown->setSafeMode(false);
@@ -262,7 +262,7 @@ final class GitHubPullRequestBridge extends BridgeAbstract
                 '<a href="$1" target="_blank" rel="noopener">$1</a>',
                 $part
             );
-            $result .= $linked !== null ? $linked : $part;
+            $result .= $linked ?? $part;
         }
 
         return $result;

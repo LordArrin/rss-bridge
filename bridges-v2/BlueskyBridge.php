@@ -733,7 +733,7 @@ final class BlueskyBridge extends BridgeAbstract
             $typeDesc = 'feed';
         }
 
-        $uri = e('https://bsky.app/profile/' . (string)($record['creator']['did'] ?? '') . $typeURL . $uriId);
+        $uri = e('https://bsky.app/profile/' . ($record['creator']['did'] ?? '') . $typeURL . $uriId);
 
         return <<<END
 <blockquote>
@@ -763,7 +763,7 @@ END;
 
         preg_match('/\/([^\/]+)$/', (string)($starterpackRecord['list'] ?? ''), $matches);
         $listId = $matches[1] ?? '';
-        $uri = e('https://bsky.app/starter-pack/' . (string)($record['creator']['did'] ?? '') . '/' . $listId);
+        $uri = e('https://bsky.app/starter-pack/' . ($record['creator']['did'] ?? '') . '/' . $listId);
 
         return <<<END
 <blockquote>

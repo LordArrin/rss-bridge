@@ -30,7 +30,7 @@ final class OglafBridge extends FeedExpander
     {
         $url = self::URI . 'feeds/rss/';
         $limitInput = $this->getInput('limit');
-        $limit = (int) ($limitInput !== null ? $limitInput : 10);
+        $limit = (int) ($limitInput ?? 10);
         $limit = min(20, $limit);
 
         $this->collectExpandableDatas($url, $limit);

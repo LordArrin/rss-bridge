@@ -176,9 +176,7 @@ final class TestFaktaBridge extends BridgeAbstract
 
         $result = preg_replace_callback(
             '/\b(' . implode('|', array_keys(self::SWEDISH_MONTHS)) . ')\b/',
-            function (array $matches): string {
-                return self::SWEDISH_MONTHS[$matches[0]] ?? $matches[0];
-            },
+            fn(array $matches): string => self::SWEDISH_MONTHS[$matches[0]] ?? $matches[0],
             $dateString
         );
 

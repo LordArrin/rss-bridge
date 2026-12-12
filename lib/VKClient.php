@@ -179,7 +179,7 @@ final class VKClient
         if ($user !== null && isset($user['id']) === true && is_int($user['id']) === true) {
             $ownerId = $user['id'];
             $icon = self::pickPhoto($user, ['photo_100', 'photo_50']);
-            $displayName = trim((string) ($user['first_name'] ?? '') . ' ' . (string) ($user['last_name'] ?? ''));
+            $displayName = trim(($user['first_name'] ?? '') . ' ' . ($user['last_name'] ?? ''));
             $this->cache->set($cacheKey, ['ownerId' => $ownerId, 'iconUrl' => $icon, 'name' => $displayName], self::OWNER_CACHE_TTL);
 
             return ['ownerId' => $ownerId, 'iconUrl' => $icon, 'name' => $displayName];

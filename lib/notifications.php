@@ -41,7 +41,7 @@
 declare(strict_types=1);
 
 // Internal storage for pending notifications.
-$GLOBALS['__notifications'] = $GLOBALS['__notifications'] ?? [];
+$GLOBALS['__notifications'] ??= [];
 
 /**
  * Return the list of valid notification types mapped to their CSS modifiers.

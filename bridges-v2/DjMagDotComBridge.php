@@ -70,7 +70,7 @@ final class DjMagDotComBridge extends BridgeAbstract
 
         $featuredItem = $dom->querySelector('div.attachment-before div.view-content');
         if ($featuredItem !== null) {
-            $item = $this->extractNewsItem($featuredItem, true);
+            $item = $this->extractNewsItem($featuredItem);
             if ($item !== null) {
                 $this->items[] = $item;
                 $limit--;
@@ -92,7 +92,7 @@ final class DjMagDotComBridge extends BridgeAbstract
                 continue;
             }
 
-            $item = $this->extractNewsItem($newsItem, false);
+            $item = $this->extractNewsItem($newsItem);
             if ($item !== null) {
                 $this->items[] = $item;
                 $limit--;
@@ -124,7 +124,7 @@ final class DjMagDotComBridge extends BridgeAbstract
     /**
      * @return array{title: string, uri: string, uid: string, content: string, timestamp: int|null, author: string|null, categories: list<string>}|null
      */
-    private function extractNewsItem(\Dom\Element $element, bool $isFeatured): ?array
+    private function extractNewsItem(\Dom\Element $element): ?array
     {
         $titleLink = $element->querySelector('h1 > a');
         if ($titleLink === null) {

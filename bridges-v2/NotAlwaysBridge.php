@@ -102,14 +102,12 @@ final class NotAlwaysBridge extends BridgeAbstract
             $content .= $storyContent->innerHTML;
         }
 
-        $item = [
+        return [
             'uri' => $href,
             'title' => $title,
             'content' => $content,
             'uid' => md5($href),
         ];
-
-        return $item;
     }
 
     private function limitImageSize(\Dom\Element $element): void

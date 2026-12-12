@@ -92,13 +92,11 @@ final class FrontpageAction implements ActionInterface
             );
         }
 
-        $response = new Response(render(__DIR__ . '/../templates/frontpage.html.php', [
+        return new Response(render(__DIR__ . '/../templates/frontpage.html.php', [
         'bridges'        => $body,
         'active_bridges' => $activeBridges,
         'total_bridges'  => count($bridgeClassNames),
         ]));
-
-        return $response;
     }
 
     /**
@@ -110,9 +108,7 @@ final class FrontpageAction implements ActionInterface
         string $shortClassName,
         ?string $token
     ): string {
-        $e = function ($s) {
-            return htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        };
+        $e = (fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
 
         $uri = $meta['uri'];
         $name = $meta['name'];

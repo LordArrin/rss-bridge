@@ -273,9 +273,7 @@ final class PanoramaBridge extends BridgeAbstract
     private function extractContent(\Dom\HTMLDocument $articleHTML, string $fallbackDescription): string
     {
         $contentElem = $articleHTML->querySelector('div[itemprop="articleBody"]');
-        if ($contentElem === null) {
-            $contentElem = $articleHTML->querySelector('.entry-contents');
-        }
+        $contentElem ??= $articleHTML->querySelector('.entry-contents');
 
         if ($contentElem !== null) {
             $junkSelectors = [

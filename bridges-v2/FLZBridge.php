@@ -202,7 +202,7 @@ final class FLZBridge extends BridgeAbstract
             throwServerException(sprintf('None of the %d selected flz.de feeds could be fetched', count($feeds)));
         }
 
-        usort($items, static fn($a, $b) => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
+        usort($items, static fn($a, $b): int => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
         $limit = (int) $this->getInput('limit');
         $items = array_slice($items, 0, $limit > 0 ? $limit : 50);
 
@@ -249,7 +249,7 @@ final class FLZBridge extends BridgeAbstract
         $segments = explode('/', trim($firstPath, '/'));
 
         return self::URI . implode('/', array_map(
-            static fn($segment) => rawurlencode(mb_strtolower($segment)),
+            static fn($segment): string => rawurlencode(mb_strtolower($segment)),
             $segments
         ));
     }
@@ -315,7 +315,7 @@ final class FLZBridge extends BridgeAbstract
      */
     private function checkedFields(array $fields): array
     {
-        return array_values(array_filter($fields, fn($field) => (bool) $this->getInput($field)));
+        return array_values(array_filter($fields, fn($field): bool => (bool) $this->getInput($field)));
     }
 
     /**
@@ -341,7 +341,7 @@ final class FLZBridge extends BridgeAbstract
 
     private function canonicalPlace(string $name): string
     {
-        $normalize = static fn(string $place) => mb_strtolower(str_replace('-', ' ', $place));
+        $normalize = static fn(string $place): string => mb_strtolower(str_replace('-', ' ', $place));
         $normalizedName = $normalize($name);
 
         foreach (self::PLACES as $places) {

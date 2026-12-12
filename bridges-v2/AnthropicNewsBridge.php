@@ -90,9 +90,7 @@ final class AnthropicNewsBridge extends BridgeAbstract
     private function extractContent(\Dom\Element $card): string
     {
         $paragraph = $card->querySelector('p[data-component="Body"]');
-        if ($paragraph === null) {
-            $paragraph = $card->querySelector('[class*="description"] p');
-        }
+        $paragraph ??= $card->querySelector('[class*="description"] p');
         if ($paragraph === null) {
             return '';
         }

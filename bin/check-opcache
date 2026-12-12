@@ -147,12 +147,8 @@ if ($status === false) {
 
     echo "OPcache status: Available\n\n";
 
-    $asInt = static function (mixed $value): int {
-        return is_int($value) === true ? $value : 0;
-    };
-    $asList = static function (mixed $value): array {
-        return is_array($value) === true ? $value : [];
-    };
+    $asInt = (static fn(mixed $value): int => is_int($value) === true ? $value : 0);
+    $asList = (static fn(mixed $value): array => is_array($value) === true ? $value : []);
 
     $mem = $status['memory_usage'] ?? null;
     if ($isPreloadOnly === false && is_array($mem) === true) {

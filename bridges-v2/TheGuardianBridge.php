@@ -64,9 +64,7 @@ final class TheGuardianBridge extends FeedExpander
         $content = '';
 
         $mainFigure = $articlePage->querySelector('div[data-gu-name="media"] figure');
-        if ($mainFigure === null) {
-            $mainFigure = $articlePage->querySelector('figure[id]');
-        }
+        $mainFigure ??= $articlePage->querySelector('figure[id]');
         if ($mainFigure !== null) {
             $content .= $this->extractImageFromFigure($mainFigure);
         }
@@ -156,9 +154,8 @@ final class TheGuardianBridge extends FeedExpander
 
         $html = preg_replace('/<em>\s*The Associated Press contributed reporting\s*<\/em>/i', '', $html) ?? $html;
         $html = preg_replace('/<p[^>]*>\s*<em>\s*The Associated Press contributed reporting\s*<\/em>\s*<\/p>/i', '', $html) ?? $html;
-        $html = str_ireplace('The Associated Press contributed reporting', '', $html);
 
-        return $html;
+        return str_ireplace('The Associated Press contributed reporting', '', $html);
     }
 
     private function removeJunkFromContent(string $content): string

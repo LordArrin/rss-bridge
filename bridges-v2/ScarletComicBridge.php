@@ -29,7 +29,7 @@ final class ScarletComicBridge extends FeedExpander
     {
         $url = self::URI . '/scarlet/feed';
         $limitInput = $this->getInput('limit');
-        $limit = (int) ($limitInput !== null ? $limitInput : 5);
+        $limit = (int) ($limitInput ?? 5);
         $limit = min(5, $limit);
 
         $this->collectExpandableDatas($url, $limit);

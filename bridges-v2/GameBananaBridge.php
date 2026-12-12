@@ -176,7 +176,7 @@ final class GameBananaBridge extends BridgeAbstract
             return [];
         }
 
-        return array_values(array_filter($data, fn($v) => is_array($v)));
+        return array_values(array_filter($data, fn($v): bool => is_array($v)));
     }
 
     /**
@@ -248,7 +248,7 @@ final class GameBananaBridge extends BridgeAbstract
         }
 
         $item['content'] = $content;
-        $item['uid'] = $url . $name . (string)($timestamp ?? '');
+        $item['uid'] = $url . $name . ($timestamp ?? '');
 
         return $item;
     }

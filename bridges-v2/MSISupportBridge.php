@@ -20,6 +20,7 @@ final class MSISupportBridge extends BridgeAbstract
                 'name' => 'Support page URL',
                 'type' => 'text',
                 'required' => true,
+                'exampleValue' => 'https://www.msi.com/Motherboard/MPG-Z790I-EDGE-WIFI/support#bios',
                 'title' => 'Full URL of the product support page on msi.com (hash fragments like #bios or #utility are supported)'
             ],
             'hide_download_button' => [
@@ -112,8 +113,8 @@ final class MSISupportBridge extends BridgeAbstract
             return null;
         }
 
-        $product = (string) array_pop($segments);
-        $category = (string) array_pop($segments);
+        $product = array_pop($segments);
+        $category = array_pop($segments);
 
         $subProduct = '';
         if (isset($parsedUrl['query']) === true && $parsedUrl['query'] !== '') {

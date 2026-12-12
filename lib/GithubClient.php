@@ -360,7 +360,7 @@ final class GithubClient
                 '<a href="$1" target="_blank" rel="noopener">$1</a>',
                 $part
             );
-            $result .= $linked !== null ? $linked : $part;
+            $result .= $linked ?? $part;
         }
 
         return $result;
@@ -385,7 +385,7 @@ final class GithubClient
             '[@$1](https://github.com/$1)',
             $markdown
         );
-        $markdown = $result !== null ? $result : $markdown;
+        $markdown = $result ?? $markdown;
 
         $repoUrl = sprintf('%s%s/%s/issues', self::URI, rawurlencode($owner), rawurlencode($repo));
         $result = preg_replace(
@@ -393,10 +393,10 @@ final class GithubClient
             '[#$1](' . $repoUrl . '/$1)',
             $markdown
         );
-        $markdown = $result !== null ? $result : $markdown;
+        $markdown = $result ?? $markdown;
 
         $result = preg_replace('/:[a-zA-Z_+\-][a-zA-Z0-9_+\-]*:/', '', $markdown);
-        $markdown = $result !== null ? $result : $markdown;
+        $markdown = $result ?? $markdown;
 
         $parsedown = new \Parsedown();
         $parsedown->setSafeMode(false);

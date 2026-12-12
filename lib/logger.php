@@ -104,7 +104,6 @@ final class LogFormatter
     {
         $context = $record['context'] ?? [];
         if (is_array($context) === true && isset($context['e']) === true && $context['e'] instanceof \Throwable) {
-            /** @var \Throwable $e */
             $e = $context['e'];
             unset($context['e']);
 

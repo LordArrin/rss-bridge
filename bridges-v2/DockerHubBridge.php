@@ -258,7 +258,7 @@ final class DockerHubBridge extends BridgeAbstract
             return (string) $this->getInput('repo');
         }
 
-        return (string) $this->getInput('user') . '/' . (string) $this->getInput('repo');
+        return $this->getInput('user') . '/' . $this->getInput('repo');
     }
 
     private function getNamespace(): string

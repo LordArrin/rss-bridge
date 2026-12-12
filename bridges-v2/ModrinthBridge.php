@@ -155,10 +155,10 @@ final class ModrinthBridge extends BridgeAbstract
             $dependenciesRaw = $entry->dependencies ?? [];
             $changelog = (string) ($entry->changelog ?? '');
 
-            $loaders = is_array($loadersRaw) === true ? array_values(array_filter($loadersRaw, fn($v) => is_string($v))) : [];
-            $gameVersions = is_array($gameVersionsRaw) === true ? array_values(array_filter($gameVersionsRaw, fn($v) => is_string($v))) : [];
-            $files = is_array($filesRaw) === true ? array_values(array_filter($filesRaw, fn($v) => is_object($v))) : [];
-            $dependencies = is_array($dependenciesRaw) === true ? array_values(array_filter($dependenciesRaw, fn($v) => is_object($v))) : [];
+            $loaders = is_array($loadersRaw) === true ? array_values(array_filter($loadersRaw, fn($v): bool => is_string($v))) : [];
+            $gameVersions = is_array($gameVersionsRaw) === true ? array_values(array_filter($gameVersionsRaw, fn($v): bool => is_string($v))) : [];
+            $files = is_array($filesRaw) === true ? array_values(array_filter($filesRaw, fn($v): bool => is_object($v))) : [];
+            $dependencies = is_array($dependenciesRaw) === true ? array_values(array_filter($dependenciesRaw, fn($v): bool => is_object($v))) : [];
 
             $content = $this->buildCompatibilityBlock($loaders, $gameVersions, $dependencies);
             $content .= $this->buildChangesBlock($changelog);
@@ -188,9 +188,7 @@ final class ModrinthBridge extends BridgeAbstract
         $html .= '<div style="' . self::CSS['block_title'] . '">Compatibility</div>';
 
         if (count($loaders) > 0) {
-            $loadersList = array_map(function (string $loader): string {
-                return htmlspecialchars($loader);
-            }, $loaders);
+            $loadersList = array_map(fn(string $loader): string => htmlspecialchars($loader), $loaders);
             $html .= '<div style="' . self::CSS['compat_item'] . '">';
             $html .= '<span style="' . self::CSS['compat_label'] . '">Loaders:</span> ';
             $html .= implode(', ', $loadersList);
@@ -198,9 +196,7 @@ final class ModrinthBridge extends BridgeAbstract
         }
 
         if (count($gameVersions) > 0) {
-            $versionsList = array_map(function (string $version): string {
-                return htmlspecialchars($version);
-            }, $gameVersions);
+            $versionsList = array_map(fn(string $version): string => htmlspecialchars($version), $gameVersions);
             $html .= '<div style="' . self::CSS['compat_item'] . '">';
             $html .= '<span style="' . self::CSS['compat_label'] . '">Game versions:</span> ';
             $html .= implode(', ', $versionsList);

@@ -493,7 +493,7 @@ final class DisplayAction implements ActionInterface
 
         $title = sprintf('Bridge returned error %s! (%s)', $e->getCode(), $uniqueIdentifier);
 
-        $item = [
+        return [
             'title' => $title,
             'uri' => Url::getCanonicalUrl(),
             'timestamp' => time(),
@@ -505,8 +505,6 @@ final class DisplayAction implements ActionInterface
                 'maintainer' => $bridge->getMaintainer(),
             ]),
         ];
-
-        return $item;
     }
 
     private function logBridgeError(string $bridgeName, int $code): int

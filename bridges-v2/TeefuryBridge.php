@@ -85,8 +85,6 @@ final class TeefuryBridge extends BridgeAbstract
             throwServerException('Failed to fetch ' . $url);
         }
 
-        $dom = parseHtmlDocument($html);
-
-        return $dom;
+        return parseHtmlDocument($html);
     }
 }

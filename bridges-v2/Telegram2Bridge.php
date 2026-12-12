@@ -262,9 +262,7 @@ CSS,
 
     private function getNormalizedUsername(): string
     {
-        if ($this->cachedNormalizedUsername === null) {
-            $this->cachedNormalizedUsername = ltrim(trim((string) ($this->getInput('username') ?? '')), '@');
-        }
+        $this->cachedNormalizedUsername ??= ltrim(trim((string) ($this->getInput('username') ?? '')), '@');
         return $this->cachedNormalizedUsername;
     }
 
@@ -433,7 +431,7 @@ CSS,
      */
     private function itemPlainText(array $item): string
     {
-        return trim((string) ($item['title'] ?? '') . ' ' . strip_tags((string) ($item['content'] ?? '')));
+        return trim(($item['title'] ?? '') . ' ' . strip_tags((string) ($item['content'] ?? '')));
     }
 
     private function fetchPage(string $url): ?\Dom\HTMLDocument
@@ -797,9 +795,7 @@ CSS,
         }
 
         $player = $messageDiv->querySelector(self::SELECTORS['VIDEO_PLAYER_LINK']);
-        if ($player === null) {
-            $player = $messageDiv->querySelector(self::SELECTORS['VIDEO_PLAYER_DIV']);
-        }
+        $player ??= $messageDiv->querySelector(self::SELECTORS['VIDEO_PLAYER_DIV']);
 
         $postHref = '';
         if ($player !== null) {
@@ -1132,9 +1128,7 @@ CSS,
 
         $html = preg_replace_callback(
             '/href\s*=\s*["\'](https?:\/\/[^"\']+)["\']/i',
-            function (array $m): string {
-                return sprintf('href="%s"', $this->stripTrackingParams($m[1]));
-            },
+            fn(array $m): string => sprintf('href="%s"', $this->stripTrackingParams($m[1])),
             $html
         ) ?? $html;
 
@@ -1262,9 +1256,7 @@ CSS,
             . self::TG_HOSTS
             . '\/[^"\'\s>]+)["\']/i';
 
-        $result = preg_replace_callback($re, function (array $m): string {
-            return sprintf('%s="%s"', $m[1], $this->urlToDataUri($m[2]));
-        }, $html);
+        $result = preg_replace_callback($re, fn(array $m): string => sprintf('%s="%s"', $m[1], $this->urlToDataUri($m[2])), $html);
 
         return $result ?? $html;
     }
@@ -1330,7 +1322,7 @@ CSS,
     private function hasExternalTelegramLinks(array $item): bool
     {
         $currentUsername = strtolower($this->getNormalizedUsername());
-        $content = (string) ($item['content'] ?? '') . ' ' . (string) ($item['title'] ?? '');
+        $content = ($item['content'] ?? '') . ' ' . ($item['title'] ?? '');
 
         $urlRe = '/(?:https?:\/\/)?(?:t\.me|telegram\.me)\/(?:s\/)?([a-zA-Z0-9_]{5,32})(?:\/\d+)?/i';
         $mentionRe = '/(?<![\w.])@([a-zA-Z0-9_]{5,32})\b/';

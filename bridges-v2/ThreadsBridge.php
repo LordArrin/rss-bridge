@@ -69,7 +69,7 @@ final class ThreadsBridge extends BridgeAbstract
     {
         $username = $this->getInput('u');
         if ($username !== null && $username !== '') {
-            return self::URI . '@' . (string)$username;
+            return self::URI . '@' . $username;
         }
 
         return parent::getURI();

@@ -177,7 +177,7 @@ EOD;
 
         if (isset($video->contentTags) === true && is_array($video->contentTags) === true) {
             foreach ($video->contentTags as $tag) {
-                $isLang = isset($tag->isLanguageTag) === true ? (bool)$tag->isLanguageTag : false;
+                $isLang = isset($tag->isLanguageTag) === true && (bool)$tag->isLanguageTag;
                 if ($isLang === false) {
                     if (isset($tag->localizedName) === true) {
                         $categories[] = (string)$tag->localizedName;
@@ -383,7 +383,7 @@ EOD;
     {
         $channel = $this->getInput('channel');
         if ($channel !== null && $channel !== '') {
-            return self::URI . (string)$channel;
+            return self::URI . $channel;
         }
 
         return parent::getURI();

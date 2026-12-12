@@ -149,9 +149,9 @@ final class SubstackProfileBridge extends BridgeAbstract
         if ($hideTags === false) {
             $tags = $element['postTags'] ?? [];
             if (is_array($tags) === true) {
-                $rawCategories = array_map(fn($tag) => (string) ($tag['name'] ?? ''), $tags);
+                $rawCategories = array_map(fn($tag): string => (string) ($tag['name'] ?? ''), $tags);
                 // Strict callback to satisfy PHPStan arrayFilter.strict rule
-                $filteredCategories = array_filter($rawCategories, fn($v) => is_string($v) === true && $v !== '');
+                $filteredCategories = array_filter($rawCategories, fn($v): bool => is_string($v) === true && $v !== '');
                 $item['categories'] = array_values($filteredCategories);
             }
         }

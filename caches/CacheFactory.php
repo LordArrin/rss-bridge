@@ -42,9 +42,7 @@ final class CacheFactory
 
     private function normalizeName(?string $name): string
     {
-        if ($name === null) {
-            $name = $this->getEnv('CACHE_TYPE', 'file');
-        }
+        $name ??= $this->getEnv('CACHE_TYPE', 'file');
 
         if (preg_match('/(.+)(?:\.php|Cache)$/i', $name, $matches) === 1) {
             $name = $matches[1];

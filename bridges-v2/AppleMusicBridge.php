@@ -180,7 +180,7 @@ final class AppleMusicBridge extends BridgeAbstract
             throwServerException('There is no artist with id "' . $artistId . '".');
         }
 
-        return array_values(array_filter($json->results, fn($item) => is_object($item)));
+        return array_values(array_filter($json->results, fn($item): bool => is_object($item)));
     }
 
     /**

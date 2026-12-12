@@ -120,7 +120,7 @@ final class JsonFormat extends FormatAbstract
             }
 
             if ($entry['id'] === null || $entry['id'] === '') {
-                $entry['id'] = hash('sha1', (string) $entryTitle . $entryContent);
+                $entry['id'] = hash('sha1', $entryTitle . $entryContent);
             }
 
             $items[] = $entry;

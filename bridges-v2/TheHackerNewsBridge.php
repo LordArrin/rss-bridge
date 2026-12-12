@@ -143,7 +143,7 @@ final class TheHackerNewsBridge extends BridgeAbstract
         $timestamp = time();
 
         $postmeta = $element->querySelector('.postmeta');
-        $searchRoot = $postmeta !== null ? $postmeta : $element;
+        $searchRoot = $postmeta ?? $element;
 
         $spans = $searchRoot->querySelectorAll('span.author');
 
@@ -220,9 +220,7 @@ final class TheHackerNewsBridge extends BridgeAbstract
             }
         }
 
-        $html = break_annoying_html_tags($articleBody->innerHTML);
-
-        return $html;
+        return break_annoying_html_tags($articleBody->innerHTML);
     }
 
     private function removeSvgPlaceholders(\Dom\Element $node): void
