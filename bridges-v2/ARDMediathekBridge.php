@@ -25,15 +25,15 @@ final class ARDMediathekBridge extends BridgeAbstract
         ],
     ];
 
-    private const API_DOMAIN = 'https://api.ardmediathek.de';
-    private const API_ENDPOINT = '/page-gateway/widgets/ard/asset/';
-    private const VIDEO_PATH = '/video/';
-    private const PAGESIZE = 29;
-    private const MAX_IMAGE_WIDTH = 2000;
-    private const IMAGE_WIDTH_PLACEHOLDER = '{width}';
-    private const SHOW_ID_PATTERN = '~(Y3JpZDov[^/]+)~';
+    private const string API_DOMAIN = 'https://api.ardmediathek.de';
+    private const string API_ENDPOINT = '/page-gateway/widgets/ard/asset/';
+    private const string VIDEO_PATH = '/video/';
+    private const int PAGESIZE = 29;
+    private const int MAX_IMAGE_WIDTH = 2000;
+    private const string IMAGE_WIDTH_PLACEHOLDER = '{width}';
+    private const string SHOW_ID_PATTERN = '~(Y3JpZDov[^/]+)~';
 
-    private const CSS = [
+    private const array CSS = [
         'image' => 'display: block; max-width: 500px; height: auto; margin: 10px 0;',
     ];
 
@@ -93,7 +93,7 @@ final class ARDMediathekBridge extends BridgeAbstract
                 try {
                     $date = new \DateTimeImmutable($broadcastedOn, $timezone);
                     $item['timestamp'] = $date->getTimestamp();
-                } catch (\Exception $e) {
+                } catch (\Exception) {
                 }
             }
 

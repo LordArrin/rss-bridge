@@ -15,9 +15,9 @@ final class TwitchBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 900;
 
-    private const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
-    private const GRAPHQL_ENDPOINT = 'https://gql.twitch.tv/gql';
-    private const MAX_LIMIT = 25;
+    private const string CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
+    private const string GRAPHQL_ENDPOINT = 'https://gql.twitch.tv/gql';
+    private const int MAX_LIMIT = 25;
 
     public const PARAMETERS = [
         '' => [
@@ -36,7 +36,7 @@ final class TwitchBridge extends BridgeAbstract
         ],
     ];
 
-    private const BROADCAST_TYPES_ALL = [
+    private const array BROADCAST_TYPES_ALL = [
         'ARCHIVE',
         'HIGHLIGHT',
         'UPLOAD',
@@ -44,7 +44,7 @@ final class TwitchBridge extends BridgeAbstract
         'PREMIERE_UPLOAD',
     ];
 
-    private const QUERY = <<<'EOD'
+    private const string QUERY = <<<'EOD'
 query VODList($channel: String!, $types: [BroadcastType!], $limit: Int!) {
   user(login: $channel) {
     displayName

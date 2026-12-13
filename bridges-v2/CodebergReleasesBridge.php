@@ -74,7 +74,7 @@ final class CodebergReleasesBridge extends BridgeAbstract
         $this->validateSlug($repo);
 
         $limit = (int) ($this->getInput('limit') ?? 5);
-        $limit = max(1, min(50, $limit));
+        $limit = clamp($limit, 1, 50);
 
         $includePrereleases = (string) $this->getInput('include_prereleases') !== '0';
         $downloadsMode = (string) $this->getInput('downloads_mode');

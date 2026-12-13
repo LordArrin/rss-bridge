@@ -71,7 +71,7 @@ final class RuStoreBridge extends BridgeAbstract
         }
 
         $this->items = array_map(
-            callback: fn(array $v): array => $this->buildItem($v),
+            callback: $this->buildItem(...),
             array: $versions,
         );
     }
@@ -140,7 +140,7 @@ final class RuStoreBridge extends BridgeAbstract
             if (($data['@type'] ?? null) === 'BreadcrumbList' && isset($data['itemListElement']) === true && is_array($data['itemListElement']) === true) {
                 $items = $data['itemListElement'];
                 if ($items !== []) {
-                    $last = $items[array_key_last($items)];
+                    $last = array_last($items);
                     if (is_array($last) === true && isset($last['name']) === true) {
                         return (string) $last['name'];
                     }
@@ -442,7 +442,7 @@ final class RuStoreBridge extends BridgeAbstract
     private function buildItem(array $version): array
     {
         try {
-            $timestamp = (new \DateTimeImmutable($version['date']))->getTimestamp();
+            $timestamp = new \DateTimeImmutable($version['date'])->getTimestamp();
         } catch (\Exception) {
             $ts = strtotime($version['date'] !== '' ? $version['date'] : 'now');
             if ($ts === false) {

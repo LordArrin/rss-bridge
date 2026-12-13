@@ -435,7 +435,7 @@ final class SteamAppNewsBridge extends BridgeAbstract
     {
         $fragment = parseHtmlFragment($html);
 
-        return $fragment !== null ? $fragment->querySelector('body') : null;
+        return $fragment?->querySelector('body');
     }
 
     private function dropJunk(\Dom\Element $body): void

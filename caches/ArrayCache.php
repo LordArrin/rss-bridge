@@ -83,7 +83,7 @@ final class ArrayCache extends AbstractCache
         foreach ($this->data as $key => $blob) {
             try {
                 $decoded = json_decode($blob, true, 512, \JSON_THROW_ON_ERROR);
-            } catch (\JsonException $e) {
+            } catch (\JsonException) {
                 unset($this->data[$key]);
                 continue;
             }
@@ -140,7 +140,7 @@ final class ArrayCache extends AbstractCache
 
         try {
             $this->data[$key] = $this->encode($value, $freshUntil);
-        } catch (\JsonException | \InvalidArgumentException $e) {
+        } catch (\JsonException | \InvalidArgumentException) {
             return;
         }
     }

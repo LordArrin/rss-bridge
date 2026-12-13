@@ -51,10 +51,10 @@ final class KitsuBridge extends BridgeAbstract
         ],
     ];
 
-    private const MAX_PAGE_SIZE = 20;
-    private const DEFAULT_PAGE_SIZE = 20;
+    private const int MAX_PAGE_SIZE = 20;
+    private const int DEFAULT_PAGE_SIZE = 20;
 
-    private const CSS = [
+    private const array CSS = [
         'image' => 'display: block; max-width: 500px; height: auto; margin: 10px 0;',
     ];
 

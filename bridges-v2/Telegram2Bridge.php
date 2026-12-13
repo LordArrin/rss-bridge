@@ -31,7 +31,7 @@ final class Telegram2Bridge extends BridgeAbstract
      * longer than the feed itself. Tying this to CACHE_TIMEOUT caused every
      * feed regeneration to re-fetch and re-encode all media.
      */
-    private const MEDIA_CACHE_TTL = 604800;
+    private const int MEDIA_CACHE_TTL = 604800;
 
     public const PARAMETERS = ['' => [
         'username' => [
@@ -131,25 +131,25 @@ TXT,
         ],
     ];
 
-    private const TG_HOSTS = '(?:[\w-]+\.)*(?:telegram\.org|t\.me|telesco\.pe|cdn-telegram\.org)';
+    private const string TG_HOSTS = '(?:[\w-]+\.)*(?:telegram\.org|t\.me|telesco\.pe|cdn-telegram\.org)';
 
-    private const MAX_PAGES = 100;
-    private const MAX_POSTS = 100;
-    private const PAGE_DELAY_US = 1000000;
+    private const int MAX_PAGES = 100;
+    private const int MAX_POSTS = 100;
+    private const int PAGE_DELAY_US = 1000000;
 
-    private const MAX_TITLE_LENGTH = 60;
-    private const MIN_TITLE_SPACE_POS = 30;
-    private const SHORT_POST_MAX_LENGTH = 100;
+    private const int MAX_TITLE_LENGTH = 60;
+    private const int MIN_TITLE_SPACE_POS = 30;
+    private const int SHORT_POST_MAX_LENGTH = 100;
 
-    private const ALLOWED_TAGS = '<div><a><p><br><hr><b><i><u><s><strong><em><code><pre><blockquote><span><img><video><source><ul><ol><li>';
+    private const string ALLOWED_TAGS = '<div><a><p><br><hr><b><i><u><s><strong><em><code><pre><blockquote><span><img><video><source><ul><ol><li>';
 
-    private const TELEGRAM_SPECIAL_PAGES = [
+    private const array TELEGRAM_SPECIAL_PAGES = [
         'addstickers', 'addtheme', 'boost', 'confirmphone', 'donate',
         'giftcode', 'invoice', 'joinchat', 'login', 'proxy',
         'socks', 'setlanguage', 'share', 'addemoji', 'addlist',
     ];
 
-    private const CSS = [
+    private const array CSS = [
         'unsup_wrap'  => 'background:#17212b;border-radius:12px;padding:28px 16px;text-align:center',
         'unsup_label' => 'color:#708499;font-size:14px;margin-bottom:16px',
         'unsup_btn' => <<<'CSS'
@@ -168,7 +168,7 @@ CSS,
         'poll_f'      => 'margin:10px 0 0 0;color:#888;font-size:0.85em',
     ];
 
-    private const SELECTORS = [
+    private const array SELECTORS = [
         'CHANNEL_TITLE'          => 'div.tgme_channel_info_header_title span',
         'MESSAGE_WRAP'           => 'div.tgme_widget_message_wrap.js-widget_message_wrap',
         'LOAD_MORE_LINK'         => 'div.tgme_widget_message_centered.js-messages_more_wrap a',
@@ -234,7 +234,7 @@ CSS,
      *
      * @var list<string>
      */
-    private const MEDIA_SELECTORS = [
+    private const array MEDIA_SELECTORS = [
         'div.tgme_widget_message_sticker_wrap',
         'div.tgme_widget_message_poll',
         'a.tgme_widget_message_photo_wrap',
@@ -246,15 +246,15 @@ CSS,
         'video',
     ];
 
-    private const EMBED_MODE_AUTO = 'auto';
-    private const EMBED_MODE_ALWAYS = 'on';
-    private const EMBED_MODE_NEVER = 'off';
+    private const string EMBED_MODE_AUTO = 'auto';
+    private const string EMBED_MODE_ALWAYS = 'on';
+    private const string EMBED_MODE_NEVER = 'off';
 
-    private const UNSUPPORTED_REASON_TOO_BIG = 'too_big';
-    private const UNSUPPORTED_REASON_DEFAULT = 'default';
+    private const string UNSUPPORTED_REASON_TOO_BIG = 'too_big';
+    private const string UNSUPPORTED_REASON_DEFAULT = 'default';
 
-    private const UNSUPPORTED_TYPE_VIDEO = 'video';
-    private const UNSUPPORTED_TYPE_GENERIC = 'generic';
+    private const string UNSUPPORTED_TYPE_VIDEO = 'video';
+    private const string UNSUPPORTED_TYPE_GENERIC = 'generic';
 
     private string $feedName = '';
     private string $feedIcon = '';
@@ -283,7 +283,7 @@ CSS,
         if ($limitInput === null || $limitInput === 0) {
             $limitInput = 10;
         }
-        $limit = max(1, min(self::MAX_POSTS, (int) $limitInput));
+        $limit = clamp((int) $limitInput, 1, self::MAX_POSTS);
 
         $pages = 0;
         $seen = [];
@@ -901,7 +901,7 @@ CSS,
             $percent = $this->getPlaintext($opt, self::SELECTORS['POLL_PERCENT']);
             $text = $this->getPlaintext($opt, self::SELECTORS['POLL_TEXT']);
 
-            $pct = max(0, min(100, (int) round((float) str_replace(['%', ','], ['', '.'], $percent))));
+            $pct = clamp((int) round((float) str_replace(['%', ','], ['', '.'], $percent)), 0, 100);
             $filled = (int) round($pct / 5);
             $bar = '[' . str_repeat('#', $filled) . str_repeat('.', 20 - $filled) . ']';
 

@@ -224,7 +224,7 @@ final class SearchFloorBridge extends BridgeAbstract
             throwClientException('Invalid Boosty author: use a nickname or a https://searchfloor.org/boosty/... link.');
         }
 
-        $limit = min(self::MAX_BOOSTY_LIMIT, max(1, (int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT)));
+        $limit = clamp((int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT), 1, self::MAX_BOOSTY_LIMIT);
         $fullContent = (bool) $this->getInput('full_content');
         $filter = trim((string) $this->getInput('filter'));
 
@@ -328,7 +328,7 @@ final class SearchFloorBridge extends BridgeAbstract
     private function getNextBoostyPage(\Dom\HTMLDocument $dom, int $currentPage): ?int
     {
         $button = $dom->querySelector('#btn-next-page');
-        $nextAttr = $button !== null ? $button->getAttribute('data-page') : null;
+        $nextAttr = $button?->getAttribute('data-page');
         if ($nextAttr === null || preg_match('/^\d+$/', $nextAttr) !== 1) {
             return null;
         }

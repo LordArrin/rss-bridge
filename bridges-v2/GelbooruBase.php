@@ -68,7 +68,7 @@ abstract class GelbooruBase extends BridgeAbstract
             'q' => 'index',
             'json' => 1,
             'pid' => 0,
-            'limit' => max(1, min(self::LIMIT_MAX, self::int($this->getInput('l'), self::LIMIT_DEFAULT))),
+            'limit' => clamp(self::int($this->getInput('l'), self::LIMIT_DEFAULT), 1, self::LIMIT_MAX),
             'tags' => $this->searchTags(),
         ];
 

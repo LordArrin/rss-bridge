@@ -31,31 +31,28 @@ use RSSBridge\Http\Response;
  */
 final class CacheMiddleware implements Middleware
 {
-    public const CACHE_TTL_HEADER = 'x-rssbridge-cache-ttl';
-    public const CACHE_GENERATED_HEADER = 'x-rssbridge-generated';
-    private const REGENERATION_LOCK_TTL = 120;
-    private const DEFAULT_MAX_AGE = 3600;
+    public const string CACHE_TTL_HEADER = 'x-rssbridge-cache-ttl';
+    public const string CACHE_GENERATED_HEADER = 'x-rssbridge-generated';
+    private const int REGENERATION_LOCK_TTL = 120;
+    private const int DEFAULT_MAX_AGE = 3600;
 
     /**
      * Hard cap for BOTH the advertised max-age and the storage TTL. Public so
      * DisplayAction clamps bridge CACHE_TIMEOUT / custom timeouts to the same
      * value, keeping server-side freshness and client-side max-age in sync.
      */
-    public const MAX_MAX_AGE = 86400;
+    public const int MAX_MAX_AGE = 86400;
 
-    private const COLD_WAIT_MS = 2000;
-    private const COLD_POLL_MS = 100;
-    private const BACKOFF_KEY_SUFFIX = '|backoff';
-    private const STALE_MIN_MAX_AGE = 60;
-    private const NEGATIVE_CACHE_TTL = 60;
-    private const NEGATIVE_CACHE_JITTER = 120;
-    private const PRUNE_PROBABILITY = 100;
+    private const int COLD_WAIT_MS = 2000;
+    private const int COLD_POLL_MS = 100;
+    private const string BACKOFF_KEY_SUFFIX = '|backoff';
+    private const int STALE_MIN_MAX_AGE = 60;
+    private const int NEGATIVE_CACHE_TTL = 60;
+    private const int NEGATIVE_CACHE_JITTER = 120;
+    private const int PRUNE_PROBABILITY = 100;
 
-    private CacheInterface $cache;
-
-    public function __construct(CacheInterface $cache)
+    public function __construct(private CacheInterface $cache)
     {
-        $this->cache = $cache;
     }
 
     /**
@@ -220,7 +217,7 @@ final class CacheMiddleware implements Middleware
      */
     private function writeBackoff(string $cacheKey, int $status, int $seconds): void
     {
-        $seconds = max(1, min(self::MAX_MAX_AGE, $seconds));
+        $seconds = clamp($seconds, 1, self::MAX_MAX_AGE);
         $this->cache->set($cacheKey . self::BACKOFF_KEY_SUFFIX, [
             'status' => $status,
             'until' => time() + $seconds,
@@ -391,7 +388,7 @@ final class CacheMiddleware implements Middleware
         if ($cached !== null) {
             $storedTtl = self::toInt($cached->getHeader(self::CACHE_TTL_HEADER), 0);
             if ($storedTtl > 0) {
-                return min(self::MAX_MAX_AGE, max(1, $storedTtl));
+                return clamp($storedTtl, 1, self::MAX_MAX_AGE);
             }
         }
 
@@ -399,7 +396,7 @@ final class CacheMiddleware implements Middleware
         if ($customTimeoutEnabled === true) {
             $paramInt = self::toInt($request->get('_cache_timeout'), 0);
             if ($paramInt > 0) {
-                return min(self::MAX_MAX_AGE, max(1, $paramInt));
+                return clamp($paramInt, 1, self::MAX_MAX_AGE);
             }
         }
 

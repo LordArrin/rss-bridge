@@ -712,7 +712,7 @@ function render_ascii_poll(array $options, int $totalVoters = 0, string $barStyl
             $percent = ($votes / $totalVoters) * 100.0;
         }
 
-        $pctInt = max(0, min(100, (int) round($percent)));
+        $pctInt = clamp((int) round($percent), 0, 100);
         $filled = (int) round($pctInt / 5);
 
         if ($barStyle === 'blocks') {

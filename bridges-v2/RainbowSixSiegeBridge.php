@@ -17,9 +17,9 @@ final class RainbowSixSiegeBridge extends BridgeAbstract
 
     public const PARAMETERS = [];
 
-    public const NIMBUS_API_KEY = '3b5a8be6dde511ec9d640242ac120002';
+    public const string NIMBUS_API_KEY = '3b5a8be6dde511ec9d640242ac120002';
 
-    private const CSS = [
+    private const array CSS = [
         'img' => 'display: block; float: none; clear: both; max-width: 800px; width: auto; height: auto; margin: 16px 0; padding: 0;',
     ];
 

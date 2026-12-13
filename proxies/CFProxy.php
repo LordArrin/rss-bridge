@@ -183,7 +183,7 @@ final class CFProxy extends ProxyAbstract
     {
         $maxSize = self::toInt($options['max_size'] ?? 0, 0);
         $maxRetries = max(1, self::toInt($this->config['retries'] ?? self::DEFAULT_RETRIES, self::DEFAULT_RETRIES));
-        $budget = min(max(1, self::toInt($this->config['budget_seconds'] ?? self::MAX_BUDGET_SECONDS, self::MAX_BUDGET_SECONDS)), self::MAX_BUDGET_SECONDS);
+        $budget = clamp(self::toInt($this->config['budget_seconds'] ?? self::MAX_BUDGET_SECONDS, self::MAX_BUDGET_SECONDS), 1, self::MAX_BUDGET_SECONDS);
         $deadline = microtime(true) + $budget;
         $lastException = null;
         $headers = self::mergedCookieHeaders($options['headers'] ?? [], $options['cookies'] ?? [], $url);

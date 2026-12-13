@@ -14,12 +14,12 @@ final class TheHackerNewsBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    private const IMG_STYLE = 'display: block; float: none; clear: both; max-width: 800px; width: auto; height: auto; margin: 0; padding: 0;';
-    private const WRAPPER_STYLE = 'display: block; clear: both; margin: 16px 0; padding: 0; text-align: left;';
-    private const UL_STYLE = 'list-style-type: disc; margin: 12px 0; padding-left: 24px; clear: both;';
-    private const LI_STYLE = 'margin: 6px 0;';
+    private const string IMG_STYLE = 'display: block; float: none; clear: both; max-width: 800px; width: auto; height: auto; margin: 0; padding: 0;';
+    private const string WRAPPER_STYLE = 'display: block; clear: both; margin: 16px 0; padding: 0; text-align: left;';
+    private const string UL_STYLE = 'list-style-type: disc; margin: 12px 0; padding-left: 24px; clear: both;';
+    private const string LI_STYLE = 'margin: 6px 0;';
 
-    private const JUNK_SELECTORS = [
+    private const array JUNK_SELECTORS = [
         '.lazyload',
         'center.cf',
         'script',

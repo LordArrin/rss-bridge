@@ -13,7 +13,7 @@ final class MSISupportBridge extends BridgeAbstract
     public const DESCRIPTION = 'Returns BIOS, drivers, manuals, and utilities updates for MSI products via internal API';
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 14400;
-    public const VALID_TYPES = ['bios', 'driver', 'manual', 'utility'];
+    public const array VALID_TYPES = ['bios', 'driver', 'manual', 'utility'];
     public const PARAMETERS = [
         [
             'url' => [
@@ -31,7 +31,7 @@ final class MSISupportBridge extends BridgeAbstract
         ]
     ];
 
-    private const CSS = [
+    private const array CSS = [
         'item'     => 'font-family:sans-serif;line-height:1.6',
         'p'        => 'margin:8px 0',
         'link'     => 'color:#cc0000;text-decoration:none;font-weight:500',
@@ -39,7 +39,7 @@ final class MSISupportBridge extends BridgeAbstract
         'download' => 'display:inline-block;margin-top:10px;padding:8px 16px;background:#cc0000;color:#fff;text-decoration:none;border-radius:4px;font-weight:500',
     ];
 
-    private const HEADERS = [
+    private const array HEADERS = [
         'Referer: https://www.msi.com/',
     ];
 
@@ -201,7 +201,7 @@ final class MSISupportBridge extends BridgeAbstract
         $text = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $text = (string) preg_replace('/\s*(?:style|on\w+)\s*=\s*(["\']).*?\1/i', '', $text);
         $text = strip_tags($text, '<a><br><p>');
-        $text = (string) preg_replace_callback('/<a\s+([^>]*?)>/is', [$this, 'enhanceAnchorTag'], $text);
+        $text = (string) preg_replace_callback('/<a\s+([^>]*?)>/is', $this->enhanceAnchorTag(...), $text);
 
         return nl2br($text);
     }

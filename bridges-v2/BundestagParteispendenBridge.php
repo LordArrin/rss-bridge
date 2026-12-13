@@ -14,7 +14,7 @@ final class BundestagParteispendenBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 86400;
 
-    private const CONTENT_TEMPLATE = <<<TMPL
+    private const string CONTENT_TEMPLATE = <<<TMPL
 <p><b>Partei:</b><br>%s</p>
 <p><b>Spendenbetrag:</b><br>%s</p>
 <p><b>Spender:</b><br>%s</p>

@@ -18,7 +18,7 @@ $container = require __DIR__ . '/../lib/dependencies.php';
 /** @var \RSSBridge\Caches\CacheInterface $cache */
 $cache = $container['cache'];
 
-echo sprintf("Cache type: %s\n", get_class($cache));
+echo sprintf("Cache type: %s\n", $cache::class);
 echo "Pruning expired items...\n";
 
 try {

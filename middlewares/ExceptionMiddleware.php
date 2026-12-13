@@ -24,11 +24,8 @@ use RSSBridge\Utils\Url;
  */
 final class ExceptionMiddleware implements Middleware
 {
-    private Logger $logger;
-
-    public function __construct(Logger $logger)
+    public function __construct(private Logger $logger)
     {
-        $this->logger = $logger;
     }
 
     /**

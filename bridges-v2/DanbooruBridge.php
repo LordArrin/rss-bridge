@@ -106,7 +106,7 @@ final class DanbooruBridge extends BridgeAbstract
             $query = trim($query . ' score:>=' . $minScore);
         }
 
-        $limit = max(1, min(self::LIMIT_MAX, (int) ($this->getInput('l') ?? self::LIMIT_DEFAULT)));
+        $limit = clamp((int) ($this->getInput('l') ?? self::LIMIT_DEFAULT), 1, self::LIMIT_MAX);
 
         $params = ['limit' => $limit, 'page' => 1];
         if ($query !== '') {

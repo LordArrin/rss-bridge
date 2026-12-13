@@ -276,7 +276,7 @@ final class BookMyShowBridge extends BridgeAbstract
         if (is_array($dates) === false) {
             $dates = [];
         }
-        $dates = array_values(array_filter($dates, static fn(mixed $v): bool => is_array($v)));
+        $dates = array_values(array_filter($dates, is_array(...)));
 
         $html = $this->getDatesHtml($dates);
 
@@ -288,7 +288,7 @@ final class BookMyShowBridge extends BridgeAbstract
 
         $venues = $event['arrVenues'] ?? [];
         if (is_array($venues) === true) {
-            $venues = array_values(array_filter($venues, static fn(mixed $v): bool => is_array($v)));
+            $venues = array_values(array_filter($venues, is_array(...)));
             $html .= $this->generateVenueHtml($venues);
         }
 
@@ -446,7 +446,7 @@ final class BookMyShowBridge extends BridgeAbstract
             return '';
         }
 
-        $childEvents = array_values(array_filter($childEvents, static fn(mixed $v): bool => is_array($v)));
+        $childEvents = array_values(array_filter($childEvents, is_array(...)));
         if ($childEvents === []) {
             return '';
         }
@@ -553,7 +553,7 @@ final class BookMyShowBridge extends BridgeAbstract
             return null;
         }
 
-        $childEvents = array_values(array_filter($childEvents, static fn(mixed $v): bool => is_array($v)));
+        $childEvents = array_values(array_filter($childEvents, is_array(...)));
         if ($childEvents === []) {
             return null;
         }

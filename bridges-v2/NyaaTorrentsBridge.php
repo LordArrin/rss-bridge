@@ -15,7 +15,7 @@ final class NyaaTorrentsBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 600;
 
-    private const CSS = [
+    private const array CSS = [
         'image' => 'max-width: 600px; width: auto; height: auto;',
         'buttons_wrap' => 'margin: 12px 0; font-family: Arial, sans-serif;',
         'button' => 'display: inline-block; margin-right: 8px; padding: 6px 14px; border-radius: 4px; color: #ffffff; text-decoration: none; font-size: 13px; font-weight: bold;',
@@ -125,7 +125,7 @@ final class NyaaTorrentsBridge extends BridgeAbstract
 
                     if ($dom !== null) {
                         $descriptionNode = $dom->querySelector('#torrent-description');
-                        $description = $descriptionNode !== null ? $descriptionNode->innerHTML : '';
+                        $description = $descriptionNode->innerHTML ?? '';
 
                         $decodedDescription = html_entity_decode($description);
                         $content = \markdownToHtml($decodedDescription);

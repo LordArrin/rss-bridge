@@ -111,7 +111,7 @@ final class GitHubReleaseBridge extends BridgeAbstract
         $includePrereleases = (bool) $this->getInput('pre_release');
         $hideAssets = (bool) $this->getInput('hide_assets');
         $downloadsFilter = trim((string) $this->getInput('downloads_filter'));
-        $limit = max(1, min(self::MAX_LIMIT, (int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT)));
+        $limit = clamp((int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT), 1, self::MAX_LIMIT);
 
         try {
             $releases = $this->client()->fetchReleases($owner, $repo);

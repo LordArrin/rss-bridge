@@ -33,11 +33,11 @@ final class YandexZenBridge extends BridgeAbstract
         ],
     ];
 
-    private const EXPORT_API = 'https://dzen.ru/api/v3/launcher/export?country_code=ru&clid=1400&lang=ru&referrer_place=more&channel_name=';
-    private const CHANNEL_ID_REGEX = '#^https?://dzen\.ru/id/(?<channelID>[a-z0-9]{24})(?:[^a-z0-9]|$)#i';
-    private const CHANNEL_NAME_REGEX = '#^https?://dzen\.ru/(?<channelName>[A-Za-z0-9_.]+)#';
-    private const CRAWLER_UA = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
-    private const MAX_LIMIT = 20;
+    private const string EXPORT_API = 'https://dzen.ru/api/v3/launcher/export?country_code=ru&clid=1400&lang=ru&referrer_place=more&channel_name=';
+    private const string CHANNEL_ID_REGEX = '#^https?://dzen\.ru/id/(?<channelID>[a-z0-9]{24})(?:[^a-z0-9]|$)#i';
+    private const string CHANNEL_NAME_REGEX = '#^https?://dzen\.ru/(?<channelName>[A-Za-z0-9_.]+)#';
+    private const string CRAWLER_UA = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
+    private const int MAX_LIMIT = 20;
 
     private string $channelTitle = '';
 
@@ -68,7 +68,7 @@ final class YandexZenBridge extends BridgeAbstract
 
         $limit = $this->getInput('limit');
         $limit = is_numeric($limit) === true ? (int) $limit : self::MAX_LIMIT;
-        $limit = max(1, min(self::MAX_LIMIT, $limit));
+        $limit = clamp($limit, 1, self::MAX_LIMIT);
 
         foreach (array_slice($items, 0, $limit) as $post) {
             if (is_array($post) === false) {

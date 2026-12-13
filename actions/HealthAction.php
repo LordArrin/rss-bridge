@@ -14,15 +14,8 @@ use RSSBridge\SafeBridgeLoader;
 
 final class HealthAction implements ActionInterface
 {
-    private SafeBridgeLoader $safeBridgeLoader;
-    private CacheInterface $cache;
-    private BridgeMetadataCache $metadataCache;
-
-    public function __construct(SafeBridgeLoader $safeBridgeLoader, CacheInterface $cache, BridgeMetadataCache $metadataCache)
+    public function __construct(private SafeBridgeLoader $safeBridgeLoader, private CacheInterface $cache, private BridgeMetadataCache $metadataCache)
     {
-        $this->safeBridgeLoader = $safeBridgeLoader;
-        $this->cache = $cache;
-        $this->metadataCache = $metadataCache;
     }
 
     public function __invoke(Request $request): Response

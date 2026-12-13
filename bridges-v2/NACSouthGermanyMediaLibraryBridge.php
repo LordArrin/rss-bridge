@@ -14,10 +14,10 @@ final class NACSouthGermanyMediaLibraryBridge extends BridgeAbstract
     public const MAINTAINER = 'R3dError';
     public const CACHE_TIMEOUT = 7200;
 
-    private const BAYERN2_ROOT_URI = self::URI . '/mediathek/rundfunksendungen-auf-bayern-2/aktuelle-sendungen';
-    private const SWR1_ROOT_URI = self::URI . '/mediathek/rundfunksendungen-auf-swr1/aktuelle-sendungen';
+    private const string BAYERN2_ROOT_URI = self::URI . '/mediathek/rundfunksendungen-auf-bayern-2/aktuelle-sendungen';
+    private const string SWR1_ROOT_URI = self::URI . '/mediathek/rundfunksendungen-auf-swr1/aktuelle-sendungen';
 
-    private const MONTHS = [
+    private const array MONTHS = [
         'Januar' => 1,
         'Februar' => 2,
         'März' => 3,
@@ -222,8 +222,8 @@ final class NACSouthGermanyMediaLibraryBridge extends BridgeAbstract
 
     public function collectData(): void
     {
-        $this->collectFromRoot(self::BAYERN2_ROOT_URI, [$this, 'collectBayern2Item']);
-        $this->collectFromRoot(self::SWR1_ROOT_URI, [$this, 'collectSwr1Item']);
+        $this->collectFromRoot(self::BAYERN2_ROOT_URI, $this->collectBayern2Item(...));
+        $this->collectFromRoot(self::SWR1_ROOT_URI, $this->collectSwr1Item(...));
 
         usort($this->items, function (array $a, array $b): int {
             $ta = $a['timestamp'] ?? 0;

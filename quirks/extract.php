@@ -55,7 +55,7 @@ function stripRecursiveHTMLSection(string $string, string $tag_name, string $tag
     $close_tag = '</' . $tag_name . '>';
     $close_tag_length = strlen($close_tag);
 
-    if (strpos($tag_start, $open_tag) === 0) {
+    if (str_starts_with($tag_start, $open_tag) === true) {
         while (($section_start = strpos($string, $tag_start)) !== false) {
             $max_recursion = 100;
             $section_to_remove = null;

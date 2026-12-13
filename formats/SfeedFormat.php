@@ -31,11 +31,11 @@ final class SfeedFormat extends FormatAbstract
             $author = self::stringify($itemArray['author'] ?? '');
 
             $rawEnclosures = $itemArray['enclosures'] ?? [];
-            $enclosures = is_array($rawEnclosures) === true ? array_values(array_filter($rawEnclosures, fn($v): bool => is_string($v))) : [];
+            $enclosures = is_array($rawEnclosures) === true ? array_values(array_filter($rawEnclosures, is_string(...))) : [];
             $enclosure = $this->getFirstEnclosure($enclosures);
 
             $rawCategories = $itemArray['categories'] ?? [];
-            $categories = is_array($rawCategories) === true ? array_values(array_filter($rawCategories, fn($v): bool => is_string($v))) : [];
+            $categories = is_array($rawCategories) === true ? array_values(array_filter($rawCategories, is_string(...))) : [];
             $categoriesStr = $this->escape($this->getCategories($categories));
 
             $titleNormalized = preg_replace('/\s+/', ' ', $title) ?? $title;
@@ -75,7 +75,7 @@ final class SfeedFormat extends FormatAbstract
      */
     private function getCategories(array $cats): string
     {
-        return implode('|', array_map('trim', $cats));
+        return implode('|', array_map(trim(...), $cats));
     }
 
     private static function stringify(mixed $value): string

@@ -27,7 +27,7 @@ $command = [__DIR__ . '/../vendor/bin/phpunit', ...$args];
 // This script is a CLI wrapper whose sole purpose is to execute PHPUnit.
 // Process execution functions are forbidden in the main app for security,
 // but are required here to stream test output directly to STDOUT/STDERR.
-passthru(implode(' ', array_map('escapeshellarg', $command)), $exitCode);
+passthru(implode(' ', array_map(escapeshellarg(...), $command)), $exitCode);
 // phpcs:enable Generic.PHP.ForbiddenFunctions
 
 exit($exitCode ?? 1);

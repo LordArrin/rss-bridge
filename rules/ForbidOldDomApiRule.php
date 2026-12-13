@@ -29,7 +29,7 @@ final class ForbidOldDomApiRule implements Rule
     /**
      * @var list<string>
      */
-    private const FORBIDDEN_CLASSES = [
+    private const array FORBIDDEN_CLASSES = [
         'DOMDocument',
         'DOMDocumentFragment',
         'DOMDocumentType',
@@ -54,7 +54,7 @@ final class ForbidOldDomApiRule implements Rule
     /**
      * @var array<string, string>
      */
-    private const FORBIDDEN_FUNCTIONS = [
+    private const array FORBIDDEN_FUNCTIONS = [
         'dom_import_simplexml' => '\Dom\Element obtained from \Dom\XMLDocument directly',
         'simplexml_import_dom' => 'the \Dom\* API directly instead of converting to SimpleXML',
     ];
@@ -62,7 +62,7 @@ final class ForbidOldDomApiRule implements Rule
     /**
      * @var array<string, string>
      */
-    private const REPLACEMENTS = [
+    private const array REPLACEMENTS = [
         'DOMDocument' => '\Dom\HTMLDocument::createFromString() or \Dom\XMLDocument::createFromString()',
         'DOMDocumentFragment' => '\Dom\DocumentFragment',
         'DOMNode' => '\Dom\Node',
@@ -81,7 +81,7 @@ final class ForbidOldDomApiRule implements Rule
      *
      * @var array<string, list<string>>
      */
-    private const DEPRECATED_PROPERTIES = [
+    private const array DEPRECATED_PROPERTIES = [
         'actualEncoding' => ['DOMDocument', 'DOMEntity'],
         'config' => ['DOMDocument'],
         'encoding' => ['DOMEntity'],
@@ -275,14 +275,7 @@ final class ForbidOldDomApiRule implements Rule
         if ($type->isObject()->yes() === false) {
             return [];
         }
-
-        $owner = null;
-        foreach ($type->getObjectClassNames() as $className) {
-            if (in_array($this->getShortClassName($className), self::DEPRECATED_PROPERTIES[$propertyName], true) === true) {
-                $owner = $className;
-                break;
-            }
-        }
+        $owner = array_find($type->getObjectClassNames(), fn($className): bool => in_array($this->getShortClassName($className), self::DEPRECATED_PROPERTIES[$propertyName], true) === true);
 
         if ($owner === null) {
             return [];

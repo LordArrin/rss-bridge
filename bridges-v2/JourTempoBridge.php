@@ -15,12 +15,12 @@ final class JourTempoBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    private const API_BASE = 'https://jourtempo.fr/api/v1/';
-    private const PAGE_EJP = 'https://jourtempo.fr/ejp/ejp-demain/';
-    private const PAGE_PP = 'https://jourtempo.fr/couleurs/jours-pp1-pp2/';
-    private const TIMEZONE = 'Europe/Paris';
-    private const DAY_PATTERN = 'EEEE d MMMM yyyy';
-    private const UPDATED_PATTERN = 'd MMMM yyyy \'à\' H\' h \'mm';
+    private const string API_BASE = 'https://jourtempo.fr/api/v1/';
+    private const string PAGE_EJP = 'https://jourtempo.fr/ejp/ejp-demain/';
+    private const string PAGE_PP = 'https://jourtempo.fr/couleurs/jours-pp1-pp2/';
+    private const string TIMEZONE = 'Europe/Paris';
+    private const string DAY_PATTERN = 'EEEE d MMMM yyyy';
+    private const string UPDATED_PATTERN = 'd MMMM yyyy \'à\' H\' h \'mm';
 
     public const PARAMETERS = [
         '' => [
@@ -144,7 +144,7 @@ final class JourTempoBridge extends BridgeAbstract
 
     private function formatTimestamp(int $timestamp, string $pattern): string
     {
-        $date = (new \DateTimeImmutable('@' . $timestamp))->setTimezone(new \DateTimeZone(self::TIMEZONE));
+        $date = new \DateTimeImmutable('@' . $timestamp)->setTimezone(new \DateTimeZone(self::TIMEZONE));
         $formatter = new \IntlDateFormatter('fr_FR', \IntlDateFormatter::FULL, \IntlDateFormatter::NONE, self::TIMEZONE, null, $pattern);
         $formatted = $formatter->format($date);
 

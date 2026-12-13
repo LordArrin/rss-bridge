@@ -94,7 +94,7 @@ final class GiteaReleasesBridge extends BridgeAbstract
             throwClientException('Provide a valid repository URL, e.g. https://gitea.example.com/owner/repo');
         }
         [$host, $owner, $repoName] = $repo;
-        $limit = max(1, min(50, (int) ($this->getInput('limit') ?? 5)));
+        $limit = clamp((int) ($this->getInput('limit') ?? 5), 1, 50);
         $mode = $this->downloadsMode();
         $filter = trim((string) $this->getInput('downloads_filter'));
         $apiUrl = $host . '/api/v1/repos/' . rawurlencode($owner) . '/' . rawurlencode($repoName) . '/releases?' . http_build_query(['limit' => (string) $limit]);

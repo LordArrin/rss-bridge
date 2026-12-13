@@ -65,7 +65,7 @@ final class FoxNewsTaxonomyBridge extends FeedExpander
             if (is_array($categories) === false) {
                 $categories = [];
             }
-            $categories = array_values(array_filter($categories, fn($v): bool => is_string($v)));
+            $categories = array_values(array_filter($categories, is_string(...)));
 
             $uri = strtolower((string) ($item['uri'] ?? ''));
 

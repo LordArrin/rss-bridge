@@ -14,7 +14,7 @@ final class GiphyBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 28800;
 
-    private const CSS = [
+    private const array CSS = [
         'img' => 'display: block; float: none; clear: both; max-width: 800px; width: auto; height: auto; margin: 16px 0; padding: 0;',
     ];
 
@@ -166,7 +166,7 @@ final class GiphyBridge extends BridgeAbstract
                 continue;
             }
 
-            $this->getGiphyItems(array_values(array_filter($data, fn($v): bool => is_object($v))));
+            $this->getGiphyItems(array_values(array_filter($data, is_object(...))));
         }
 
         usort($this->items, function (array $a, array $b): int {

@@ -101,7 +101,7 @@ abstract class PhilomenaBase extends BridgeAbstract
      */
     public function detectParameters(string $url): ?array
     {
-        if (get_class($this) === self::class) {
+        if (static::class === self::class) {
             return null;
         }
 
@@ -152,7 +152,7 @@ abstract class PhilomenaBase extends BridgeAbstract
         if ($q !== '') {
             $qNormalized = preg_replace('/[\s,]+/', ', ', $q) ?? $q;
             $tagsArray = array_filter(
-                array_map('trim', explode(',', $qNormalized)),
+                array_map(trim(...), explode(',', $qNormalized)),
                 fn(string $v): bool => $v !== ''
             );
         }
@@ -160,7 +160,7 @@ abstract class PhilomenaBase extends BridgeAbstract
         if ($excludeTags !== '') {
             $excludesNormalized = preg_replace('/[\s,]+/', ', ', $excludeTags) ?? $excludeTags;
             $excludesArray = array_filter(
-                array_map('trim', explode(',', $excludesNormalized)),
+                array_map(trim(...), explode(',', $excludesNormalized)),
                 fn(string $v): bool => $v !== ''
             );
             foreach ($excludesArray as $tag) {
@@ -203,7 +203,7 @@ abstract class PhilomenaBase extends BridgeAbstract
 
     public function collectData(): void
     {
-        if (get_class($this) === self::class) {
+        if (static::class === self::class) {
             throwClientException('Base bridge class. Use a site-specific bridge instead (e.g., DerpibooruBridge or TrixiebooruBridge).');
         }
 
@@ -219,7 +219,7 @@ abstract class PhilomenaBase extends BridgeAbstract
         $limit = (int) ($this->getInput('limit') ?? 10);
         $hideTags = (bool) $this->getInput('hide_tags');
 
-        $limit = min(50, max(1, $limit));
+        $limit = clamp($limit, 1, 50);
 
         $apiUrl = $this->buildApiUrl($q, (int) $f, $sf, $sd, $limit);
 

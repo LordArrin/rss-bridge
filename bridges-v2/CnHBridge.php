@@ -15,7 +15,7 @@ final class CnHBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 7200;
 
-    private const ITEM_LIMIT = 5;
+    private const int ITEM_LIMIT = 5;
 
     public function getURI(): string
     {

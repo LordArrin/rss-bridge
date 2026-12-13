@@ -32,10 +32,10 @@ function get_sitemap(string $url): array
         $priorityNode = $urlNode->querySelector('priority');
 
         $item = [
-            'loc'        => $locNode !== null ? $locNode->textContent : null,
-            'lastmod'    => $lastmodNode !== null ? $lastmodNode->textContent : null,
-            'changefreq' => $changefreqNode !== null ? $changefreqNode->textContent : null,
-            'priority'   => $priorityNode !== null ? $priorityNode->textContent : null,
+            'loc'        => $locNode?->textContent,
+            'lastmod'    => $lastmodNode?->textContent,
+            'changefreq' => $changefreqNode?->textContent,
+            'priority'   => $priorityNode?->textContent,
         ];
 
         $newsNodes = $urlNode->getElementsByTagNameNS('http://www.google.com/schemas/sitemap-news/0.9', '*');
@@ -81,7 +81,7 @@ function responseFreshUntil(Response $response): ?int
 {
     $cacheControl = $response->getHeader('cache-control');
     if (is_string($cacheControl) === true && $cacheControl !== '') {
-        $directives = array_map('trim', explode(',', strtolower($cacheControl)));
+        $directives = array_map(trim(...), explode(',', strtolower($cacheControl)));
         foreach (['no-store', 'no-cache', 'private'] as $blocking) {
             if (in_array($blocking, $directives, true) === true) {
                 return null;
@@ -141,7 +141,7 @@ function responseFreshUntil(Response $response): ?int
         $lastModifiedTimestamp = strtotime($lastModified);
         if ($lastModifiedTimestamp !== false && $lastModifiedTimestamp <= $anchor) {
             $heuristic = (int) (($anchor - $lastModifiedTimestamp) * 0.1);
-            return $anchor + max(60, min(86400, $heuristic));
+            return $anchor + clamp($heuristic, 60, 86400);
         }
     }
 
@@ -214,7 +214,7 @@ function getContents(
     if ($keyHeaders !== []) {
         try {
             $headersHash = md5(Json::encode($keyHeaders, false));
-        } catch (\JsonException $e) {
+        } catch (\JsonException) {
             $headersHash = md5(serialize($keyHeaders));
         }
     }
@@ -223,7 +223,7 @@ function getContents(
     if (isset($curlOptions[CURLOPT_POSTFIELDS]) === true) {
         try {
             $requestBodyHash = md5(Json::encode($curlOptions[CURLOPT_POSTFIELDS], false));
-        } catch (\JsonException $e) {
+        } catch (\JsonException) {
             $requestBodyHash = md5(serialize($curlOptions[CURLOPT_POSTFIELDS]));
         }
     }
@@ -248,7 +248,7 @@ function getContents(
     if ($keyOptions !== []) {
         try {
             $optionsHash = md5(Json::encode($keyOptions, false));
-        } catch (\JsonException $e) {
+        } catch (\JsonException) {
             $optionsHash = md5(serialize($keyOptions));
         }
     }
@@ -338,7 +338,7 @@ function getContents(
             $cacheControl = $response->getHeader('cache-control');
             $directives = [];
             if (is_string($cacheControl) === true && $cacheControl !== '') {
-                $directives = array_map('trim', explode(',', strtolower($cacheControl)));
+                $directives = array_map(trim(...), explode(',', strtolower($cacheControl)));
             }
             if (in_array('no-store', $directives, true) === true || in_array('private', $directives, true) === true) {
                 $cache->delete($cacheKey);
@@ -363,7 +363,7 @@ function getContents(
             $cacheControl = $response->getHeader('cache-control');
             $directives = [];
             if (is_string($cacheControl) === true && $cacheControl !== '') {
-                $directives = array_map('trim', explode(',', strtolower($cacheControl)));
+                $directives = array_map(trim(...), explode(',', strtolower($cacheControl)));
             }
 
             $mergedHeaders = $cachedResponse->getHeaders();

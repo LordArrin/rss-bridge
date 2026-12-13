@@ -119,7 +119,7 @@ final class BoostyBridge extends BridgeAbstract
      */
     private function fetchPosts(): array
     {
-        $limit = min(self::MAX_LIMIT, max(1, (int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT)));
+        $limit = clamp((int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT), 1, self::MAX_LIMIT);
         $url = self::API_BASE . rawurlencode($this->blogName) . '/post/?limit=' . $limit;
         $data = Json::decode((string) getContents($url, ['Accept: application/json']));
 

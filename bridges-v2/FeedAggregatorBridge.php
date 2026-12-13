@@ -119,9 +119,9 @@ final class FeedAggregatorBridge extends BridgeAbstract
                         ];
                     }
                 }
-            } catch (\JsonException $e) {
+            } catch (\JsonException) {
                 $this->logger?->warning(sprintf('FeedAggregator: JSON parse error for %s', $jsonUrl));
-            } catch (\Exception $e) {
+            } catch (\Exception) {
                 $this->logger?->warning(sprintf('FeedAggregator: failed to fetch %s', $jsonUrl));
             }
         }

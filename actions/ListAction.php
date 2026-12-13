@@ -12,15 +12,8 @@ use RSSBridge\SafeBridgeLoader;
 
 final class ListAction implements ActionInterface
 {
-    private BridgeFactory $bridgeFactory;
-    private SafeBridgeLoader $safeLoader;
-
-    public function __construct(
-        BridgeFactory $bridgeFactory,
-        SafeBridgeLoader $safeLoader
-    ) {
-        $this->bridgeFactory = $bridgeFactory;
-        $this->safeLoader = $safeLoader;
+    public function __construct(private BridgeFactory $bridgeFactory, private SafeBridgeLoader $safeLoader)
+    {
     }
 
     public function __invoke(Request $request): Response

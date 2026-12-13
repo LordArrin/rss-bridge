@@ -55,7 +55,7 @@ final class AuthorTodayBridge extends BridgeAbstract
         ],
     ];
 
-    public const CSS = [
+    public const array CSS = [
         'status' => 'margin-bottom:10px',
         'label' => 'display:inline-block;padding:2px 6px;border-radius:3px;color:#ffffff;white-space:nowrap',
         'label_primary' => 'background:#337ab7',
@@ -74,20 +74,20 @@ final class AuthorTodayBridge extends BridgeAbstract
         'code' => 'white-space:pre-wrap;overflow-wrap:break-word;word-break:break-word;margin:8px 0;padding:8px;font-family:monospace;font-size:13px',
     ];
 
-    private const ITEM_LIMIT = 5;
-    private const FULL_TEXT_LIMIT = 3;
-    private const MAX_CHAPTER_REQUESTS = 8;
-    private const CHAPTER_CACHE_TTL = 604800;
-    private const PAID_CACHE_TTL = 86400;
-    private const MIN_DELAY_US = 1000000;
-    private const MAX_DELAY_US = 3000000;
-    private const FOOTER_SEARCH_DEPTH = 8;
-    private const ADULT_COOKIE = 'AdultUser=true';
-    private const COLOR_STYLE_PATTERN = '/(?<![-\w])(?:color|background|background-color)\s*:[^;"\']*(?:;|$)/i';
-    private const CHAPTER_TAG_PATTERN = '/<(p|br|div|span|em|strong|i|b|img|hr|pre|ul|ol|li|blockquote|h[1-6])\b/i';
-    private const MOJIBAKE_PATTERN = '/[\x{0460}-\x{04FF}\x{A640}-\x{A69F}]/u';
+    private const int ITEM_LIMIT = 5;
+    private const int FULL_TEXT_LIMIT = 3;
+    private const int MAX_CHAPTER_REQUESTS = 8;
+    private const int CHAPTER_CACHE_TTL = 604800;
+    private const int PAID_CACHE_TTL = 86400;
+    private const int MIN_DELAY_US = 1000000;
+    private const int MAX_DELAY_US = 3000000;
+    private const int FOOTER_SEARCH_DEPTH = 8;
+    private const string ADULT_COOKIE = 'AdultUser=true';
+    private const string COLOR_STYLE_PATTERN = '/(?<![-\w])(?:color|background|background-color)\s*:[^;"\']*(?:;|$)/i';
+    private const string CHAPTER_TAG_PATTERN = '/<(p|br|div|span|em|strong|i|b|img|hr|pre|ul|ol|li|blockquote|h[1-6])\b/i';
+    private const string MOJIBAKE_PATTERN = '/[\x{0460}-\x{04FF}\x{A640}-\x{A69F}]/u';
 
-    private const AUTH_COOKIES = [
+    private const array AUTH_COOKIES = [
         'login_cookie' => 'LoginCookie',
         'trusted_token' => 'TrustedToken',
         'ng_login_cookie' => 'ngLoginCookie',
@@ -374,7 +374,7 @@ final class AuthorTodayBridge extends BridgeAbstract
             $count = self::FULL_TEXT_LIMIT;
         }
 
-        $count = max(1, min(self::FULL_TEXT_LIMIT, $count));
+        $count = clamp($count, 1, self::FULL_TEXT_LIMIT);
 
         foreach ($items as $item) {
             if (count($this->items) >= $count || $this->chapterRequests >= self::MAX_CHAPTER_REQUESTS) {
@@ -959,7 +959,7 @@ final class AuthorTodayBridge extends BridgeAbstract
 
     private function extractSizeText(?\Dom\Element $label, string $labelText, string $adultText): string
     {
-        $statusNode = $label !== null ? $label->parentElement : null;
+        $statusNode = $label?->parentElement;
 
         if ($statusNode === null) {
             return '';

@@ -242,7 +242,7 @@ final class WashingtonPostBridge extends BridgeAbstract
                         $dt = new \DateTime((string)$entry['content'], new \DateTimeZone('America/New_York'));
                         $formatted = $dt->format('l, F j, Y g:i A T');
                         $html .= '<span>' . $formatted . '</span>';
-                    } catch (\Exception $e) {
+                    } catch (\Exception) {
                         $html .= '<span>' . htmlspecialchars((string)$entry['content']) . '</span>';
                     }
                 }

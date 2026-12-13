@@ -32,8 +32,8 @@ final class ThreadsBridge extends BridgeAbstract
         ],
     ];
 
-    private const THREAD_CODE_LENGTH = 11;
-    private const USERNAME_REGEX = '/^(https?:\/\/)?(www\.)?threads\.com\/(@)?([^\/?\n]+)/';
+    private const int THREAD_CODE_LENGTH = 11;
+    private const string USERNAME_REGEX = '/^(https?:\/\/)?(www\.)?threads\.com\/(@)?([^\/?\n]+)/';
 
     private ?string $feedName = null;
 

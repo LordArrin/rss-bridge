@@ -400,7 +400,7 @@ final class TgWSProxy extends ProxyAbstract
     private function directFallback(string $url, array $options): string
     {
         $fallbackOptions = array_merge($options, ['use_cache' => false]);
-        return (new DirectProxy($this->config))->getHtml($url, $fallbackOptions);
+        return new DirectProxy($this->config)->getHtml($url, $fallbackOptions);
     }
 
     /**
@@ -461,10 +461,7 @@ final class TgWSProxy extends ProxyAbstract
         $connectTimeout = self::toInt($this->config['connect_timeout'] ?? 5, 5);
         $requestTimeout = self::toInt($this->config['request_timeout'] ?? 20, 20);
         $maxRetries = self::toInt($this->config['retries'] ?? 2, 2);
-        $budget = min(
-            max(1, self::toInt($this->config['budget_seconds'] ?? self::MAX_BUDGET_SECONDS, self::MAX_BUDGET_SECONDS)),
-            self::MAX_BUDGET_SECONDS
-        );
+        $budget = clamp(self::toInt($this->config['budget_seconds'] ?? self::MAX_BUDGET_SECONDS, self::MAX_BUDGET_SECONDS), 1, self::MAX_BUDGET_SECONDS);
         $deadline = $this->applyFeedDeadline(microtime(true) + $budget);
 
         $lastException = null;
@@ -703,10 +700,7 @@ final class TgWSProxy extends ProxyAbstract
     {
         $connectTimeout = self::toInt($this->config['connect_timeout'] ?? 5, 5);
         $maxRetries = self::toInt($this->config['retries'] ?? 2, 2);
-        $budget = min(
-            max(1, self::toInt($this->config['budget_seconds'] ?? self::MAX_BUDGET_SECONDS, self::MAX_BUDGET_SECONDS)),
-            self::MAX_BUDGET_SECONDS
-        );
+        $budget = clamp(self::toInt($this->config['budget_seconds'] ?? self::MAX_BUDGET_SECONDS, self::MAX_BUDGET_SECONDS), 1, self::MAX_BUDGET_SECONDS);
         $deadline = $this->applyFeedDeadline(microtime(true) + $budget);
 
         $maxSize = self::toInt($options['max_size'] ?? 0, 0);
@@ -926,14 +920,7 @@ final class TgWSProxy extends ProxyAbstract
         if (preg_match('/http (\d{3})/', $errorMsg, $m) === 1) {
             return in_array((int) $m[1], self::RETRYABLE_HTTP_CODES, true) === true;
         }
-
-        foreach (self::RETRYABLE_ERROR_PATTERNS as $pattern) {
-            if (str_contains($errorMsg, $pattern) === true) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(self::RETRYABLE_ERROR_PATTERNS, fn($pattern): bool => str_contains($errorMsg, $pattern) === true);
     }
 
     private function isRetryableProxyError(string $message): bool
@@ -966,13 +953,6 @@ final class TgWSProxy extends ProxyAbstract
                 return true;
             }
         }
-
-        foreach (['connection reset', 'connection refused', 'could not connect', 'timed out'] as $pattern) {
-            if (str_contains($errorMsgLower, $pattern) === true) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(['connection reset', 'connection refused', 'could not connect', 'timed out'], fn($pattern): bool => str_contains($errorMsgLower, $pattern) === true);
     }
 }

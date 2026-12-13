@@ -17,7 +17,7 @@ final class FormatFactory
      *
      * @var array<string, class-string<FormatInterface>>
      */
-    private const BUILTIN_FORMATS = [
+    private const array BUILTIN_FORMATS = [
         'Atom'      => AtomFormat::class,
         'Html'      => HtmlFormat::class,
         'Json'      => JsonFormat::class,

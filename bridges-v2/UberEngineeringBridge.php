@@ -17,9 +17,9 @@ final class UberEngineeringBridge extends BridgeAbstract
 
     public const PARAMETERS = [];
 
-    public const ARTICLE_FEED_PATH = '/us/en/blog/engineering/';
+    public const string ARTICLE_FEED_PATH = '/us/en/blog/engineering/';
 
-    private const CSS = [
+    private const array CSS = [
         'image' => 'max-width: 800px; width: auto; height: auto;',
     ];
 
@@ -91,7 +91,7 @@ final class UberEngineeringBridge extends BridgeAbstract
             throwServerException('Unable to parse article feed data');
         }
 
-        return array_values(array_filter($articles, fn($v): bool => is_array($v)));
+        return array_values(array_filter($articles, is_array(...)));
     }
 
     private static function normalizeUrl(string $url): string

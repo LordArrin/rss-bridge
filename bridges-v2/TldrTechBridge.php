@@ -17,8 +17,8 @@ final class TldrTechBridge extends BridgeAbstract
 
     public const CACHE_TIMEOUT = 10800;
 
-    private const MAX_TITLE_LENGTH = 60;
-    private const MIN_TITLE_SPACE_POS = 30;
+    private const int MAX_TITLE_LENGTH = 60;
+    private const int MIN_TITLE_SPACE_POS = 30;
 
     public const PARAMETERS = [
         '' => [
@@ -133,7 +133,7 @@ final class TldrTechBridge extends BridgeAbstract
                     return;
                 }
                 $this->saveCacheValue($cacheKey, $html, 86400);
-            } catch (\Exception $e) {
+            } catch (\Exception) {
                 return;
             }
         }

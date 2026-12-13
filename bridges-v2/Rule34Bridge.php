@@ -12,7 +12,7 @@ final class Rule34Bridge extends GelbooruBase
 {
     public const NAME = 'Rule34';
     public const URI = 'https://api.rule34.xxx/';
-    public const VIEW_URI = 'https://rule34.xxx/';
+    public const string VIEW_URI = 'https://rule34.xxx/';
     public const DESCRIPTION = 'Returns images from rule34.xxx search';
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 1800;

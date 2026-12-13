@@ -14,7 +14,7 @@ final class MagicTheGatheringBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 86400;
 
-    private const CSS = [
+    private const array CSS = [
         'img' => 'display: block; float: none; clear: both; max-width: 800px; width: auto; height: auto; margin: 16px 0; padding: 0;',
     ];
 

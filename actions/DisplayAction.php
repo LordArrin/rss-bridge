@@ -40,29 +40,16 @@ use RSSBridge\Utils\Url;
  */
 final class DisplayAction implements ActionInterface
 {
-    private CacheInterface $cache;
-    private Logger $logger;
-    private BridgeFactory $bridgeFactory;
-    private SafeBridgeLoader $safeLoader;
-
-    private const DATA_WAIT_MS = 10000;
-    private const DATA_POLL_MS = 200;
-    private const BACKOFF_FLOOR = 120;
-    private const BROKEN_BRIDGE_BACKOFF = 600;
+    private const int DATA_WAIT_MS = 10000;
+    private const int DATA_POLL_MS = 200;
+    private const int BACKOFF_FLOOR = 120;
+    private const int BROKEN_BRIDGE_BACKOFF = 600;
 
     /** IMF-fixdate (RFC 9110) */
-    private const HTTP_DATE_FORMAT = 'D, d M Y H:i:s \G\M\T';
+    private const string HTTP_DATE_FORMAT = 'D, d M Y H:i:s \G\M\T';
 
-    public function __construct(
-        CacheInterface $cache,
-        Logger $logger,
-        BridgeFactory $bridgeFactory,
-        SafeBridgeLoader $safeLoader
-    ) {
-        $this->cache = $cache;
-        $this->logger = $logger;
-        $this->bridgeFactory = $bridgeFactory;
-        $this->safeLoader = $safeLoader;
+    public function __construct(private CacheInterface $cache, private Logger $logger, private BridgeFactory $bridgeFactory, private SafeBridgeLoader $safeLoader)
+    {
     }
 
     /**
@@ -108,7 +95,7 @@ final class DisplayAction implements ActionInterface
         }
 
         try {
-            $formatObj = (new FormatFactory())->create($format);
+            $formatObj = new FormatFactory()->create($format);
         } catch (\InvalidArgumentException $e) {
             return new Response(render(__DIR__ . '/../templates/error.html.php', ['message' => $e->getMessage()]), 400);
         }
@@ -145,7 +132,7 @@ final class DisplayAction implements ActionInterface
         // a bridge CACHE_TIMEOUT above MAX_MAX_AGE stays "fresh" server-side
         // while readers see Age exceed max-age and revalidate in a loop without
         // the feed ever regenerating (RFC 9111: age must not exceed freshness).
-        $ttl = max(0, min(CacheMiddleware::MAX_MAX_AGE, $ttl));
+        $ttl = clamp($ttl, 0, CacheMiddleware::MAX_MAX_AGE);
 
         $request = $request->withAttribute('_resolved_cache_timeout', $ttl);
 
@@ -290,7 +277,7 @@ final class DisplayAction implements ActionInterface
 
             if ($isPermanentClient === false) {
                 $retryAfter = ($e instanceof \HttpException) ? $e->retryAfter : null;
-                $backoff = max(self::BACKOFF_FLOOR, min(3600, $retryAfter ?? self::BACKOFF_FLOOR));
+                $backoff = clamp($retryAfter ?? self::BACKOFF_FLOOR, self::BACKOFF_FLOOR, 3600);
                 $request->withAttribute('_bridge_backoff', $backoff);
                 $request->withAttribute('_bridge_failure_status', $statusCode);
             }
@@ -524,7 +511,7 @@ final class DisplayAction implements ActionInterface
                     $report = $decoded;
                     $count = $decoded['count'];
                 }
-            } catch (\JsonException $e) {
+            } catch (\JsonException) {
                 $report = null;
             }
         }
@@ -558,7 +545,7 @@ final class DisplayAction implements ActionInterface
             $maintainers = [$bridge->getMaintainer()];
         }
 
-        $maintainers = array_map('trim', $maintainers);
+        $maintainers = array_map(trim(...), $maintainers);
 
         $phpVer = phpversion();
 

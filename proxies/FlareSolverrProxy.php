@@ -32,13 +32,7 @@ final class FlareSolverrProxy extends ProxyAbstract
         $this->baseUrl = rtrim(self::toString($this->config['url'] ?? ''), '/');
         $this->apiUrl = $this->baseUrl . '/v1';
         $this->sessionName = self::toString($this->config['session_name'] ?? 'rss_bridge_session', 'rss_bridge_session');
-        $this->maxTimeoutMs = max(
-            self::MIN_TIMEOUT_MS,
-            min(
-                self::MAX_TIMEOUT_MS,
-                self::toInt($this->config['timeout'] ?? 180000, 180000)
-            )
-        );
+        $this->maxTimeoutMs = clamp(self::toInt($this->config['timeout'] ?? 180000, 180000), self::MIN_TIMEOUT_MS, self::MAX_TIMEOUT_MS);
         $this->timeout = intdiv($this->maxTimeoutMs, 1000) + self::CURL_TIMEOUT_HEADROOM;
         $ttlMinutes = self::toInt($this->config['session_ttl_minutes'] ?? 0, 0);
         $this->sessionTtlMinutes = $ttlMinutes > 0 ? $ttlMinutes : null;
@@ -309,7 +303,7 @@ final class FlareSolverrProxy extends ProxyAbstract
     {
         $waitMs = $returnOnlyCookies === true ? 0 : $this->calculateWaitTime($url, $options);
         $requestedTimeout = self::toInt($options['timeout'] ?? $this->maxTimeoutMs, $this->maxTimeoutMs);
-        $clampedTimeout = max(self::MIN_TIMEOUT_MS, min(self::MAX_TIMEOUT_MS, $requestedTimeout));
+        $clampedTimeout = clamp($requestedTimeout, self::MIN_TIMEOUT_MS, self::MAX_TIMEOUT_MS);
 
         $payload = [
             'cmd' => 'request.get',
@@ -475,14 +469,7 @@ final class FlareSolverrProxy extends ProxyAbstract
             'Timeout after',
             'size limit exceeded',
         ];
-
-        foreach ($markers as $marker) {
-            if (stripos($message, $marker) !== false) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all($markers, fn($marker): bool => !(stripos($message, $marker) !== false));
     }
 
     /**
@@ -491,7 +478,7 @@ final class FlareSolverrProxy extends ProxyAbstract
     private function curlTimeoutSeconds(array $payload): int
     {
         if (isset($payload['maxTimeout']) === true) {
-            $ms = max(self::MIN_TIMEOUT_MS, min(self::MAX_TIMEOUT_MS, self::toInt($payload['maxTimeout'], $this->maxTimeoutMs)));
+            $ms = clamp(self::toInt($payload['maxTimeout'], $this->maxTimeoutMs), self::MIN_TIMEOUT_MS, self::MAX_TIMEOUT_MS);
             return $this->clampSecondsToDeadline(intdiv($ms, 1000) + self::CURL_TIMEOUT_HEADROOM);
         }
 

@@ -16,14 +16,11 @@ use RSSBridge\Paths;
  */
 final class CacheFactory
 {
-    private Logger $logger;
-
     /** @var array<string, bool> */
     private static array $verifiedSockets = [];
 
-    public function __construct(Logger $logger)
+    public function __construct(private Logger $logger)
     {
-        $this->logger = $logger;
     }
 
     public function create(?string $name = null): CacheInterface

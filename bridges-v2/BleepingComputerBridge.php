@@ -181,14 +181,7 @@ final class BleepingComputerBridge extends FeedExpander
             if ($child instanceof \Dom\Element === false || $child->localName !== 'div') {
                 continue;
             }
-
-            $hasSponsorLink = false;
-            foreach (self::SPONSOR_DOMAINS as $domain) {
-                if ($child->querySelector('a[href*="' . $domain . '"]') !== null) {
-                    $hasSponsorLink = true;
-                    break;
-                }
-            }
+            $hasSponsorLink = array_any(self::SPONSOR_DOMAINS, fn($domain): bool => $child->querySelector('a[href*="' . $domain . '"]') !== null);
 
             $style = $child->getAttribute('style') ?? '';
             $hasClass = ($child->getAttribute('class') ?? '') !== '';

@@ -13,15 +13,8 @@ use RSSBridge\SafeBridgeLoader;
 
 final class ConnectivityAction implements ActionInterface
 {
-    private BridgeFactory $bridgeFactory;
-    private SafeBridgeLoader $safeLoader;
-
-    public function __construct(
-        BridgeFactory $bridgeFactory,
-        SafeBridgeLoader $safeLoader
-    ) {
-        $this->bridgeFactory = $bridgeFactory;
-        $this->safeLoader = $safeLoader;
+    public function __construct(private BridgeFactory $bridgeFactory, private SafeBridgeLoader $safeLoader)
+    {
     }
 
     public function __invoke(Request $request): Response
@@ -82,7 +75,7 @@ final class ConnectivityAction implements ActionInterface
             if (in_array($result['http_code'], [200], true) === true) {
                 $result['successful'] = true;
             }
-        } catch (\Exception $e) {
+        } catch (\Exception) {
         }
 
         return new Response(Json::encode($result), 200, ['content-type' => 'text/json']);

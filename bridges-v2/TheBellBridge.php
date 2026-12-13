@@ -14,9 +14,9 @@ final class TheBellBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    private const API_URL = 'https://thebell.io/api/v2/graphql';
-    private const TIMESTAMP_DIVISOR = 1000;
-    private const STORAGE_PATH = '/storage_v';
+    private const string API_URL = 'https://thebell.io/api/v2/graphql';
+    private const int TIMESTAMP_DIVISOR = 1000;
+    private const string STORAGE_PATH = '/storage_v';
 
     public const PARAMETERS = [[
         'category' => [
@@ -43,7 +43,7 @@ final class TheBellBridge extends BridgeAbstract
         ],
     ]];
 
-    public const TEST_DETECT_PARAMETERS = [
+    public const array TEST_DETECT_PARAMETERS = [
         'https://thebell.io/category/exclusive' => ['category' => 'exclusive'],
         'https://thebell.io/' => [],
     ];

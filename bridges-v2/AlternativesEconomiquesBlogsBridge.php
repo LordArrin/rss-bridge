@@ -17,7 +17,7 @@ final class AlternativesEconomiquesBlogsBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 4800;
 
-    public const FAVICON = 'https://www.alternatives-economiques.fr/themes/custom/front/favicon.ico';
+    public const string FAVICON = 'https://www.alternatives-economiques.fr/themes/custom/front/favicon.ico';
 
     public const PARAMETERS = [
         [
@@ -130,7 +130,7 @@ final class AlternativesEconomiquesBlogsBridge extends BridgeAbstract
             if ($contentNode !== null) {
                 $contentHtml .= $this->getInnerHtml($contentNode, $articleDom);
             }
-        } catch (\HttpException $e) {
+        } catch (\HttpException) {
             $contentHtml .= '<p>Failed to load article content.</p>';
         }
 

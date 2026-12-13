@@ -10,7 +10,7 @@ final class HaveIBeenPwnedBridge extends BridgeAbstract
 {
     public const NAME = 'Have I Been Pwned (HIBP)';
     public const URI = 'https://haveibeenpwned.com';
-    public const API_URI = 'https://haveibeenpwned.com/api/v3';
+    public const string API_URI = 'https://haveibeenpwned.com/api/v3';
     public const DESCRIPTION = 'Returns list of Pwned websites';
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
@@ -35,7 +35,7 @@ final class HaveIBeenPwnedBridge extends BridgeAbstract
         ],
     ];
 
-    private const BREACH_TYPES = [
+    private const array BREACH_TYPES = [
         'IsVerified' => [
             false => 'Unverified breach, may be sourced from elsewhere',
         ],

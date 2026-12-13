@@ -29,7 +29,6 @@ use RSSBridge\Utils\Url;
  */
 final class SQLiteCache extends AbstractCache
 {
-    private readonly Logger $logger;
     private readonly bool $enablePurge;
 
     /** @var array<string, int> */
@@ -40,7 +39,7 @@ final class SQLiteCache extends AbstractCache
      * SQLITE_* constants, so we carry the value ourselves (stable since
      * SQLite 2.x).
      */
-    private const SQLITE_BUSY = 5;
+    private const int SQLITE_BUSY = 5;
 
     private readonly \SQLite3 $db;
     private readonly int $busyTimeoutMs;
@@ -48,10 +47,8 @@ final class SQLiteCache extends AbstractCache
     /**
      * @param array<string, mixed> $config
      */
-    public function __construct(Logger $logger, array $config)
+    public function __construct(private readonly Logger $logger, array $config)
     {
-        $this->logger = $logger;
-
         $default = [
             'file'         => null,
             'timeout'      => 5000,
@@ -217,7 +214,7 @@ final class SQLiteCache extends AbstractCache
         } catch (\Exception $e) {
             try {
                 @$this->db->exec('ROLLBACK');
-            } catch (\Exception $inner) {
+            } catch (\Exception) {
             }
             $this->logger->warning(sprintf(
                 'SQLite lock acquire failed (%s): proceeding without single-flight',

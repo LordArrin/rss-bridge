@@ -46,7 +46,7 @@ final class GitHubPullRequestBridge extends BridgeAbstract
         ],
     ];
 
-    private const ALLOWED_TAGS = '<a><p><br><strong><em><code><pre><blockquote><ul><ol><li><table><thead><tbody><tr><th><td><img><h1><h2><h3><h4><h5><h6><hr><del><details><summary>';
+    private const string ALLOWED_TAGS = '<a><p><br><strong><em><code><pre><blockquote><ul><ol><li><table><thead><tbody><tr><th><td><img><h1><h2><h3><h4><h5><h6><hr><del><details><summary>';
 
     public function getName(): string
     {

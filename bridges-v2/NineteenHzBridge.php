@@ -205,7 +205,7 @@ final class NineteenHzBridge extends BridgeAbstract
                     'title' => $title,
                     'uri' => array_key_first($links) ?? $uri,
                     'content' => $content,
-                    'categories' => array_values(array_filter(array_map('trim', explode(',', $tags)), static fn(string $tag): bool => $tag !== '')),
+                    'categories' => array_values(array_filter(array_map(trim(...), explode(',', $tags)), static fn(string $tag): bool => $tag !== '')),
                 ];
             }
         }

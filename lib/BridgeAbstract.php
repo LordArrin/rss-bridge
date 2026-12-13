@@ -376,7 +376,7 @@ abstract class BridgeAbstract
 
     public function getShortName(): string
     {
-        return (new \ReflectionClass($this))->getShortName();
+        return new \ReflectionClass($this)->getShortName();
     }
 
     private static function stringify(mixed $value): string

@@ -216,7 +216,7 @@ final class IXBTGamesBridge extends FeedExpander
     {
         $fragment = parseHtmlFragment($html);
 
-        return $fragment !== null ? $fragment->querySelector('body') : null;
+        return $fragment?->querySelector('body');
     }
 
     private function prependEnclosure(\Dom\Element $body, string $enclosure): void
@@ -262,22 +262,19 @@ final class IXBTGamesBridge extends FeedExpander
 
     private function removeReadMoreSection(\Dom\Element $body): void
     {
-        // Ищем заголовки или абзацы, содержащие триггерную фразу
         $candidates = $body->querySelectorAll('h2, h3, h4, p, strong, b');
         foreach ($candidates as $el) {
             $text = mb_strtolower($el->textContent ?? '', 'UTF-8');
-            if (mb_strpos($text, 'читайте ещё материалы по теме') !== false || mb_strpos($text, 'читайте также') !== false) {
+            if (str_contains($text, 'читайте ещё материалы по теме') === true || str_contains($text, 'читайте также') === true) {
                 $parent = $el->parentElement;
                 if ($parent !== null) {
                     $current = $el;
-                    // Удаляем сам элемент с фразой и все последующие соседние элементы до конца родителя
                     while ($current !== null) {
                         $next = $current->nextElementSibling;
                         $current->remove();
                         $current = $next;
                     }
                 }
-                // Прерываем после первого совпадения, так как блок всегда в конце
                 break;
             }
         }

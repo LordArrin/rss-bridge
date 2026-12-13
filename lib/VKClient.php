@@ -223,7 +223,7 @@ final class VKClient
     {
         $params = [
             'owner_id' => $ownerId,
-            'count' => max(1, min(self::MAX_VIDEO_COUNT, $count)),
+            'count' => clamp($count, 1, self::MAX_VIDEO_COUNT),
             'offset' => max(0, $offset),
             'sort_album' => 0,
         ];

@@ -27,7 +27,6 @@ final class FileCache extends AbstractCache
 {
     private readonly string $path;
     private readonly bool $enablePurge;
-    private readonly Logger $logger;
 
     /** @var array<string, resource> */
     private array $lockHandles = [];
@@ -35,10 +34,8 @@ final class FileCache extends AbstractCache
     /**
      * @param array<string, mixed> $config
      */
-    public function __construct(Logger $logger, array $config = [])
+    public function __construct(private readonly Logger $logger, array $config = [])
     {
-        $this->logger = $logger;
-
         $default = [
             'path'         => null,
             'enable_purge' => true,
@@ -254,7 +251,7 @@ final class FileCache extends AbstractCache
 
         try {
             $decoded = json_decode($data, true, 512, \JSON_THROW_ON_ERROR);
-        } catch (\JsonException $e) {
+        } catch (\JsonException) {
             @unlink($cacheFile);
             return;
         }

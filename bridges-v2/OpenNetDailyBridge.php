@@ -16,19 +16,19 @@ final class OpenNetDailyBridge extends FeedExpander
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 43200;
 
-    private const FEEDS = [
+    private const array FEEDS = [
         'full' => 'https://opennet.ru/opennews/opennews_full_utf.rss',
         'main' => 'https://opennet.ru/opennews/opennews_6.rss',
         'mini' => 'https://opennet.ru/opennews/opennews_mini.rss',
     ];
 
-    private const FEED_LABELS = [
+    private const array FEED_LABELS = [
         'full' => 'OpenNet.ru: All news (with full text)',
         'main' => 'OpenNet.ru: Main news',
         'mini' => 'OpenNet.ru: Mini news',
     ];
 
-    private const CSS = [
+    private const array CSS = [
         'wrapper' => 'font-size:14px; line-height:1.6; word-wrap:break-word;',
         'item'    => 'margin:0 0 16px 0;',
         'head'    => 'margin:0 0 6px 0;',
@@ -77,7 +77,7 @@ final class OpenNetDailyBridge extends FeedExpander
         $tzString = date_default_timezone_get();
         $tz = new \DateTimeZone($tzString);
 
-        $todayStart = (new \DateTimeImmutable('now', $tz))->setTime(0, 0, 0);
+        $todayStart = new \DateTimeImmutable('now', $tz)->setTime(0, 0, 0);
         $yesterday = $todayStart->modify('-1 day');
 
         $this->dayStart = $yesterday->getTimestamp();
@@ -148,7 +148,7 @@ final class OpenNetDailyBridge extends FeedExpander
         $content = sprintf('<div style="%s">', self::CSS['wrapper']);
 
         foreach ($entries as $entry) {
-            $time = (new \DateTimeImmutable('@' . $entry['ts']))->setTimezone($tz)->format('H:i');
+            $time = new \DateTimeImmutable('@' . $entry['ts'])->setTimezone($tz)->format('H:i');
 
             $content .= sprintf('<div style="%s">', self::CSS['item']);
             $content .= sprintf(

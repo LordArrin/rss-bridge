@@ -12,18 +12,8 @@ use RSSBridge\Http\Response;
 
 final class FrontpageAction implements ActionInterface
 {
-    private BridgeFactory $bridgeFactory;
-    private SafeBridgeLoader $safeLoader;
-    private BridgeMetadataCache $metadataCache;
-
-    public function __construct(
-        BridgeFactory $bridgeFactory,
-        SafeBridgeLoader $safeLoader,
-        BridgeMetadataCache $metadataCache
-    ) {
-        $this->bridgeFactory = $bridgeFactory;
-        $this->safeLoader = $safeLoader;
-        $this->metadataCache = $metadataCache;
+    public function __construct(private BridgeFactory $bridgeFactory, private SafeBridgeLoader $safeLoader, private BridgeMetadataCache $metadataCache)
+    {
     }
 
     public function __invoke(Request $request): Response

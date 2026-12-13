@@ -14,9 +14,9 @@ final class SkyArteBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 21600;
 
-    public const MAX_ARTICLES = 5;
+    public const int MAX_ARTICLES = 5;
 
-    private const CSS = [
+    private const array CSS = [
         'image' => 'max-width: 800px; width: auto; height: auto;',
     ];
 

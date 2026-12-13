@@ -22,7 +22,7 @@ final class FLZBridge extends BridgeAbstract
         'password' => ['required' => false],
     ];
 
-    public const CONTEXT = 'Build Feed';
+    public const string CONTEXT = 'Build Feed';
 
     public const PARAMETERS = [
         self::CONTEXT => [
@@ -96,7 +96,7 @@ final class FLZBridge extends BridgeAbstract
         ],
     ];
 
-    public const SECTIONS = [
+    public const array SECTIONS = [
         'r_blaulicht' => 'blaulicht',
         'r_bayern' => 'bayern',
         'r_deutschlandunddiewelt' => 'deutschlandunddiewelt',
@@ -106,7 +106,7 @@ final class FLZBridge extends BridgeAbstract
         'r_ratgeber' => 'ratgeber',
     ];
 
-    public const PLACES = [
+    public const array PLACES = [
         'g_stadt_ansbach' => ['Ansbach'],
         'g_lk_ansbach' => [
             'Adelshofen', 'Arberg', 'Aurach', 'Bechhofen', 'Bruckberg', 'Buch am Wald',
@@ -136,7 +136,7 @@ final class FLZBridge extends BridgeAbstract
         ],
     ];
 
-    public const AD_SECTION = '/sonderthemen';
+    public const string AD_SECTION = '/sonderthemen';
 
     private const string RSS_ENDPOINT = 'https://www.flz.de/api/content/public/rss?path=';
     private const string SSO_URI = 'https://sso.flz.de/auth/authorize?client_id=pscontent-portal&redirect_uri=https://www.flz.de/abo_service';
@@ -228,7 +228,7 @@ final class FLZBridge extends BridgeAbstract
     {
         $fields = $this->checkedFields(array_merge(array_keys(self::SECTIONS), array_keys(self::PLACES)));
         $names = array_merge(
-            array_map([$this, 'fieldLabel'], $fields),
+            array_map($this->fieldLabel(...), $fields),
             $this->getIndividualPlace()
         );
 

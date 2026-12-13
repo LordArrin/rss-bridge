@@ -19,24 +19,22 @@ use RSSBridge\Logger\Logger;
  */
 final class MemcachedCache extends AbstractCache
 {
-    private readonly Logger $logger;
     private readonly \Memcached $conn;
-    private readonly string $cachePrefix;
-    private readonly bool $allowFlush;
+    private readonly string $cachePrefix = 'rssbridge:';
 
     /** @var array<string, string> */
     private array $lockTokens = [];
 
     // Memcached result codes
-    private const RES_SUCCESS = \Memcached::RES_SUCCESS;
-    private const RES_NOTFOUND = \Memcached::RES_NOTFOUND;
-    private const RES_NOTSTORED = \Memcached::RES_NOTSTORED;
-    private const RES_DATA_EXISTS = \Memcached::RES_DATA_EXISTS;
-    private const RES_E2BIG = \Memcached::RES_E2BIG;
-    private const RES_TIMEOUT = \Memcached::RES_TIMEOUT;
-    private const RES_SERVER_ERROR = \Memcached::RES_SERVER_ERROR;
-    private const RES_CONNECTION_FAILURE = \Memcached::RES_CONNECTION_FAILURE;
-    private const RES_HOST_LOOKUP_FAILURE = \Memcached::RES_HOST_LOOKUP_FAILURE;
+    private const int RES_SUCCESS = \Memcached::RES_SUCCESS;
+    private const int RES_NOTFOUND = \Memcached::RES_NOTFOUND;
+    private const int RES_NOTSTORED = \Memcached::RES_NOTSTORED;
+    private const int RES_DATA_EXISTS = \Memcached::RES_DATA_EXISTS;
+    private const int RES_E2BIG = \Memcached::RES_E2BIG;
+    private const int RES_TIMEOUT = \Memcached::RES_TIMEOUT;
+    private const int RES_SERVER_ERROR = \Memcached::RES_SERVER_ERROR;
+    private const int RES_CONNECTION_FAILURE = \Memcached::RES_CONNECTION_FAILURE;
+    private const int RES_HOST_LOOKUP_FAILURE = \Memcached::RES_HOST_LOOKUP_FAILURE;
 
     /**
      * Default memcached item ceiling (1 MB). A server started with -I can raise
@@ -45,17 +43,17 @@ final class MemcachedCache extends AbstractCache
      * tuning. The configured itemSizeLimit may only LOWER the chunk threshold
      * (e.g. to satisfy a memory budget), never raise it above this default.
      */
-    private const MAX_ITEM_SIZE = 1048576;
+    private const int MAX_ITEM_SIZE = 1048576;
 
     /**
      * Safety margin for key overhead and JSON encoding growth.
      */
-    private const CHUNK_SAFETY = 65536;
+    private const int CHUNK_SAFETY = 65536;
 
     /**
      * Maximum number of chunks per logical key (guard against runaway values).
      */
-    private const MAX_CHUNKS = 128;
+    private const int MAX_CHUNKS = 128;
 
     private readonly int $chunkSize;
     private readonly int $maxChunks;
@@ -83,17 +81,14 @@ final class MemcachedCache extends AbstractCache
     }
 
     public function __construct(
-        Logger $logger,
+        private readonly Logger $logger,
         string $host,
         int $port,
         string $socketPath = '',
         ?int $itemSizeLimit = null,
         ?int $maxChunks = null,
-        bool $allowFlush = false
+        private readonly bool $allowFlush = false
     ) {
-        $this->logger = $logger;
-        $this->allowFlush = $allowFlush;
-
         $effectiveLimit = self::MAX_ITEM_SIZE;
         if ($itemSizeLimit !== null && $itemSizeLimit > 0 && $itemSizeLimit < $effectiveLimit) {
             $effectiveLimit = $itemSizeLimit;
@@ -135,8 +130,6 @@ final class MemcachedCache extends AbstractCache
         if ($isUnixSocket === false) {
             $this->conn->setOption(\Memcached::OPT_TCP_NODELAY, true);
         }
-
-        $this->cachePrefix = 'rssbridge:';
     }
 
     public function get(string $key, mixed $default = null): mixed

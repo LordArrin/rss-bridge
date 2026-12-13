@@ -135,13 +135,13 @@ class SafeBridgeLoader
             'message' => $e->getMessage(),
             'file' => $e->getFile(),
             'line' => $e->getLine(),
-            'class' => get_class($e),
+            'class' => $e::class,
         ];
 
         $this->logger->error(sprintf(
             '[SafeBridgeLoader] Bridge "%s" failed to load: [%s] %s in %s:%d',
             $bridgeClassName,
-            get_class($e),
+            $e::class,
             $e->getMessage(),
             $e->getFile(),
             $e->getLine()

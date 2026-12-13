@@ -17,11 +17,11 @@ final class KilledbyGoogleBridge extends BridgeAbstract
 
     public const PARAMETERS = [];
 
-    private const CSS = [
+    private const array CSS = [
         'img' => 'display: block; float: none; clear: both; max-width: 50px; width: auto; height: auto; margin: 16px 0; padding: 0;',
     ];
 
-    private const ITEMS_LIMIT = 15;
+    private const int ITEMS_LIMIT = 15;
 
     public function collectData(): void
     {
@@ -60,7 +60,7 @@ final class KilledbyGoogleBridge extends BridgeAbstract
             try {
                 $openDate = new \DateTime($dateOpen);
                 $closeDate = new \DateTime($dateClose);
-            } catch (\Exception $e) {
+            } catch (\Exception) {
                 continue;
             }
 

@@ -144,8 +144,8 @@ function video_embed_iframe(string $url, array $options = []): string
     $title = isset($options['title']) === true && is_string($options['title']) === true ? $options['title'] : 'Video player';
     $lazy = isset($options['lazy']) === false || $options['lazy'] !== false;
 
-    $width = max(1, min(3840, $width));
-    $height = max(1, min(2160, $height));
+    $width = clamp($width, 1, 3840);
+    $height = clamp($height, 1, 2160);
 
     return sprintf(
         '<iframe src="%s" width="%d" height="%d" title="%s" loading="%s" frameborder="0" allow="%s" allowfullscreen></iframe>',

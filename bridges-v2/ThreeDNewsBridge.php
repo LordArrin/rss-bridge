@@ -117,7 +117,7 @@ final class ThreeDNewsBridge extends FeedExpander
 
         if ($digest === true) {
             $timezone = new \DateTimeZone(date_default_timezone_get());
-            $todayStart = (new \DateTimeImmutable('now', $timezone))->setTime(0, 0);
+            $todayStart = new \DateTimeImmutable('now', $timezone)->setTime(0, 0);
             $this->dayStart = $todayStart->modify('-1 day')->getTimestamp();
             $this->dayEnd = $todayStart->getTimestamp();
         }
@@ -254,11 +254,11 @@ final class ThreeDNewsBridge extends FeedExpander
     private function buildDigest(array $entries, string $category): array
     {
         $timezone = new \DateTimeZone(date_default_timezone_get());
-        $day = (new \DateTimeImmutable('@' . $this->dayStart))->setTimezone($timezone);
+        $day = new \DateTimeImmutable('@' . $this->dayStart)->setTimezone($timezone);
 
         $content = sprintf('<div style="%s">', self::CSS['wrapper']);
         foreach ($entries as $entry) {
-            $time = $entry['ts'] !== null ? (new \DateTimeImmutable('@' . $entry['ts']))->setTimezone($timezone)->format('H:i') : '';
+            $time = $entry['ts'] !== null ? new \DateTimeImmutable('@' . $entry['ts'])->setTimezone($timezone)->format('H:i') : '';
 
             $content .= sprintf('<div style="%s">', self::CSS['item']);
             $content .= sprintf(
@@ -321,7 +321,7 @@ final class ThreeDNewsBridge extends FeedExpander
     {
         $fragment = parseHtmlFragment($html);
 
-        return $fragment !== null ? $fragment->querySelector('body') : null;
+        return $fragment?->querySelector('body');
     }
 
     private function prependEnclosure(\Dom\Element $body, string $enclosure): void

@@ -195,7 +195,7 @@ function render_draftjs_to_html(string $jsonContent): string
         }
 
         return str_replace("\n", '<br>', $output);
-    } catch (\Throwable $e) {
+    } catch (\Throwable) {
         return e($jsonContent);
     }
 }

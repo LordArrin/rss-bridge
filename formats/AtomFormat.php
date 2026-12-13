@@ -21,9 +21,9 @@ final class AtomFormat extends FormatAbstract
 {
     public const MIME_TYPE = 'application/atom+xml';
 
-    protected const ATOM_NS = 'http://www.w3.org/2005/Atom';
-    protected const MRSS_NS = 'http://search.yahoo.com/mrss/';
-    protected const ITUNES_NS = 'http://www.itunes.com/dtds/podcast-1.0.dtd';
+    protected const string ATOM_NS = 'http://www.w3.org/2005/Atom';
+    protected const string MRSS_NS = 'http://search.yahoo.com/mrss/';
+    protected const string ITUNES_NS = 'http://www.itunes.com/dtds/podcast-1.0.dtd';
 
     public function getMimeType(): string
     {

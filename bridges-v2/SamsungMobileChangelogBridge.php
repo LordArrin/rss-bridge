@@ -16,10 +16,10 @@ final class SamsungMobileChangelogBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 86400;
 
-    public const STR_BUILD_NUMBER = 'Build Number';
-    public const STR_ANDROID_VERSION = 'Android version';
-    public const STR_RELEASE_DATE = 'Release Date';
-    public const STR_SECURITY_PATCH_LEVEL = 'Security patch level';
+    public const string STR_BUILD_NUMBER = 'Build Number';
+    public const string STR_ANDROID_VERSION = 'Android version';
+    public const string STR_RELEASE_DATE = 'Release Date';
+    public const string STR_SECURITY_PATCH_LEVEL = 'Security patch level';
 
     public const PARAMETERS = [
         [

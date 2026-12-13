@@ -26,10 +26,10 @@ final class BastaBridge extends BridgeAbstract
         ]
     ]];
 
-    private const ANTI_BOT_COOKIE_NAME = 'ngacookie';
-    private const ANTI_BOT_FALLBACK_VALUE = 'miamv2';
-    private const ANTI_BOT_COOKIE_TTL = 604800;
-    private const ANTI_BOT_CACHE_KEY = 'basta_antibot_cookie_v1';
+    private const string ANTI_BOT_COOKIE_NAME = 'ngacookie';
+    private const string ANTI_BOT_FALLBACK_VALUE = 'miamv2';
+    private const int ANTI_BOT_COOKIE_TTL = 604800;
+    private const string ANTI_BOT_CACHE_KEY = 'basta_antibot_cookie_v1';
 
     public function collectData(): void
     {
@@ -194,7 +194,7 @@ final class BastaBridge extends BridgeAbstract
                     $value = $extracted;
                 }
             }
-        } catch (\Throwable $e) {
+        } catch (\Throwable) {
         }
 
         $cache->set(self::ANTI_BOT_CACHE_KEY, $value, self::ANTI_BOT_COOKIE_TTL);
@@ -338,7 +338,7 @@ final class BastaBridge extends BridgeAbstract
             $sanitizedBody = sanitize_image($body);
 
             $img->setAttribute('src', 'data:' . $mime . ';base64,' . base64_encode($sanitizedBody));
-        } catch (\Throwable $e) {
+        } catch (\Throwable) {
             // On failure, silently keep the original src URL as a fallback
         }
     }

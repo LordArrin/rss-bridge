@@ -25,11 +25,11 @@ final class DjMagDotComBridge extends BridgeAbstract
         ],
     ]];
 
-    private const MAX_LIMIT = 20;
-    private const DEFAULT_LIMIT = 10;
-    private const CATEGORY_NEWS = 'NEWS';
+    private const int MAX_LIMIT = 20;
+    private const int DEFAULT_LIMIT = 10;
+    private const string CATEGORY_NEWS = 'NEWS';
 
-    private const ALLOWED_TAGS = [
+    private const array ALLOWED_TAGS = [
         'p' => [],
         'h2' => [],
         'h3' => [],
@@ -50,7 +50,7 @@ final class DjMagDotComBridge extends BridgeAbstract
         'figcaption' => [],
     ];
 
-    private const CSS = [
+    private const array CSS = [
         'image' => 'display: block; max-width: 500px; height: auto; margin: 10px 0;',
     ];
 
@@ -198,7 +198,7 @@ final class DjMagDotComBridge extends BridgeAbstract
     {
         try {
             $html = (string) getContents($uri);
-        } catch (\Exception $e) {
+        } catch (\Exception) {
             return null;
         }
 
@@ -326,7 +326,7 @@ final class DjMagDotComBridge extends BridgeAbstract
         }
 
         if ($tagName === 'img') {
-            if (strpos($attrs, 'style=') === false) {
+            if (str_contains($attrs, 'style=') === false) {
                 $attrs .= ' style="' . self::CSS['image'] . '"';
             }
             return '<img' . $attrs . ' />';

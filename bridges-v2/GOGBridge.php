@@ -14,9 +14,9 @@ final class GOGBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    private const CATALOG_URL = 'https://catalog.gog.com/v1/catalog?limit=48&order=desc%3AstoreReleaseDate';
-    private const PRODUCT_URL = 'https://api.gog.com/products/%s?expand=description';
-    private const ITEM_LIMIT = 10;
+    private const string CATALOG_URL = 'https://catalog.gog.com/v1/catalog?limit=48&order=desc%3AstoreReleaseDate';
+    private const string PRODUCT_URL = 'https://api.gog.com/products/%s?expand=description';
+    private const int ITEM_LIMIT = 10;
 
     public function collectData(): void
     {

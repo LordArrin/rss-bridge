@@ -285,7 +285,7 @@ TXT,
 
         $hideAttachments = (bool) $this->getInput('hide_videos');
         $hideEmpty = (bool) $this->getInput('hide_empty');
-        $limit = max(1, min(self::MAX_POSTS, (int) ($this->getInput('limit') ?? self::DEFAULT_POST_LIMIT)));
+        $limit = clamp((int) ($this->getInput('limit') ?? self::DEFAULT_POST_LIMIT), 1, self::MAX_POSTS);
         $include = trim((string) ($this->getInput('include_keywords') ?? ''));
         $exclude = trim((string) ($this->getInput('exclude_keywords') ?? ''));
 

@@ -57,7 +57,7 @@ final class MicrosoftUpdateCatalogBridge extends BridgeAbstract
     public function collectData(): void
     {
         $this->searchUrl = $this->buildSearchUrl(trim((string) $this->getInput('url')));
-        $limit = max(1, min(self::MAX_LIMIT, (int) ($this->getInput('limit') ?? 10)));
+        $limit = clamp((int) ($this->getInput('limit') ?? 10), 1, self::MAX_LIMIT);
 
         $html = getContents($this->searchUrl, ['Referer: ' . self::URI]);
         $dom = parseHtmlDocument($html);

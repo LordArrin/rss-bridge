@@ -20,7 +20,7 @@ final class GoodreadsBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 1800;
 
-    public const CONTEXT_AUTHOR_BOOKS = 'Books by Author';
+    public const string CONTEXT_AUTHOR_BOOKS = 'Books by Author';
 
     private const array CSS = [
         'img' => 'display: block; float: none; clear: both; max-width: 400px; width: auto; height: auto; margin: 16px 0; padding: 0;',

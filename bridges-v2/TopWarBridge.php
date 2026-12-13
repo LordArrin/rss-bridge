@@ -17,18 +17,18 @@ final class TopWarBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 1800;
 
-    private const ARTICLE_CACHE_TTL = 604800;
-    private const MAX_CAPTION_LENGTH = 500;
+    private const int ARTICLE_CACHE_TTL = 604800;
+    private const int MAX_CAPTION_LENGTH = 500;
 
     private const int MAX_MEDIA_WIDTH = 1400;
     private const string DEFAULT_ASPECT_RATIO = '16/9';
 
-    private const ARTICLE_BODY_SELECTORS = [
+    private const array ARTICLE_BODY_SELECTORS = [
         'div.full-story-text.text',
         'div.full-story-text',
     ];
 
-    private const NOISE_SELECTORS = [
+    private const array NOISE_SELECTORS = [
         'div.banner-full-story',
         'div.banner-block',
         'script',
@@ -41,18 +41,18 @@ final class TopWarBridge extends BridgeAbstract
 
     private const string IMG_STYLE = 'display:block;float:none;clear:both;max-width:min(100%,' . self::MAX_MEDIA_WIDTH . 'px);width:auto;height:auto;margin:20px 0';
     private const string CONTAINER_STYLE = 'display:block;float:none;clear:both;max-width:min(100%,' . self::MAX_MEDIA_WIDTH . 'px);margin:20px 0;text-align:left';
-    private const CAPTION_STYLE = 'font-size:0.9em;margin:8px 0 15px 0;text-align:left';
+    private const string CAPTION_STYLE = 'font-size:0.9em;margin:8px 0 15px 0;text-align:left';
 
     private const array VIDEO_ATTRS_TO_REMOVE = ['width', 'height', 'align', 'hspace', 'vspace', 'frameborder'];
     private const string VIDEO_FILL_STYLE = 'position:absolute;top:0;left:0;width:100%;height:100%;border:0';
     private const string NATIVE_VIDEO_STYLE = 'display:block;float:none;clear:both;width:100%;max-width:' . self::MAX_MEDIA_WIDTH . 'px;height:auto;margin:20px 0';
 
-    private const HEADING_STYLES = [
+    private const array HEADING_STYLES = [
         'h2' => 'margin:30px 0 20px 0;font-weight:bold;font-size:1.4em',
         'h3' => 'margin:25px 0 15px 0;font-weight:bold;font-size:1.2em',
     ];
 
-    private const LAZY_SRC_ATTRS = ['data-src', 'data-lazy-src', 'data-original'];
+    private const array LAZY_SRC_ATTRS = ['data-src', 'data-lazy-src', 'data-original'];
 
     public const PARAMETERS = [
         [
@@ -83,7 +83,7 @@ final class TopWarBridge extends BridgeAbstract
         }
 
         try {
-            $feed = (new FeedParser())->parseFeed($xmlString);
+            $feed = new FeedParser()->parseFeed($xmlString);
         } catch (\Throwable $e) {
             throwServerException('Failed to parse feed from ' . $feedUrl . ': ' . $e->getMessage());
         }
@@ -266,14 +266,7 @@ final class TopWarBridge extends BridgeAbstract
         if ($url === '' || $url === '#') {
             return true;
         }
-
-        foreach (['http://', 'https://', 'mailto:', 'tel:', '#', 'data:'] as $prefix) {
-            if (str_starts_with($url, $prefix) === true) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(['http://', 'https://', 'mailto:', 'tel:', '#', 'data:'], fn($prefix): bool => str_starts_with($url, $prefix) === true);
     }
 
     private function processMedia(\Dom\Element $root): void

@@ -14,17 +14,17 @@ final class Formula1Bridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    public const API_KEY = 'xZ7AOODSjiQadLsIYWefQrpCSQVDbHGC';
-    public const API_URL = 'https://api.formula1.com/v1/editorial/articles?limit=%u';
+    public const string API_KEY = 'xZ7AOODSjiQadLsIYWefQrpCSQVDbHGC';
+    public const string API_URL = 'https://api.formula1.com/v1/editorial/articles?limit=%u';
 
-    public const ARTICLE_AUTHOR = 'Formula 1';
-    public const ARTICLE_URL = 'https://formula1.com/en/latest/article/%s.%s';
+    public const string ARTICLE_AUTHOR = 'Formula 1';
+    public const string ARTICLE_URL = 'https://formula1.com/en/latest/article/%s.%s';
 
-    public const LIMIT_MIN = 1;
-    public const LIMIT_DEFAULT = 10;
-    public const LIMIT_MAX = 100;
+    public const int LIMIT_MIN = 1;
+    public const int LIMIT_DEFAULT = 10;
+    public const int LIMIT_MAX = 100;
 
-    private const CSS = [
+    private const array CSS = [
         'img' => 'display: block; float: none; clear: both; max-width: 800px; width: auto; height: auto; margin: 16px 0; padding: 0;',
     ];
 
@@ -49,7 +49,7 @@ final class Formula1Bridge extends BridgeAbstract
         } else {
             $limit = self::LIMIT_DEFAULT;
         }
-        $limit = min(self::LIMIT_MAX, max(self::LIMIT_MIN, $limit));
+        $limit = clamp($limit, self::LIMIT_MIN, self::LIMIT_MAX);
 
         $url = sprintf(self::API_URL, $limit);
 

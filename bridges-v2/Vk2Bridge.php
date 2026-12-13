@@ -15,15 +15,15 @@ final class Vk2Bridge extends BridgeAbstract
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 900;
 
-    private const DEFAULT_POST_LIMIT = 10;
-    private const MAX_TITLE_LENGTH = 60;
-    private const MAX_PREVIEW_LENGTH = 200;
-    private const MIN_TITLE_SPACE_POS = 30;
-    private const MAX_PAGES = 5;
+    private const int DEFAULT_POST_LIMIT = 10;
+    private const int MAX_TITLE_LENGTH = 60;
+    private const int MAX_PREVIEW_LENGTH = 200;
+    private const int MIN_TITLE_SPACE_POS = 30;
+    private const int MAX_PAGES = 5;
 
-    private const URL_REGEX = '/^https?:\/\/(?:www\.|m\.)?vk\.ru\/([a-zA-Z0-9_.]+)\/?$/i';
+    private const string URL_REGEX = '/^https?:\/\/(?:www\.|m\.)?vk\.ru\/([a-zA-Z0-9_.]+)\/?$/i';
 
-    private const SYSTEM_PAGES = [
+    private const array SYSTEM_PAGES = [
         'video', 'audio', 'photos', 'messages', 'feed', 'friends', 'groups', 'settings',
         'login', 'reg', 'restore', 'im', 'mail', 'news', 'search', 'apps', 'games',
         'gifts', 'support', 'write', 'wall', 'board', 'albums', 'docs', 'topics',
@@ -104,7 +104,7 @@ final class Vk2Bridge extends BridgeAbstract
         }
 
         $limitInput = $this->getInput('limit');
-        $targetCount = max(1, min(VKClient::MAX_COUNT, (int) ($limitInput ?? self::DEFAULT_POST_LIMIT)));
+        $targetCount = clamp((int) ($limitInput ?? self::DEFAULT_POST_LIMIT), 1, VKClient::MAX_COUNT);
         $hideReposts = (bool) $this->getInput('hide_reposts');
         $filteredPosts = [];
         $offset = 0;
@@ -114,7 +114,7 @@ final class Vk2Bridge extends BridgeAbstract
             ($page < self::MAX_PAGES) === true && (count($filteredPosts) < $targetCount) === true;
             $page++
         ) {
-            $batchSize = min(VKClient::MAX_COUNT, max($targetCount - count($filteredPosts) + 10, 10));
+            $batchSize = clamp($targetCount - count($filteredPosts) + 10, 10, VKClient::MAX_COUNT);
 
             $wall = $client->fetchWall($ownerId, $batchSize, $offset);
             $this->cacheOwnerData($wall, $ownerId);

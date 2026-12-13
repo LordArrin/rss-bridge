@@ -82,7 +82,7 @@ abstract class AbstractCache implements CacheInterface
     {
         try {
             $decoded = json_decode($blob, true, 512, \JSON_THROW_ON_ERROR);
-        } catch (\JsonException $e) {
+        } catch (\JsonException) {
             return null;
         }
 

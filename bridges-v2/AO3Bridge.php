@@ -63,7 +63,7 @@ final class AO3Bridge extends BridgeAbstract
     ];
 
     // AO3 asked us to identify as a bot rather than imitate a browser (RSS-Bridge#3188)
-    private const HEADERS = [
+    private const array HEADERS = [
         'User-Agent: rss-bridge bot (https://github.com/LordArrin/rss-bridge)',
         // Empty values make curl drop curl-impersonate's browser-only headers
         'Sec-Ch-Ua:',

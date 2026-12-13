@@ -131,13 +131,7 @@ final class Rule34pahealBridge extends BridgeAbstract
 
     private function hasSkippedTag(string ...$tags): bool
     {
-        foreach ($tags as $tag) {
-            if (in_array(mb_strtolower($tag, 'UTF-8'), self::SKIPPED_TAGS, true) === true) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($tags, fn($tag): bool => in_array(mb_strtolower($tag, 'UTF-8'), self::SKIPPED_TAGS, true) === true);
     }
 
     private function getProfile(): string

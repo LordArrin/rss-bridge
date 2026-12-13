@@ -101,20 +101,20 @@ final class MangaDexBridge extends BridgeAbstract
         ],
     ];
 
-    private const API_ROOT = 'https://api.mangadex.org/';
-    private const AUTH_URL = 'https://auth.mangadex.org/realms/mangadex/protocol/openid-connect/token';
+    private const string API_ROOT = 'https://api.mangadex.org/';
+    private const string AUTH_URL = 'https://auth.mangadex.org/realms/mangadex/protocol/openid-connect/token';
 
-    private const ACCESS_TOKEN_TTL = 840;
-    private const REFRESH_TOKEN_TTL = 2592000;
+    private const int ACCESS_TOKEN_TTL = 840;
+    private const int REFRESH_TOKEN_TTL = 2592000;
 
-    private const LOG_LEVELS = [
+    private const array LOG_LEVELS = [
         'debug' => 1,
         'info' => 2,
         'warning' => 3,
         'error' => 4,
     ];
 
-    private const BASE_HEADERS = [
+    private const array BASE_HEADERS = [
         'User-Agent: rss-bridge bot (https://github.com/LordArrin/rss-bridge)',
         'Sec-Ch-Ua:',
         'Sec-Ch-Ua-Mobile:',
@@ -127,7 +127,7 @@ final class MangaDexBridge extends BridgeAbstract
         'Priority:',
     ];
 
-    private const TITLE_REGEX = '#title/(?<uuid>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})#';
+    private const string TITLE_REGEX = '#title/(?<uuid>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})#';
 
     private string $feedName = '';
     private string $feedURI = '';
@@ -169,7 +169,7 @@ final class MangaDexBridge extends BridgeAbstract
 
         try {
             $content = Json::decode($response, true);
-        } catch (\JsonException $e) {
+        } catch (\JsonException) {
             throwServerException('Failed to decode MangaDex API response');
         }
 
@@ -393,7 +393,7 @@ final class MangaDexBridge extends BridgeAbstract
 
                 try {
                     $pagesData = Json::decode($pagesResponse, true);
-                } catch (\JsonException $e) {
+                } catch (\JsonException) {
                     continue;
                 }
 
@@ -474,7 +474,7 @@ final class MangaDexBridge extends BridgeAbstract
                 $this->saveCacheValue($cacheKey, $saverUrl, 86400);
                 return $saverUrl;
             }
-        } catch (\Exception $e) {
+        } catch (\Exception) {
         }
 
         try {
@@ -485,7 +485,7 @@ final class MangaDexBridge extends BridgeAbstract
                 $this->saveCacheValue($cacheKey, $fullUrl, 86400);
                 return $fullUrl;
             }
-        } catch (\Exception $e) {
+        } catch (\Exception) {
         }
 
         return $saverUrl;
@@ -613,7 +613,7 @@ final class MangaDexBridge extends BridgeAbstract
                 'access_token' => $accessToken,
                 'refresh_token' => $refreshToken,
             ];
-        } catch (\Exception $e) {
+        } catch (\Exception) {
             $this->logError('Password authentication failed');
             return null;
         }
@@ -661,7 +661,7 @@ final class MangaDexBridge extends BridgeAbstract
             $this->logInfo('refresh_token grant successful');
 
             return $accessToken;
-        } catch (\Exception $e) {
+        } catch (\Exception) {
             $this->logError('Token refresh failed');
             return null;
         }

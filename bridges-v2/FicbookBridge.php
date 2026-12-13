@@ -129,7 +129,7 @@ final class FicbookBridge extends BridgeAbstract
         $this->ficUri = self::URI . 'readfic/' . $ficId;
 
         $limit = (int) ($this->getInput('limit') ?? 5);
-        $limit = min(100, max(1, $limit));
+        $limit = clamp($limit, 1, 100);
         $fullContent = (bool) $this->getInput('full_content');
         $hideCategories = (bool) $this->getInput('hide_categories');
         $filter = trim((string) $this->getInput('filter'));
@@ -238,7 +238,7 @@ final class FicbookBridge extends BridgeAbstract
     {
         $budgetMs = (FeedDeadline::hardBudgetSeconds() - self::PROXY_HEADROOM_SECONDS) * 1000;
 
-        return max(self::MIN_PROXY_TIMEOUT_MS, min(self::PROXY_TIMEOUT_MS, $budgetMs));
+        return clamp($budgetMs, self::MIN_PROXY_TIMEOUT_MS, self::PROXY_TIMEOUT_MS);
     }
 
     private function remainingWorkerSeconds(): float

@@ -35,7 +35,7 @@ final class TheGuardianBridge extends FeedExpander
         ],
     ]];
 
-    private const JUNK_SELECTORS = [
+    private const array JUNK_SELECTORS = [
         '[class*="gu-island"]',
         '.open-lightbox',
         '#sign-in-gate',

@@ -395,7 +395,7 @@ final class FirefoxReleaseNotesBridge extends BridgeAbstract
 
         $wrapper = $body->firstElementChild;
 
-        return trim($wrapper !== null ? $wrapper->innerHTML : $body->innerHTML);
+        return trim($wrapper->innerHTML ?? $body->innerHTML);
     }
 
     private static function text(\Dom\Element $element): string

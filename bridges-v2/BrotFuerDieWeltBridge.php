@@ -28,8 +28,8 @@ final class BrotFuerDieWeltBridge extends BridgeAbstract
         ],
     ]];
 
-    private const MAX_ARTICLES = 100;
-    private const PRESS_FULL_FETCH_LIMIT = 20;
+    private const int MAX_ARTICLES = 100;
+    private const int PRESS_FULL_FETCH_LIMIT = 20;
 
     public function collectData(): void
     {
@@ -219,7 +219,7 @@ final class BrotFuerDieWeltBridge extends BridgeAbstract
     private function getCachedArticleHtml(string $uri): string
     {
         $cacheKey = 'brot_' . md5($uri);
-        $cached = $this->cache !== null ? $this->cache->get($cacheKey) : null;
+        $cached = $this->cache?->get($cacheKey);
         if ($cached !== null) {
             return (string)$cached;
         }

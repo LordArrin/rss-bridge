@@ -16,9 +16,9 @@ final class UniverseTodayBridge extends FeedExpander
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    private const IMAGE_ATTRS_TO_REMOVE = ['class', 'width', 'height', 'sizes', 'style'];
+    private const array IMAGE_ATTRS_TO_REMOVE = ['class', 'width', 'height', 'sizes', 'style'];
 
-    private const IMG_STYLE = 'display: block !important; max-width: 1600px !important; width: auto !important; height: auto !important; float: none !important; clear: both !important;';
+    private const string IMG_STYLE = 'display: block !important; max-width: 1600px !important; width: auto !important; height: auto !important; float: none !important; clear: both !important;';
 
     public const PARAMETERS = [
         '' => [
@@ -171,13 +171,7 @@ final class UniverseTodayBridge extends FeedExpander
         }
 
         $prefixes = ['http://', 'https://', 'mailto:', 'tel:', '#'];
-        foreach ($prefixes as $prefix) {
-            if (str_starts_with($url, $prefix) === true) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($prefixes, fn($prefix): bool => str_starts_with($url, $prefix) === true);
     }
 
     private function fixRelativeLinks(\Dom\Element $element): void

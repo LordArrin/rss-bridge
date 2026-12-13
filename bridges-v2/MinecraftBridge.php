@@ -14,7 +14,7 @@ final class MinecraftBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    private const CSS = [
+    private const array CSS = [
         'img' => 'display: block; float: none; clear: both; max-width: 800px; width: auto; height: auto; margin: 16px 0; padding: 0;',
     ];
 
@@ -79,7 +79,7 @@ final class MinecraftBridge extends BridgeAbstract
             $imageUrl = (string) ($article->image ?? '');
 
             $normalizedTags = array_filter($tags, fn($value): bool => $value !== 'article-page');
-            $normalizedTags = array_map([$this, 'normalizeTag'], $normalizedTags);
+            $normalizedTags = array_map($this->normalizeTag(...), $normalizedTags);
             $normalizedTags = array_values($normalizedTags);
 
             $articleUrl = (string) ($article->url ?? '');

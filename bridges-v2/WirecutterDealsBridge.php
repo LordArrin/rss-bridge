@@ -14,11 +14,11 @@ final class WirecutterDealsBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 900;
 
-    private const IMAGE_BASE_URL = 'https://cdn.thewirecutter.com/';
-    private const IMAGE_PARAMS = '?width=314&quality=75&crop=3:2&auto=webp';
-    private const REVIEW_BASE_URL = 'https://www.nytimes.com/wirecutter';
+    private const string IMAGE_BASE_URL = 'https://cdn.thewirecutter.com/';
+    private const string IMAGE_PARAMS = '?width=314&quality=75&crop=3:2&auto=webp';
+    private const string REVIEW_BASE_URL = 'https://www.nytimes.com/wirecutter';
 
-    private const CSS = [
+    private const array CSS = [
         'image' => 'display: block; max-width: 500px; height: auto; margin: 10px 0;',
     ];
 

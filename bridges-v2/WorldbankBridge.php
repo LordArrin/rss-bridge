@@ -14,8 +14,8 @@ final class WorldbankBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    private const API_BASE_URL = 'https://search.worldbank.org/api/v2/news?format=json';
-    private const MAX_LIMIT = 40;
+    private const string API_BASE_URL = 'https://search.worldbank.org/api/v2/news?format=json';
+    private const int MAX_LIMIT = 40;
 
     public const PARAMETERS = [
         [

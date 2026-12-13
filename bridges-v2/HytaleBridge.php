@@ -14,13 +14,13 @@ final class HytaleBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    private const CSS = [
+    private const array CSS = [
         'img' => 'display: block; float: none; clear: both; max-width: 800px; width: auto; height: auto; margin: 16px 0; padding: 0;',
     ];
 
-    private const ARTICLES_CONTAINER_CLASS = 'space-y-0';
-    private const DESCRIPTION_SELECTOR = 'span.line-clamp-4';
-    private const AUTHOR_SELECTOR = 'span.text-right';
+    private const string ARTICLES_CONTAINER_CLASS = 'space-y-0';
+    private const string DESCRIPTION_SELECTOR = 'span.line-clamp-4';
+    private const string AUTHOR_SELECTOR = 'span.text-right';
 
     public function collectData(): void
     {

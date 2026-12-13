@@ -179,7 +179,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
     {
         $limit = (int) ($this->getInput('limit') ?? 10);
 
-        return max(1, min(200, $limit));
+        return clamp($limit, 1, 200);
     }
 
     /**
@@ -202,7 +202,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
 
         try {
             $json = Json::decode($body);
-        } catch (\JsonException $e) {
+        } catch (\JsonException) {
             throwServerException('The Live Tennis API returned a body that is not valid JSON');
         }
 

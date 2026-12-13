@@ -100,7 +100,7 @@ abstract class MoebooruBase extends BridgeAbstract
     public function collectData(): void
     {
         $tags = trim(self::str($this->getInput('tags')));
-        $limit = max(1, min(self::LIMIT_MAX, self::int($this->getInput('limit'), self::LIMIT_DEFAULT)));
+        $limit = clamp(self::int($this->getInput('limit'), self::LIMIT_DEFAULT), 1, self::LIMIT_MAX);
         $minScore = self::int($this->getInput('min_score'), 0);
         $includeTags = (bool) $this->getInput('include_tags');
         $embedImages = (bool) $this->getInput('embed_images');

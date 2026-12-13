@@ -210,7 +210,7 @@ final class DevToBridge extends BridgeAbstract
             $cleanedHtml = $body->innerHTML;
         } else {
             $root = $dom->documentElement;
-            $cleanedHtml = $root !== null ? $root->innerHTML : $html;
+            $cleanedHtml = $root->innerHTML ?? $html;
         }
 
         return break_annoying_html_tags($cleanedHtml, true);

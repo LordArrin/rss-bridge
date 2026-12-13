@@ -41,7 +41,7 @@ final class BlizzardNewsBridge extends BridgeAbstract
         ],
     ];
 
-    private const PRODUCT_IDS = [
+    private const array PRODUCT_IDS = [
         'blt525c436e4a1b0a97',
         'blt54fbd3787a705054',
         'blt2031aef34200656d',
@@ -59,7 +59,7 @@ final class BlizzardNewsBridge extends BridgeAbstract
         'blt500c1f8b5470bfdb',
     ];
 
-    private const API_PATH = '/api/news/blizzard?';
+    private const string API_PATH = '/api/news/blizzard?';
 
     public function collectData(): void
     {

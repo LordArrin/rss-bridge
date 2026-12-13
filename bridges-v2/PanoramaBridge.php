@@ -72,7 +72,7 @@ final class PanoramaBridge extends BridgeAbstract
                     $this->items[] = $item;
                 }
 
-                usleep(self::REQUEST_DELAY_US + rand(0, 200000));
+                usleep(self::REQUEST_DELAY_US + random_int(0, 200000));
             }
 
             usleep(self::REQUEST_DELAY_US);

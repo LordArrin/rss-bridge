@@ -54,7 +54,7 @@ final class GettrBridge extends BridgeAbstract
         } catch (\HttpException $e) {
             if ($e->getCode() === 400) {
                 $response = $e->response;
-                $body = ($response !== null) ? $response->getBody() : '';
+                $body = $response?->getBody() ?? '';
                 if (str_contains($body, 'E_USER_NOTFOUND') === true) {
                     throwClientException('User not found: ' . $user);
                 }

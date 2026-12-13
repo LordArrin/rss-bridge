@@ -15,7 +15,7 @@ final class CMetropolitanaBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 600;
 
-    private const API_URL = 'https://go.tmlmobilidade.pt/hub/api/v1/LA3SO/alerts';
+    private const string API_URL = 'https://go.tmlmobilidade.pt/hub/api/v1/LA3SO/alerts';
 
     public const PARAMETERS = [
         '' => [
@@ -31,7 +31,7 @@ final class CMetropolitanaBridge extends BridgeAbstract
     public function collectData(): void
     {
         $limit = (int) ($this->getInput('limit') ?? 20);
-        $limit = min(100, max(1, $limit));
+        $limit = clamp($limit, 1, 100);
 
         $body = (string) getContents(self::API_URL, ['Accept: application/json']);
         $data = Json::decode($body);

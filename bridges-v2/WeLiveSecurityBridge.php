@@ -24,7 +24,7 @@ final class WeLiveSecurityBridge extends FeedExpander
     {
         try {
             $dom = getSimpleHTMLDOM($item['uri']);
-        } catch (\Throwable $e) {
+        } catch (\Throwable) {
             $item['content'] = ($item['content'] ?? '') . '<br /><p><em>Could not request ' . $this->getName() . ': ' . $item['uri'] . '</em></p>';
             return $item;
         }

@@ -73,7 +73,7 @@ final class EuronewsBridge extends BridgeAbstract
     public function collectData(): void
     {
         $limit = (int) ($this->getInput('limit') ?? 10);
-        $limit = min(20, max(1, $limit));
+        $limit = clamp($limit, 1, 20);
 
         $lang = (string) ($this->getInput('lang') ?? 'www.euronews.com');
 

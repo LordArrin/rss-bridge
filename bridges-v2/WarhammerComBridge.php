@@ -68,7 +68,7 @@ final class WarhammerComBridge extends BridgeAbstract
     public function collectData(): void
     {
         $limit = (int) ($this->getInput('limit') ?? 10);
-        $limit = max(1, min(self::LIMIT_MAX, $limit));
+        $limit = clamp($limit, 1, self::LIMIT_MAX);
 
         foreach ($this->fetchNews($limit) as $article) {
             $item = $this->buildItem($article);

@@ -116,7 +116,7 @@ final class Url
     {
         return sprintf(
             '%s: %s in %s line %s',
-            get_class($e),
+            $e::class,
             self::sanitizeRoot($e->getMessage()),
             self::sanitizeRoot($e->getFile()),
             $e->getLine()
@@ -152,7 +152,7 @@ final class Url
      */
     public static function traceToCallPoints(array $trace): array
     {
-        return array_map(fn(array $frame): string => self::frameToCallPoint($frame), $trace);
+        return array_map(self::frameToCallPoint(...), $trace);
     }
 
     /**

@@ -123,12 +123,7 @@ final class CloudFlareException extends HttpException
             '<title>Access denied</title>',
         ];
         $body = $response->getBody();
-        foreach ($cloudflareTitles as $title) {
-            if (str_contains($body, $title) === true) {
-                return true;
-            }
-        }
-        return false;
+        return array_any($cloudflareTitles, fn($title): bool => str_contains($body, $title) === true);
     }
 }
 
@@ -167,7 +162,7 @@ class RateLimitException extends ClientException
     public function __construct(string $message = '', int $retryAfter = 3600, ?Response $response = null)
     {
         parent::__construct($message, 429, $response);
-        $this->retryAfter = max(0, min(86400, $retryAfter));
+        $this->retryAfter = clamp($retryAfter, 0, 86400);
     }
 }
 
@@ -211,7 +206,7 @@ class ServiceUnavailableException extends ServerException
     public function __construct(string $message = '', int $retryAfter = 600, ?Response $response = null)
     {
         parent::__construct($message, 503, $response);
-        $this->retryAfter = max(0, min(86400, $retryAfter));
+        $this->retryAfter = clamp($retryAfter, 0, 86400);
     }
 }
 

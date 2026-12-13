@@ -233,7 +233,7 @@ final class SubstackProfileBridge extends BridgeAbstract
             $dom = parseHtmlDocument('<html><body><div id="content-wrapper">' . $bodyHtml . '</div></body></html>');
             $node = $dom->getElementById('content-wrapper');
             $cleanHtml = ($node instanceof \Dom\Element === true) ? $node->innerHTML : $bodyHtml;
-        } catch (\Throwable $e) {
+        } catch (\Throwable) {
             $cleanHtml = $bodyHtml;
         }
 

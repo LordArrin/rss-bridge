@@ -16,14 +16,14 @@ final class TestFaktaBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 18000;
 
-    private const CSS = [
+    private const array CSS = [
         'img' => 'display: block; float: none; clear: both; max-width: 400px; width: auto; height: auto; margin: 16px 0; padding: 0;',
         'img_table' => 'display: inline-block; max-width: 100px; max-height: 100px; width: auto; height: auto; vertical-align: middle;',
         'table' => 'border-collapse: collapse; max-width: 100%; width: auto; table-layout: auto; border: 1px solid #ccc;',
         'cell' => 'border: 1px solid #ccc; padding: 6px 10px; text-align: left; vertical-align: top;',
     ];
 
-    private const SWEDISH_MONTHS = [
+    private const array SWEDISH_MONTHS = [
         'Jan' => 'Jan',
         'Feb' => 'Feb',
         'Mar' => 'Mar',

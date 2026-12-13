@@ -14,7 +14,7 @@ final class ModrinthBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    private const CSS = [
+    private const array CSS = [
         'block_wrap' => 'margin: 16px 0; padding: 12px 16px; font-family: Arial, sans-serif; font-size: 13px;',
         'compat_border' => 'border-left: 4px solid #d4a574;',
         'changes_border' => 'border-left: 4px solid #c9b96e;',
@@ -155,10 +155,10 @@ final class ModrinthBridge extends BridgeAbstract
             $dependenciesRaw = $entry->dependencies ?? [];
             $changelog = (string) ($entry->changelog ?? '');
 
-            $loaders = is_array($loadersRaw) === true ? array_values(array_filter($loadersRaw, fn($v): bool => is_string($v))) : [];
-            $gameVersions = is_array($gameVersionsRaw) === true ? array_values(array_filter($gameVersionsRaw, fn($v): bool => is_string($v))) : [];
-            $files = is_array($filesRaw) === true ? array_values(array_filter($filesRaw, fn($v): bool => is_object($v))) : [];
-            $dependencies = is_array($dependenciesRaw) === true ? array_values(array_filter($dependenciesRaw, fn($v): bool => is_object($v))) : [];
+            $loaders = is_array($loadersRaw) === true ? array_values(array_filter($loadersRaw, is_string(...))) : [];
+            $gameVersions = is_array($gameVersionsRaw) === true ? array_values(array_filter($gameVersionsRaw, is_string(...))) : [];
+            $files = is_array($filesRaw) === true ? array_values(array_filter($filesRaw, is_object(...))) : [];
+            $dependencies = is_array($dependenciesRaw) === true ? array_values(array_filter($dependenciesRaw, is_object(...))) : [];
 
             $content = $this->buildCompatibilityBlock($loaders, $gameVersions, $dependencies);
             $content .= $this->buildChangesBlock($changelog);
@@ -188,7 +188,7 @@ final class ModrinthBridge extends BridgeAbstract
         $html .= '<div style="' . self::CSS['block_title'] . '">Compatibility</div>';
 
         if (count($loaders) > 0) {
-            $loadersList = array_map(fn(string $loader): string => htmlspecialchars($loader), $loaders);
+            $loadersList = array_map(htmlspecialchars(...), $loaders);
             $html .= '<div style="' . self::CSS['compat_item'] . '">';
             $html .= '<span style="' . self::CSS['compat_label'] . '">Loaders:</span> ';
             $html .= implode(', ', $loadersList);
@@ -196,7 +196,7 @@ final class ModrinthBridge extends BridgeAbstract
         }
 
         if (count($gameVersions) > 0) {
-            $versionsList = array_map(fn(string $version): string => htmlspecialchars($version), $gameVersions);
+            $versionsList = array_map(htmlspecialchars(...), $gameVersions);
             $html .= '<div style="' . self::CSS['compat_item'] . '">';
             $html .= '<span style="' . self::CSS['compat_label'] . '">Game versions:</span> ';
             $html .= implode(', ', $versionsList);
@@ -293,7 +293,7 @@ final class ModrinthBridge extends BridgeAbstract
         }
 
         $items = array_values(array_filter(
-            array_map('trim', explode(',', $input)),
+            array_map(trim(...), explode(',', $input)),
             fn(string $v): bool => $v !== ''
         ));
 

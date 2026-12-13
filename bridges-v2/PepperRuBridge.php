@@ -103,7 +103,7 @@ final class PepperRuBridge extends BridgeAbstract
 
     public function collectData(): void
     {
-        $limit = max(1, min(self::MAX_LIMIT, (int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT)));
+        $limit = clamp((int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT), 1, self::MAX_LIMIT);
         $hideExpired = (bool) $this->getInput('hide_expired');
         $seen = [];
 

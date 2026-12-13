@@ -197,13 +197,7 @@ final class IpResolver
         if ($this->isWhitelisted($ip) === true) {
             return false;
         }
-
-        foreach ($this->blockedCidrs as $cidr) {
-            if (self::matches($ip, $cidr) === true) {
-                return true;
-            }
-        }
-        return false;
+        return array_any($this->blockedCidrs, fn($cidr): bool => self::matches($ip, $cidr) === true);
     }
 
     /**
@@ -211,12 +205,7 @@ final class IpResolver
      */
     public function isWhitelisted(string $ip): bool
     {
-        foreach ($this->allowedCidrs as $cidr) {
-            if (self::matches($ip, $cidr) === true) {
-                return true;
-            }
-        }
-        return false;
+        return array_any($this->allowedCidrs, fn($cidr): bool => self::matches($ip, $cidr) === true);
     }
 
     /**
@@ -1203,7 +1192,7 @@ final class CurlHttpClient implements HttpClient
                 break;
             }
             if ($isTransient === true) {
-                $delayUs = min(200_000, max(0, $remainingUs - 1_000_000));
+                $delayUs = clamp($remainingUs - 1_000_000, 0, 200_000);
                 if ($delayUs <= 0) {
                     $delayUs = 1;
                 }

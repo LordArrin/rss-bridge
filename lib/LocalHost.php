@@ -218,7 +218,7 @@ final class LocalHost
 
         $timeoutEnv = getenv('HTTP_TIMEOUT');
         $timeoutValue = ($timeoutEnv !== false && $timeoutEnv !== '') ? (int) $timeoutEnv : 60;
-        $timeoutValue = max(1, min($timeoutValue, self::LOCAL_TIMEOUT_CAP));
+        $timeoutValue = clamp($timeoutValue, 1, self::LOCAL_TIMEOUT_CAP);
 
         $parsed = parse_url($url);
         if (is_array($parsed) === false) {

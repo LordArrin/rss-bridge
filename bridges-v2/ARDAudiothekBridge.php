@@ -14,11 +14,11 @@ final class ARDAudiothekBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    private const API_ENDPOINT = 'https://api.ardaudiothek.de/';
-    private const IMAGE_WIDTH = 600;
-    private const IMAGE_WIDTH_PLACEHOLDER = '{width}';
-    private const IMAGE_EXTENSION = '.jpg';
-    private const DEFAULT_LIMIT = 10;
+    private const string API_ENDPOINT = 'https://api.ardaudiothek.de/';
+    private const int IMAGE_WIDTH = 600;
+    private const string IMAGE_WIDTH_PLACEHOLDER = '{width}';
+    private const string IMAGE_EXTENSION = '.jpg';
+    private const int DEFAULT_LIMIT = 10;
 
     public const PARAMETERS = [
         [

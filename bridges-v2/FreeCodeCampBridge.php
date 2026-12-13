@@ -14,7 +14,7 @@ final class FreeCodeCampBridge extends FeedExpander
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    private const JUNK_SELECTORS = [
+    private const array JUNK_SELECTORS = [
         'script',
         'hr',
         '.sidebar',

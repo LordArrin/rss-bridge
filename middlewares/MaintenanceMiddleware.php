@@ -25,7 +25,7 @@ final class MaintenanceMiddleware implements Middleware
      * How long (seconds) clients should wait before retrying during maintenance.
      * 3600 = 1 hour, 86400 = 24 hours.
      */
-    private const RETRY_AFTER = 3600;
+    private const int RETRY_AFTER = 3600;
 
     public function __invoke(Request $request, callable $next): Response
     {

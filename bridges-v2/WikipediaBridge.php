@@ -664,13 +664,6 @@ final class WikipediaBridge extends BridgeAbstract
         if ($heading === '') {
             return false;
         }
-
-        foreach (self::STOP_SECTIONS as $stop) {
-            if (mb_strpos($heading, $stop) !== false) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(self::STOP_SECTIONS, fn($stop): bool => str_contains($heading, $stop));
     }
 }

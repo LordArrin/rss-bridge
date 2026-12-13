@@ -81,7 +81,7 @@ abstract class HoyoBase extends BridgeAbstract
 
     public function collectData(): void
     {
-        $limit = max(self::LIMIT_MIN, min(self::LIMIT_MAX, self::int($this->getInput('limit'), self::LIMIT_DEFAULT)));
+        $limit = clamp(self::int($this->getInput('limit'), self::LIMIT_DEFAULT), self::LIMIT_MIN, self::LIMIT_MAX);
         $language = $this->language();
 
         $response = getContents($this->getApiUrl($limit, $language));

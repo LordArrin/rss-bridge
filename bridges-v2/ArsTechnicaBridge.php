@@ -41,7 +41,7 @@ final class ArsTechnicaBridge extends BridgeAbstract
         ],
     ];
 
-    private const FEED_URLS = [
+    private const array FEED_URLS = [
         'all' => 'https://feeds.arstechnica.com/arstechnica/index',
         'technology' => 'https://feeds.arstechnica.com/arstechnica/technology-lab',
         'science' => 'https://feeds.arstechnica.com/arstechnica/science',

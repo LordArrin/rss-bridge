@@ -15,7 +15,7 @@ final class ProxyFactory
      * Map of profile names to their exact class names.
      * Required to handle acronyms like 'TgWS' correctly.
      */
-    private const CLASS_MAP = [
+    private const array CLASS_MAP = [
         'direct' => 'DirectProxy',
         'tgws' => 'TgWSProxy',
         'flaresolverr' => 'FlareSolverrProxy',
@@ -23,7 +23,7 @@ final class ProxyFactory
         'cf' => 'CFProxy',
     ];
 
-    private const REQUIRED_CONFIG_KEYS = [
+    private const array REQUIRED_CONFIG_KEYS = [
         'tgws' => 'socks_url',
         'flaresolverr' => 'url',
         'trawl' => 'url',

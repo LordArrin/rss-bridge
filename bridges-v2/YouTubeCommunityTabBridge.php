@@ -238,7 +238,7 @@ final class YouTubeCommunityTabBridge extends BridgeAbstract
         if (is_array($thumbnails) === false || $thumbnails === []) {
             return '';
         }
-        $last = $thumbnails[array_key_last($thumbnails)];
+        $last = array_last($thumbnails);
         $url = $last->url ?? null;
         return is_string($url) === true ? $url : '';
     }

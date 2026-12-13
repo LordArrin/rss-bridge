@@ -30,27 +30,27 @@ final class GameBananaBridge extends BridgeAbstract
         ],
     ];
 
-    private const API_DOMAIN = 'https://api.gamebanana.com';
-    private const API_LIST_PATH = '/Core/List/New';
-    private const API_DATA_PATH = '/Core/Item/Data';
-    private const FILES_BASE_URL = 'https://files.gamebanana.com/mods/';
-    private const IMAGES_BASE_URL = 'https://images.gamebanana.com/img/ss/mods/';
+    private const string API_DOMAIN = 'https://api.gamebanana.com';
+    private const string API_LIST_PATH = '/Core/List/New';
+    private const string API_DATA_PATH = '/Core/Item/Data';
+    private const string FILES_BASE_URL = 'https://files.gamebanana.com/mods/';
+    private const string IMAGES_BASE_URL = 'https://images.gamebanana.com/img/ss/mods/';
 
-    private const IDX_NAME = 0;
-    private const IDX_AUTHOR = 1;
-    private const IDX_TEXT = 2;
-    private const IDX_SCREENSHOTS = 3;
-    private const IDX_FILES = 4;
-    private const IDX_DATE = 5;
-    private const IDX_URL = 6;
-    private const IDX_UDATE = 7;
-    private const IDX_UPDATES = 8;
-    private const IDX_CATEGORY = 9;
-    private const IDX_ROOT_CATEGORY = 10;
+    private const int IDX_NAME = 0;
+    private const int IDX_AUTHOR = 1;
+    private const int IDX_TEXT = 2;
+    private const int IDX_SCREENSHOTS = 3;
+    private const int IDX_FILES = 4;
+    private const int IDX_DATE = 5;
+    private const int IDX_URL = 6;
+    private const int IDX_UDATE = 7;
+    private const int IDX_UPDATES = 8;
+    private const int IDX_CATEGORY = 9;
+    private const int IDX_ROOT_CATEGORY = 10;
 
-    private const FIELDS = 'name,Owner().name,text,screenshots,Files().aFiles(),date,Url().sProfileUrl(),udate,Updates().aLatestUpdates(),Category().name,RootCategory().name';
+    private const string FIELDS = 'name,Owner().name,text,screenshots,Files().aFiles(),date,Url().sProfileUrl(),udate,Updates().aLatestUpdates(),Category().name,RootCategory().name';
 
-    private const CSS = [
+    private const array CSS = [
         'image' => 'display: block; max-width: 500px; height: auto; margin: 10px 0;',
     ];
 
@@ -176,7 +176,7 @@ final class GameBananaBridge extends BridgeAbstract
             return [];
         }
 
-        return array_values(array_filter($data, fn($v): bool => is_array($v)));
+        return array_values(array_filter($data, is_array(...)));
     }
 
     /**

@@ -208,7 +208,7 @@ final class NautilusBridge extends FeedExpander
 
         $blocksRaw = is_array($pageProps['blocks'] ?? null) === true ? $pageProps['blocks'] : (is_array($pageProps['post']['contentBlocks']['blocks'] ?? null) === true ? $pageProps['post']['contentBlocks']['blocks'] : []);
 
-        $blocks = array_values(array_filter($blocksRaw, fn($v): bool => is_array($v)));
+        $blocks = array_values(array_filter($blocksRaw, is_array(...)));
 
         if (count($blocks) === 0) {
             return $content;
@@ -379,13 +379,13 @@ final class NautilusBridge extends FeedExpander
             }
 
             if (isset($block['innerBlocks']) === true && is_array($block['innerBlocks']) === true) {
-                $innerBlocks = array_values(array_filter($block['innerBlocks'], fn($v): bool => is_array($v)));
+                $innerBlocks = array_values(array_filter($block['innerBlocks'], is_array(...)));
                 $html .= $this->renderBlocks($innerBlocks);
                 continue;
             }
 
             if (isset($block['blocks']) === true && is_array($block['blocks']) === true) {
-                $subBlocks = array_values(array_filter($block['blocks'], fn($v): bool => is_array($v)));
+                $subBlocks = array_values(array_filter($block['blocks'], is_array(...)));
                 $html .= $this->renderBlocks($subBlocks);
             }
         }

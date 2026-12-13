@@ -23,7 +23,7 @@ use PHPStan\Rules\RuleErrorBuilder;
  */
 final class Utf8EncodingRule implements Rule
 {
-    private const PREVIEW_LIMIT = 24;
+    private const int PREVIEW_LIMIT = 24;
 
     public function getNodeType(): string
     {

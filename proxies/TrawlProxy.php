@@ -37,13 +37,7 @@ final class TrawlProxy extends ProxyAbstract
     protected function initialize(): void
     {
         $this->apiUrl = rtrim(self::toString($this->config['url'] ?? ''), '/');
-        $this->maxTimeoutMs = max(
-            self::MIN_TIMEOUT_MS,
-            min(
-                self::MAX_TIMEOUT_MS,
-                self::toInt($this->config['timeout'] ?? 180000, 180000)
-            )
-        );
+        $this->maxTimeoutMs = clamp(self::toInt($this->config['timeout'] ?? 180000, 180000), self::MIN_TIMEOUT_MS, self::MAX_TIMEOUT_MS);
         $this->timeout = intdiv($this->maxTimeoutMs, 1000) + self::CURL_TIMEOUT_HEADROOM;
         $this->useForwardProxy = self::toBool($this->config['use_forward_proxy'] ?? false, false);
         $this->forwardProxyPort = self::toInt($this->config['forward_proxy_port'] ?? 8192, 8192);
@@ -339,7 +333,7 @@ final class TrawlProxy extends ProxyAbstract
      */
     private function buildScrapePayload(string $url, array $options, ?string $sessionId): array
     {
-        $maxTier = max(1, min(4, self::toInt($options['max_tier'] ?? 4, 4)));
+        $maxTier = clamp(self::toInt($options['max_tier'] ?? 4, 4), 1, 4);
 
         $cookies = $this->normalizeCookies(self::mergedCookies($options['cookies'] ?? null, $options['headers'] ?? null, $url), $url);
         if ($sessionId !== null || $cookies !== []) {
@@ -347,7 +341,7 @@ final class TrawlProxy extends ProxyAbstract
         }
 
         $requestedTimeout = self::toInt($options['timeout'] ?? $this->maxTimeoutMs, $this->maxTimeoutMs);
-        $clampedTimeout = max(self::MIN_TIMEOUT_MS, min(self::MAX_TIMEOUT_MS, $requestedTimeout));
+        $clampedTimeout = clamp($requestedTimeout, self::MIN_TIMEOUT_MS, self::MAX_TIMEOUT_MS);
 
         $solveEmbedded = self::toBool($options['solve_embedded_captchas'] ?? false, false);
 
@@ -489,7 +483,7 @@ final class TrawlProxy extends ProxyAbstract
     private function curlTimeoutSeconds(array $payload): int
     {
         if (isset($payload['maxTimeout']) === true) {
-            $ms = max(self::MIN_TIMEOUT_MS, min(self::MAX_TIMEOUT_MS, self::toInt($payload['maxTimeout'], $this->maxTimeoutMs)));
+            $ms = clamp(self::toInt($payload['maxTimeout'], $this->maxTimeoutMs), self::MIN_TIMEOUT_MS, self::MAX_TIMEOUT_MS);
             return $this->clampSecondsToDeadline(intdiv($ms, 1000) + self::CURL_TIMEOUT_HEADROOM);
         }
 
@@ -790,7 +784,7 @@ final class TrawlProxy extends ProxyAbstract
 
         $fingerprint = hash_file('sha256', $destination);
         $cacheKey = 'trawl_ca_fp_' . md5($this->apiUrl);
-        $knownFp = $this->cache !== null ? $this->cache->get($cacheKey) : null;
+        $knownFp = $this->cache?->get($cacheKey);
         if ($knownFp !== null && $knownFp !== $fingerprint) {
             $this->log('warning', 'Trawl proxy CA fingerprint changed - clients must re-import the new CA', [
                 'old' => (string) $knownFp,

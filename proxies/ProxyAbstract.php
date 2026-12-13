@@ -20,23 +20,20 @@ use RSSBridge\Logger\Logger;
  */
 abstract class ProxyAbstract implements ProxyInterface
 {
-    /** @var array<string, mixed> */
-    protected array $config;
     protected int $timeout = 180;
     protected int $maxRetries = 3;
     protected ?CacheInterface $cache = null;
     protected ?Logger $logger = null;
 
-    private const FLIGHT_LOCK_TTL = 120;
-    private const FLIGHT_WAIT_MS = 2000;
-    private const FLIGHT_POLL_MS = 100;
+    private const int FLIGHT_LOCK_TTL = 120;
+    private const int FLIGHT_WAIT_MS = 2000;
+    private const int FLIGHT_POLL_MS = 100;
 
     /**
      * @param array<string, mixed> $config
      */
-    public function __construct(array $config = [])
+    public function __construct(protected array $config = [])
     {
-        $this->config = $config;
         global $container;
         if (isset($container['cache']) === true) {
             $this->cache = $container['cache'];

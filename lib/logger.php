@@ -83,14 +83,7 @@ final class LogFilter
             'Unknown format given',
             'Unable to find',
         ];
-
-        foreach ($ignoredMessages as $ignoredMessage) {
-            if (str_starts_with($e->getMessage(), $ignoredMessage) === true) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all($ignoredMessages, fn($ignoredMessage): bool => !(str_starts_with($e->getMessage(), $ignoredMessage) === true));
     }
 }
 

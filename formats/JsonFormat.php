@@ -17,7 +17,7 @@ final class JsonFormat extends FormatAbstract
 {
     public const MIME_TYPE = 'application/json';
 
-    private const VENDOR_EXCLUDES = [
+    private const array VENDOR_EXCLUDES = [
         'author',
         'title',
         'uri',

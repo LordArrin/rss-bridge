@@ -16,7 +16,7 @@ final class HuntShowdownNewsBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
-    private const NEWS_PATH = '/news/tagged/news';
+    private const string NEWS_PATH = '/news/tagged/news';
 
     public function collectData(): void
     {

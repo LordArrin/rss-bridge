@@ -55,7 +55,7 @@ final class NvidiaDriverBridge extends BridgeAbstract
         ],
     ];
 
-    private const WHQL_LABELS = [
+    private const array WHQL_LABELS = [
         '' => 'All',
         '0' => 'Beta',
         '1' => 'Certified',
@@ -63,7 +63,7 @@ final class NvidiaDriverBridge extends BridgeAbstract
         '5' => 'Branch',
     ];
 
-    private const CSS = [
+    private const array CSS = [
         'wrapper'   => 'font-family:sans-serif;line-height:1.6;word-wrap:break-word;',
         'ul'        => 'margin:1em 0;padding-left:2em;list-style-type:disc;',
         'li'        => 'margin:0.5em 0;',

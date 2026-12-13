@@ -14,7 +14,7 @@ final class VieDeMerdeBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 7200;
 
-    private const ITEM_LIMIT = 10;
+    private const int ITEM_LIMIT = 10;
 
     public function collectData(): void
     {

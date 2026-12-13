@@ -17,12 +17,12 @@ final class YoutubeBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 10800;
 
-    private const ATOM_NS = 'http://www.w3.org/2005/Atom';
-    private const MEDIA_NS = 'http://search.yahoo.com/mrss/';
-    private const MAX_ITEMS = 99;
-    private const PLAYLIST_XML_LIMIT = 15;
-    private const DESCRIPTION_WHITESPACE = " \t\n\r\0\x0B\u{A0}\u{2060}\u{202F}\u{2007}";
-    private const URI_REGEX = '/(https?:\/\/(?:www\.)?[a-zA-Z0-9.-]{2,256}\.[a-z]{2,20}(?::[0-9]{2,4})?(?:\/[a-zA-Z0-9@:%_+.,~#"\'!?&\/=-]*)?)/i';
+    private const string ATOM_NS = 'http://www.w3.org/2005/Atom';
+    private const string MEDIA_NS = 'http://search.yahoo.com/mrss/';
+    private const int MAX_ITEMS = 99;
+    private const int PLAYLIST_XML_LIMIT = 15;
+    private const string DESCRIPTION_WHITESPACE = " \t\n\r\0\x0B\u{A0}\u{2060}\u{202F}\u{2007}";
+    private const string URI_REGEX = '/(https?:\/\/(?:www\.)?[a-zA-Z0-9.-]{2,256}\.[a-z]{2,20}(?::[0-9]{2,4})?(?:\/[a-zA-Z0-9@:%_+.,~#"\'!?&\/=-]*)?)/i';
 
     public const PARAMETERS = [
         'By username' => [
@@ -666,7 +666,7 @@ final class YoutubeBridge extends BridgeAbstract
         }
 
         try {
-            return (new \DateTimeImmutable($text))->setTime(0, 0, 0)->getTimestamp();
+            return new \DateTimeImmutable($text)->setTime(0, 0, 0)->getTimestamp();
         } catch (\Exception) {
             return null;
         }

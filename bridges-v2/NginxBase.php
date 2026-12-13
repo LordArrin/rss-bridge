@@ -78,7 +78,7 @@ abstract class NginxBase extends BridgeAbstract
     public function collectData(): void
     {
         $limit = (int) ($this->getInput('limit') ?? self::LIMIT_DEFAULT);
-        $limit = max(self::LIMIT_MIN, min(self::LIMIT_MAX, $limit));
+        $limit = clamp($limit, self::LIMIT_MIN, self::LIMIT_MAX);
 
         match ((string) $this->getInput('source')) {
             'changes' => $this->collectChanges(),

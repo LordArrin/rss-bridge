@@ -61,7 +61,7 @@ final class CdactionBridge extends FeedExpander
         }
 
         $limit = (int) ($this->getInput('limit') ?? 10);
-        $limit = min(50, max(1, $limit));
+        $limit = clamp($limit, 1, 50);
 
         $feedUrl = $category === 'all' ? self::URI . 'feed/' : self::URI . $category . '/feed/';
 

@@ -17,7 +17,7 @@ final class KilledbyMicrosoftBridge extends BridgeAbstract
 
     public const PARAMETERS = [];
 
-    private const ITEMS_LIMIT = 15;
+    private const int ITEMS_LIMIT = 15;
 
     public function collectData(): void
     {

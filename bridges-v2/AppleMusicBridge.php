@@ -27,8 +27,8 @@ final class AppleMusicBridge extends BridgeAbstract
         ],
     ]];
 
-    private const API_URL = 'https://itunes.apple.com/lookup';
-    private const MAX_LIMIT = 50;
+    private const string API_URL = 'https://itunes.apple.com/lookup';
+    private const int MAX_LIMIT = 50;
 
     private ?string $title = null;
 
@@ -141,7 +141,7 @@ final class AppleMusicBridge extends BridgeAbstract
             }
 
             return $updatedImage;
-        } catch (\Throwable $e) {
+        } catch (\Throwable) {
             return parent::getIcon();
         }
     }
@@ -156,7 +156,7 @@ final class AppleMusicBridge extends BridgeAbstract
         if (is_numeric($limitInput) === true) {
             $limit = (int) $limitInput;
         }
-        $limit = min(max($limit, 1), self::MAX_LIMIT);
+        $limit = clamp($limit, 1, self::MAX_LIMIT);
 
         $artistId = (string) $this->getInput('artist');
 
@@ -180,7 +180,7 @@ final class AppleMusicBridge extends BridgeAbstract
             throwServerException('There is no artist with id "' . $artistId . '".');
         }
 
-        return array_values(array_filter($json->results, fn($item): bool => is_object($item)));
+        return array_values(array_filter($json->results, is_object(...)));
     }
 
     /**

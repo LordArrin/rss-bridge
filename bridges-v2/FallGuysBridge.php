@@ -15,7 +15,7 @@ final class FallGuysBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 1800;
 
-    public const DEFAULT_LOCALE = 'en-US';
+    public const string DEFAULT_LOCALE = 'en-US';
 
     public const PARAMETERS = [
         [
