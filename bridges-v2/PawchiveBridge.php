@@ -7,6 +7,15 @@ namespace RSSBridge\Bridges;
 use RSSBridge\Utils\Json;
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function e;
+use function is_safe_uri;
+use function matches_keyword_rules;
+use function render_ascii_poll;
+use function sanitize_dom_element_attributes;
+use function strip_invisible_unicode;
+use function urljoin;
+
 final class PawchiveBridge extends BridgeAbstract
 {
     public const NAME = 'Pawchive';
@@ -382,18 +391,13 @@ TXT,
                     continue;
                 }
 
-                if (str_starts_with($value, '//') === true) {
-                    $el->setAttribute($attribute, 'https:' . $value);
-                    continue;
-                }
-
                 if (str_starts_with($value, '/data/') === true) {
-                    $el->setAttribute($attribute, $fileBase . $value);
+                    $el->setAttribute($attribute, urljoin($fileBase, $value));
                     continue;
                 }
 
-                if (str_starts_with($value, '/') === true) {
-                    $el->setAttribute($attribute, $base . $value);
+                if (str_starts_with($value, '//') === true || str_starts_with($value, '/') === true) {
+                    $el->setAttribute($attribute, urljoin($base, $value));
                 }
             }
         }
@@ -997,7 +1001,7 @@ TXT,
             'content' => $contentHtml,
             'timestamp' => $timestamp,
             'title' => $title,
-            'uid' => $postId !== '' ? $postId : 'pawchive-' . md5($title . '|' . $content),
+            'uid' => $postId !== '' ? $postId : 'pawchive-' . $title . '|' . $content,
             'uri' => $this->getURI() . '/post/' . $postId,
         ];
     }

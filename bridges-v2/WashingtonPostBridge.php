@@ -85,13 +85,20 @@ final class WashingtonPostBridge extends BridgeAbstract
             }
             foreach ($main['items'][0]['items'] as $item) {
                 if (isset($item['is_from_feed']) === true && $item['is_from_feed'] === true) {
+                    $uri = (string) ($item['link']['url'] ?? '');
+                    $title = (string) ($item['headline']['text'] ?? 'Untitled');
+                    $id = is_scalar($item['id'] ?? null) === true ? (string) $item['id'] : '';
+                    if ($id === '') {
+                        $id = $uri !== '' ? $uri : $title . '|' . ($item['link']['display_date'] ?? '');
+                    }
+
                     $list[] = [
-                        'id' => $item['id'] ?? uniqid(),
-                        'title' => $item['headline']['text'] ?? 'Untitled',
-                        'uri' => $item['link']['url'] ?? '',
+                        'id' => $id,
+                        'title' => $title,
+                        'uri' => $uri,
                         'timestamp' => isset($item['link']['display_date']) === true ? strtotime((string)$item['link']['display_date']) : time(),
                         'content' => $item['blurbs']['items'][0]['text'] ?? '',
-                        'uid' => $item['id'] ?? uniqid(),
+                        'uid' => $id,
                     ];
                 }
             }

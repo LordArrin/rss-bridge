@@ -6,6 +6,9 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
 use function urljoin;
 
 final class TeefuryBridge extends BridgeAbstract
@@ -16,14 +19,44 @@ final class TeefuryBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 10800;
 
+    private const string IMG_STYLE = 'display: block; max-width: 100%; height: auto;';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
+    private const int MEDIA_TIMEOUT_MS = 30000;
+
+    public const PARAMETERS = [
+        '' => [
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'defaultValue' => '',
+                'values' => [
+                    'Direct (no proxy)' => '',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'title' => 'Route the page request through a server-side profile. Configure PROXY_PROFILE_CF_PROXY_URL first; "Direct" uses the built-in HTTP client',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download design images server-side and embed them as data URIs, so readers need no direct access to teefury.com. Auto enables this whenever a proxy profile is selected',
+            ],
+        ],
+    ];
+
     public function collectData(): void
     {
-        $html = $this->fetchHtml(self::URI);
-        $cards = $html->querySelectorAll('div.odad-card__wrapper');
+        $dom = $this->fetchHtml(self::URI);
+        $timestamp = new \DateTimeImmutable('today')->getTimestamp();
+        $embedImages = $this->shouldEmbedImages();
 
-        $today = date('m/d/Y');
-
-        foreach ($cards as $card) {
+        foreach ($dom->querySelectorAll('div.odad-card__wrapper') as $card) {
             $titleNode = $card->querySelector('p.odad-title');
             $productDiv = $card->querySelector('div[id*="img-color-art"]');
             $imgNode = $card->querySelector('div[id*="img-color-art"] img');
@@ -32,42 +65,31 @@ final class TeefuryBridge extends BridgeAbstract
                 continue;
             }
 
-            $titleHtml = $titleNode->innerHTML;
-            $parts = explode('<br>', $titleHtml);
-
-            $title = 'Untitled';
-            if (isset($parts[0]) === true) {
-                $title = trim($parts[0]);
+            $title = $this->extractTitle($titleNode);
+            $author = trim($titleNode->querySelector('a.odad-title__anchor')->textContent ?? '');
+            if ($author === '') {
+                $author = 'Unknown';
             }
 
-            $authorLink = $titleNode->querySelector('a.odad-title__anchor');
-            $author = 'Unknown';
-            if ($authorLink !== null) {
-                $author = trim($authorLink->textContent ?? '');
+            $dataLink = $productDiv->getAttribute('data-link') ?? '';
+            $uri = $dataLink !== '' ? urljoin(self::URI, $dataLink) : self::URI;
+
+            $imgSrc = $imgNode->getAttribute('src') ?? '';
+            $imgUrl = $imgSrc !== '' ? urljoin(self::URI, $imgSrc) : '';
+            if ($imgUrl !== '' && $embedImages === true) {
+                $imgUrl = $this->embedImage($imgUrl);
             }
 
-            $dataLink = $productDiv->getAttribute('data-link');
-            $uri = self::URI;
-            if ($dataLink !== null && $dataLink !== '') {
-                $uri = urljoin(self::URI, $dataLink);
-            }
-
-            $imgSrc = $imgNode->getAttribute('src');
-            $imgUrl = '';
-            if ($imgSrc !== null && $imgSrc !== '') {
-                $imgUrl = urljoin(self::URI, $imgSrc);
-            }
-
-            $content = '<a href="' . htmlspecialchars($uri, ENT_QUOTES, 'UTF-8') . '">';
-            $content .= '<img src="' . htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8') . '" />';
+            $content = '<a href="' . e($uri) . '">';
+            $content .= '<img src="' . e($imgUrl) . '" alt="' . e($title) . '" style="' . self::IMG_STYLE . '" />';
             $content .= '</a>';
 
             $this->items[] = [
                 'title' => $title,
                 'author' => $author,
                 'uri' => $uri,
-                'timestamp' => strtotime($today),
-                'uid' => md5($title . $author),
+                'timestamp' => $timestamp,
+                'uid' => $title . '|' . $author,
                 'content' => $content,
             ];
         }
@@ -77,10 +99,64 @@ final class TeefuryBridge extends BridgeAbstract
         }
     }
 
+    private function extractTitle(\Dom\Element $titleNode): string
+    {
+        $title = '';
+        foreach ($titleNode->childNodes as $child) {
+            if ($child instanceof \Dom\Element === true && $child->localName === 'br') {
+                break;
+            }
+
+            $title .= $child->textContent ?? '';
+        }
+
+        $title = trim($title);
+
+        return $title !== '' ? $title : 'Untitled';
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== '',
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== '' ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::MEDIA_TIMEOUT_MS]
+        );
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return in_array($profile, ['cf'], true) === true ? $profile : '';
+    }
+
     private function fetchHtml(string $url): \Dom\HTMLDocument
     {
-        $html = getContents($url);
+        $profile = $this->getProfile();
+        if ($profile !== '') {
+            return getProtectedSimpleHTMLDOM($url, $profile, ['cache_ttl' => self::CACHE_TIMEOUT]);
+        }
 
+        $html = getContents($url);
         if ($html === '') {
             throwServerException('Failed to fetch ' . $url);
         }

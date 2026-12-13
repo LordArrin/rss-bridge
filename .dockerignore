@@ -24,10 +24,11 @@ SECURITY.md
 pictures/*
 
 # Vendor
-vendor
-rules/*
-phpunit.xml
+bin/test*
+phpcompatibility.xml
 phpcs.xml
 phpstan.neon
-phpcompatibility.xml
-bin/test*
+phpunit.xml
+rector.php
+rules/*
+vendor

@@ -101,13 +101,20 @@ final class GitHubPullRequestBridge extends BridgeAbstract
                 $timestamp = time();
             }
 
+            $uri = (string) ($item['html_url'] ?? '');
+            $id = is_scalar($item['id'] ?? null) === true ? (string) $item['id'] : '';
+            $uid = $uri !== '' ? $uri : $id;
+            if ($uid === '') {
+                $uid = $owner . '/' . $repo . '|' . $timestamp . '|' . ($item['title'] ?? '');
+            }
+
             $this->items[] = [
                 'title' => (string) ($item['title'] ?? 'Untitled'),
-                'uri' => (string) ($item['html_url'] ?? ''),
+                'uri' => $uri,
                 'author' => (string) ($item['user']['login'] ?? ''),
                 'timestamp' => $timestamp,
                 'content' => $this->renderMarkdown((string) ($item['body'] ?? ''), $owner, $repo),
-                'uid' => (string) ($item['html_url'] ?? uniqid()),
+                'uid' => $uid,
             ];
         }
 

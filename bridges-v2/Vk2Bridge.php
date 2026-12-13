@@ -7,6 +7,10 @@ namespace RSSBridge\Bridges;
 use RSSBridge\BridgeAbstract;
 use RSSBridge\VKClient;
 
+use function break_annoying_html_tags;
+use function e;
+use function is_safe_uri;
+
 final class Vk2Bridge extends BridgeAbstract
 {
     public const NAME = 'VK';
@@ -64,8 +68,9 @@ final class Vk2Bridge extends BridgeAbstract
 
     public function getURI(): string
     {
-        $u = $this->getInput('u');
-        return $u !== null && $u !== '' ? static::URI . '/' . $u : parent::getURI();
+        $u = (string) $this->getInput('u');
+
+        return $u !== '' ? self::URI . '/' . $u : parent::getURI();
     }
 
     public function getName(): string
@@ -155,9 +160,9 @@ final class Vk2Bridge extends BridgeAbstract
         $postsForFeed = array_slice($filteredPosts, 0, $targetCount);
         $this->generateFeed($postsForFeed, $ownerId);
 
-        $groupName = $this->getInput('u');
-        if ($groupName !== null && $groupName !== '') {
-            $this->processArticlesFromPosts($postsForFeed, (string) $groupName);
+        $groupName = (string) $this->getInput('u');
+        if ($groupName !== '') {
+            $this->processArticlesFromPosts($postsForFeed, $groupName);
         }
     }
 
@@ -165,7 +170,7 @@ final class Vk2Bridge extends BridgeAbstract
     {
         if ($this->vkClient === null) {
             if ($this->cache === null || $this->logger === null) {
-                throw new \RuntimeException('Cache and logger are required for VK API requests');
+                throwServerException('Cache and logger are required for VK API requests');
             }
             $this->vkClient = new VKClient($this->cache, $this->logger);
         }
@@ -381,7 +386,7 @@ final class Vk2Bridge extends BridgeAbstract
             'content' => $content,
             'timestamp' => $parentTimestamp,
             'author' => $parentAuthor,
-            'uid' => 'vk:article:' . md5($normalized),
+            'uid' => 'vk:article:' . $normalized,
             'categories' => ['article'],
         ];
 
@@ -451,19 +456,18 @@ final class Vk2Bridge extends BridgeAbstract
     private function processFigures(\Dom\Element $articleBlock): void
     {
         foreach ($articleBlock->querySelectorAll('figure') as $figure) {
-            $parent = $figure->parentNode;
-            if ($parent === null) {
+            if ($figure->parentElement === null) {
                 continue;
             }
 
-            $this->extractImageFromFigure($figure, $parent);
-            $this->extractCaptionFromFigure($figure, $parent);
+            $this->extractImageFromFigure($figure);
+            $this->extractCaptionFromFigure($figure);
 
             $figure->remove();
         }
     }
 
-    private function extractImageFromFigure(\Dom\Element $figure, \Dom\Node $parent): void
+    private function extractImageFromFigure(\Dom\Element $figure): void
     {
         $img = $figure->querySelector('img');
         if ($img === null) {
@@ -487,7 +491,7 @@ final class Vk2Bridge extends BridgeAbstract
             $newImg->setAttribute('alt', $alt);
         }
         $newImg->setAttribute('style', 'display: block; max-width: 1400px; width: auto; height: auto;');
-        $parent->insertBefore($newImg, $figure);
+        $figure->before($newImg);
     }
 
     private function getBestImageFromFigure(\Dom\Element $figure, \Dom\Element $img): ?string
@@ -498,7 +502,11 @@ final class Vk2Bridge extends BridgeAbstract
             $sizesAttr = $sizerWrap->getAttribute('data-sizes');
             if ($sizesAttr !== null && $sizesAttr !== '') {
                 $decoded = html_entity_decode($sizesAttr, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-                $parsed = json_decode($decoded, true);
+                try {
+                    $parsed = json_decode($decoded, true, 512, JSON_THROW_ON_ERROR);
+                } catch (\JsonException) {
+                    $parsed = null;
+                }
                 if (is_array($parsed) === true) {
                     $sizesJson = $parsed;
                 }
@@ -531,7 +539,7 @@ final class Vk2Bridge extends BridgeAbstract
         );
     }
 
-    private function extractCaptionFromFigure(\Dom\Element $figure, \Dom\Node $parent): void
+    private function extractCaptionFromFigure(\Dom\Element $figure): void
     {
         $caption = $figure->querySelector('figcaption');
         if ($caption === null) {
@@ -542,13 +550,17 @@ final class Vk2Bridge extends BridgeAbstract
         $captionsJson = $caption->getAttribute('data-captions');
         if ($captionsJson !== null && $captionsJson !== '') {
             $decoded = html_entity_decode($captionsJson, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-            $parsed = json_decode($decoded, true);
+            try {
+                $parsed = json_decode($decoded, true, 512, JSON_THROW_ON_ERROR);
+            } catch (\JsonException) {
+                $parsed = null;
+            }
             if (is_array($parsed) === true && isset($parsed[0]) === true && $parsed[0] !== '') {
                 $captionText = $parsed[0];
             }
         }
         if ($captionText === '') {
-            $captionText = trim((string) $caption->textContent);
+            $captionText = trim($caption->textContent ?? '');
         }
 
         if ($captionText === '') {
@@ -563,16 +575,12 @@ final class Vk2Bridge extends BridgeAbstract
         $wrapper = $ownerDoc->createElement('p');
         $wrapper->textContent = $captionText;
         $wrapper->setAttribute('style', 'font-style: italic; font-size: 0.9em; color: #666; text-align: center;');
-        $parent->insertBefore($wrapper, $figure);
+        $figure->before($wrapper);
     }
 
     private function processImages(\Dom\Element $articleBlock): void
     {
         foreach ($articleBlock->querySelectorAll('img') as $img) {
-            if ($img instanceof \Dom\Element === false) {
-                continue;
-            }
-
             $bestSrc = $this->getBestImageSrc($img);
             if ($bestSrc !== null) {
                 $img->setAttribute('src', $this->fixVkArticleImageUrl($bestSrc));
@@ -620,10 +628,6 @@ final class Vk2Bridge extends BridgeAbstract
     private function processLists(\Dom\Element $articleBlock): void
     {
         foreach ($articleBlock->querySelectorAll('ol, ul') as $list) {
-            if ($list instanceof \Dom\Element === false) {
-                continue;
-            }
-
             $list->removeAttribute('class');
 
             $isOrdered = $list->localName === 'ol';
@@ -647,14 +651,10 @@ final class Vk2Bridge extends BridgeAbstract
         }
 
         foreach ($articleBlock->querySelectorAll('ol > li, ul > li') as $li) {
-            if ($li instanceof \Dom\Element === false) {
-                continue;
-            }
-
             $li->removeAttribute('class');
 
-            $parentList = $li->parentNode;
-            $isOrdered = $parentList instanceof \Dom\Element && $parentList->localName === 'ol';
+            $parentList = $li->parentElement;
+            $isOrdered = $parentList !== null && $parentList->localName === 'ol';
 
             $style = 'display: list-item !important; margin: 0.5em 0 !important; ';
 
@@ -999,7 +999,7 @@ final class Vk2Bridge extends BridgeAbstract
             $rate = (float) ($answer['rate'] ?? 0);
             $votes = (int) ($answer['votes'] ?? 0);
 
-            $filled = (int) round($rate / 5);
+            $filled = clamp((int) round($rate / 5), 0, 20);
             $bar = str_repeat('#', $filled) . str_repeat('.', 20 - $filled);
 
             $rateFormatted = rtrim(rtrim(number_format($rate, 1, '.', ''), '0'), '.');
@@ -1157,7 +1157,7 @@ final class Vk2Bridge extends BridgeAbstract
         if ($images === []) {
             return '';
         }
-        usort($images, fn($a, $b): int => ($b['width'] ?? 0) <=> ($a['width'] ?? 0));
+        usort($images, static fn($a, $b): int => ($b['width'] ?? 0) <=> ($a['width'] ?? 0));
         $url = $images[0]['url'] ?? '';
         return $url !== '' ? "<p>{$this->image($url, 'Sticker')}</p>" : '';
     }

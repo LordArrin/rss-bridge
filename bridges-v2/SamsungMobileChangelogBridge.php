@@ -6,6 +6,7 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
 use function urljoin;
 
 final class SamsungMobileChangelogBridge extends BridgeAbstract
@@ -44,8 +45,7 @@ final class SamsungMobileChangelogBridge extends BridgeAbstract
     {
         $url = $this->getURI();
         $html = getContents($url);
-
-        if (is_string($html) === false || $html === '') {
+        if ($html === '') {
             throwServerException('Could not request changelog page: ' . $url);
         }
 
@@ -54,27 +54,20 @@ final class SamsungMobileChangelogBridge extends BridgeAbstract
         $dfltPageInput = $dom->querySelector('input#dflt_page');
         if ($dfltPageInput !== null) {
             $dfltPageValue = $dfltPageInput->getAttribute('value') ?? '';
-            if ($dfltPageValue !== '') {
-                $urlLanguage = urljoin($url, $dfltPageValue);
-            } else {
+            if ($dfltPageValue === '') {
                 throwServerException('Unable to find English version (empty dflt_page value)');
             }
+            $urlLanguage = urljoin($url, $dfltPageValue);
         } else {
-            $enOption = $dom->querySelector('option[value*="eng.html"]');
-            if ($enOption !== null) {
-                $enOptionValue = $enOption->getAttribute('value') ?? '';
-                if ($enOptionValue !== '') {
-                    $urlLanguage = urljoin($url, $enOptionValue);
-                } else {
-                    throwServerException('Unable to find English version');
-                }
-            } else {
+            $enOptionValue = $dom->querySelector('option[value*="eng.html"]')?->getAttribute('value') ?? '';
+            if ($enOptionValue === '') {
                 throwServerException('Unable to find English version');
             }
+            $urlLanguage = urljoin($url, $enOptionValue);
         }
 
         $html = getContents($urlLanguage);
-        if (is_string($html) === false || $html === '') {
+        if ($html === '') {
             throwServerException('Could not request changelog: ' . $urlLanguage);
         }
 
@@ -85,10 +78,7 @@ final class SamsungMobileChangelogBridge extends BridgeAbstract
             throwServerException('Unable to find container element');
         }
 
-        $h1 = $dom->querySelector('h1');
-        if ($h1 !== null) {
-            $this->deviceName = trim($h1->textContent ?? '');
-        }
+        $this->deviceName = trim($dom->querySelector('h1')->textContent ?? '');
 
         $this->parseChangelog($container, $url);
     }
@@ -99,9 +89,9 @@ final class SamsungMobileChangelogBridge extends BridgeAbstract
         $item = [];
 
         foreach ($container->children as $element) {
-            $nodeName = strtolower($element->nodeName);
+            $tagName = $element->localName;
 
-            if ($nodeName === 'hr') {
+            if ($tagName === 'hr') {
                 $reachedStart = true;
                 $item = [];
                 continue;
@@ -111,41 +101,17 @@ final class SamsungMobileChangelogBridge extends BridgeAbstract
                 continue;
             }
 
-            if ($nodeName === 'div' && $element->getAttribute('class') === 'row') {
+            if ($tagName === 'div' && $element->getAttribute('class') === 'row') {
                 $divs = $element->querySelectorAll('div');
                 if ($divs->length >= 4) {
-                    $buildDiv = $divs->item(0);
-                    $versionDiv = $divs->item(1);
-                    $dateDiv = $divs->item(2);
-                    $patchDiv = $divs->item(3);
-
-                    $build = '';
-                    if ($buildDiv !== null) {
-                        $build = trim((string) $buildDiv->textContent);
-                        $build = str_replace(self::STR_BUILD_NUMBER . ' : ', '', $build);
-                    }
-
-                    $version = '';
-                    if ($versionDiv !== null) {
-                        $version = trim((string) $versionDiv->textContent);
-                        $version = str_replace(self::STR_ANDROID_VERSION . ' : ', '', $version);
-                    }
-
-                    $date = '';
-                    if ($dateDiv !== null) {
-                        $date = trim((string) $dateDiv->textContent);
-                        $date = str_replace(self::STR_RELEASE_DATE . ' : ', '', $date);
-                    }
-
-                    $patch = '';
-                    if ($patchDiv !== null) {
-                        $patch = trim((string) $patchDiv->textContent);
-                        $patch = str_replace(self::STR_SECURITY_PATCH_LEVEL . ' : ', '', $patch);
-                    }
+                    $build = str_replace(self::STR_BUILD_NUMBER . ' : ', '', trim($divs->item(0)->textContent ?? ''));
+                    $version = str_replace(self::STR_ANDROID_VERSION . ' : ', '', trim($divs->item(1)->textContent ?? ''));
+                    $date = str_replace(self::STR_RELEASE_DATE . ' : ', '', trim($divs->item(2)->textContent ?? ''));
+                    $patch = str_replace(self::STR_SECURITY_PATCH_LEVEL . ' : ', '', trim($divs->item(3)->textContent ?? ''));
 
                     $item['title'] = $date . ' ' . $build;
                     $item['uri'] = $baseUrl;
-                    $item['uid'] = md5($build . $date);
+                    $item['uid'] = $build . '|' . $date;
 
                     $timestamp = strtotime($date);
                     if ($timestamp !== false) {
@@ -153,10 +119,10 @@ final class SamsungMobileChangelogBridge extends BridgeAbstract
                     }
 
                     $content = '';
-                    $content .= '<b>' . htmlspecialchars(self::STR_BUILD_NUMBER) . ':</b> ' . htmlspecialchars($build) . '<br>';
-                    $content .= '<b>' . htmlspecialchars(self::STR_ANDROID_VERSION) . ':</b> ' . htmlspecialchars($version) . '<br>';
-                    $content .= '<b>' . htmlspecialchars(self::STR_RELEASE_DATE) . ':</b> ' . htmlspecialchars($date) . '<br>';
-                    $content .= '<b>' . htmlspecialchars(self::STR_SECURITY_PATCH_LEVEL) . ':</b> ' . htmlspecialchars($patch) . '<br>';
+                    $content .= '<b>' . e(self::STR_BUILD_NUMBER) . ':</b> ' . e($build) . '<br>';
+                    $content .= '<b>' . e(self::STR_ANDROID_VERSION) . ':</b> ' . e($version) . '<br>';
+                    $content .= '<b>' . e(self::STR_RELEASE_DATE) . ':</b> ' . e($date) . '<br>';
+                    $content .= '<b>' . e(self::STR_SECURITY_PATCH_LEVEL) . ':</b> ' . e($patch) . '<br>';
                     $content .= '<br><b>Changelog: </b><br>';
 
                     $item['content'] = $content;
@@ -174,25 +140,21 @@ final class SamsungMobileChangelogBridge extends BridgeAbstract
 
     private function getBaseURL(): string
     {
-        $device = (string) ($this->getInput('device') ?? '');
-        $region = (string) ($this->getInput('region') ?? '');
+        $device = (string) $this->getInput('device');
+        $region = (string) $this->getInput('region');
+
         return self::URI . $device . '/' . $region . '/';
     }
 
     public function getURI(): string
     {
-        $device = $this->getInput('device');
-        if (is_string($device) === true && $device !== '') {
-            return $this->getBaseURL() . 'doc.html';
-        }
-        return self::URI;
+        $device = (string) $this->getInput('device');
+
+        return $device !== '' ? $this->getBaseURL() . 'doc.html' : self::URI;
     }
 
     public function getName(): string
     {
-        if ($this->deviceName !== '') {
-            return htmlspecialchars_decode($this->deviceName) . ' - Changelog';
-        }
-        return self::NAME;
+        return $this->deviceName !== '' ? $this->deviceName . ' - Changelog' : self::NAME;
     }
 }

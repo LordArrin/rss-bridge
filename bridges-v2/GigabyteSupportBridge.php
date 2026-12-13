@@ -141,7 +141,9 @@ final class GigabyteSupportBridge extends BridgeAbstract
         }
 
         $segments = array_values(array_filter(explode('/', trim($parts['path'], '/')), static fn(string $s): bool => $s !== ''));
-        if ($segments !== [] && strtolower($segments[count($segments) - 1]) === 'support') {
+
+        $last = array_last($segments);
+        if ($last !== null && strtolower($last) === 'support') {
             array_pop($segments);
         }
 
@@ -149,8 +151,8 @@ final class GigabyteSupportBridge extends BridgeAbstract
             return null;
         }
 
-        $product = $segments[count($segments) - 1];
-        $category = $segments[count($segments) - 2];
+        $product = array_pop($segments) ?? '';
+        $category = array_pop($segments) ?? '';
 
         $this->productInfo = [
             'product' => $product,
@@ -223,8 +225,7 @@ final class GigabyteSupportBridge extends BridgeAbstract
     private function extractProductName(\Dom\HTMLDocument $dom): string
     {
         foreach (['.model-base-info-title', '[class*="model-base-info-title"]', 'h1.title', 'h1'] as $selector) {
-            $node = $dom->querySelector($selector);
-            $name = $node !== null ? trim($node->textContent ?? '') : '';
+            $name = trim($dom->querySelector($selector)->textContent ?? '');
             if ($name !== '') {
                 return strip_invisible_unicode($name);
             }
@@ -554,7 +555,7 @@ final class GigabyteSupportBridge extends BridgeAbstract
             'title' => $title,
             'uri' => $this->itemUri($info),
             'content' => $content,
-            'uid' => md5($data['type'] . '|' . $data['category'] . '|' . $data['version'] . '|' . $data['os'] . '|' . $discriminator),
+            'uid' => $data['type'] . '|' . $data['category'] . '|' . $data['version'] . '|' . $data['os'] . '|' . $discriminator,
         ];
 
         $timestamp = $this->parseDate($data['date']);

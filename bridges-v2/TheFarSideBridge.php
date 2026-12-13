@@ -6,6 +6,10 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function e;
+use function urljoin;
+
 final class TheFarSideBridge extends BridgeAbstract
 {
     public const NAME = 'The Far Side';
@@ -14,64 +18,58 @@ final class TheFarSideBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
+    private const string IMG_STYLE = 'display: block; max-width: 100%; height: auto;';
+
     public function collectData(): void
     {
-        $html = $this->fetchHtml(self::URI);
+        $dom = $this->fetchHtml(self::URI);
 
-        $container = $html->querySelector('div.tfs-page-container__cows');
+        $container = $dom->querySelector('div.tfs-page-container__cows');
         if ($container === null) {
             throwServerException('Container not found');
         }
 
-        $metaUrl = $html->querySelector('meta[property="og:url"]');
-        $uri = self::URI;
-        if ($metaUrl !== null) {
-            $content = $metaUrl->getAttribute('content');
-            if ($content !== null && $content !== '') {
-                $uri = $content;
-            }
-        }
+        $ogUrl = $dom->querySelector('meta[property="og:url"]')?->getAttribute('content') ?? '';
+        $uri = $ogUrl !== '' ? $ogUrl : self::URI;
 
         $titleNode = $container->querySelector('h3');
         if ($titleNode === null) {
             throwServerException('Title not found');
         }
 
-        $title = $titleNode->innerHTML;
+        $title = trim($titleNode->textContent ?? '');
+        if ($title === '') {
+            throwServerException('Title not found');
+        }
+
         $timestamp = strtotime($title);
         if ($timestamp === false) {
             $timestamp = time();
         }
 
         $content = '';
-
-        $cards = $container->querySelectorAll('div.card-body');
-        foreach ($cards as $card) {
+        foreach ($container->querySelectorAll('div.card-body') as $card) {
             $image = $card->querySelector('img');
             if ($image === null) {
                 continue;
             }
 
-            $imageUrl = $image->getAttribute('data-src');
-            if ($imageUrl === null || $imageUrl === '') {
-                $imageUrl = $image->getAttribute('src');
+            $imageUrl = $image->getAttribute('data-src') ?? '';
+            if ($imageUrl === '') {
+                $imageUrl = $image->getAttribute('src') ?? '';
             }
-
-            if ($imageUrl === null || $imageUrl === '') {
+            if ($imageUrl === '') {
                 continue;
             }
 
-            $figcaption = $card->querySelector('figcaption');
-            $caption = '';
-            if ($figcaption !== null) {
-                $caption = $figcaption->innerHTML;
-            }
+            $alt = $image->getAttribute('alt') ?? '';
+            $caption = $card->querySelector('figcaption')->innerHTML ?? '';
 
             $content .= '<figure>';
-            $content .= '<img title="' . htmlspecialchars($caption, ENT_QUOTES, 'UTF-8') . '" src="' . htmlspecialchars($imageUrl, ENT_QUOTES, 'UTF-8') . '"/>';
+            $content .= '<img title="' . e($caption) . '" src="' . e(urljoin($uri, $imageUrl)) . '" alt="' . e($alt) . '" style="' . self::IMG_STYLE . '" />';
             $content .= '<figcaption>' . $caption . '</figcaption>';
             $content .= '</figure>';
-            $content .= '<br/>';
+            $content .= '<br />';
         }
 
         if ($content === '') {
@@ -82,15 +80,14 @@ final class TheFarSideBridge extends BridgeAbstract
             'uri' => $uri,
             'title' => $title,
             'timestamp' => $timestamp,
-            'content' => $content,
-            'uid' => md5($title . $timestamp),
+            'content' => break_annoying_html_tags($content),
+            'uid' => $uri !== self::URI ? $uri : $title,
         ];
     }
 
     private function fetchHtml(string $url): \Dom\HTMLDocument
     {
         $html = getContents($url);
-
         if ($html === '') {
             throwServerException('Failed to fetch ' . $url);
         }

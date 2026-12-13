@@ -6,6 +6,9 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
+use function urljoin;
+
 final class VieDeMerdeBridge extends BridgeAbstract
 {
     public const NAME = 'VieDeMerde';
@@ -15,22 +18,30 @@ final class VieDeMerdeBridge extends BridgeAbstract
     public const CACHE_TIMEOUT = 7200;
 
     private const int ITEM_LIMIT = 10;
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+
+    public const PARAMETERS = [
+        '' => [
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => 'direct',
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+        ],
+    ];
 
     public function collectData(): void
     {
-        $htmlString = getContents(self::URI);
+        $dom = $this->fetchDom(self::URI);
 
-        if ($htmlString === '') {
-            throwServerException('Failed to fetch content from VieDeMerde');
-        }
-
-        $dom = parseHtmlDocument($htmlString);
-
-        $quotes = $dom->querySelectorAll('article.bg-white');
-
-        foreach ($quotes as $quote) {
+        foreach ($dom->querySelectorAll('article.bg-white') as $quote) {
             $item = $this->extractQuoteItem($quote);
-
             if ($item === null) {
                 continue;
             }
@@ -47,6 +58,26 @@ final class VieDeMerdeBridge extends BridgeAbstract
         }
     }
 
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return in_array($profile, ['cf'], true) === true ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function fetchDom(string $url): \Dom\HTMLDocument
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getSimpleHTMLDOM($url);
+        }
+
+        return getProtectedSimpleHTMLDOM($url, $profile, [
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => self::CACHE_TIMEOUT,
+        ]);
+    }
+
     /**
      * @return array{uri: string, title: string, content: string, author: string, uid: string}|null
      */
@@ -58,44 +89,32 @@ final class VieDeMerdeBridge extends BridgeAbstract
         }
 
         $links = $quote->querySelectorAll('a');
-        if (count($links) < 2) {
+        if ($links->length < 2) {
             return null;
         }
 
-        $linkNode = $links[0];
-        $quoteTextNode = $links[1];
-
-        $href = $linkNode->getAttribute('href');
-        if ($href === null || $href === '') {
+        $href = $links[0]->getAttribute('href') ?? '';
+        if ($href === '') {
             return null;
         }
 
-        $uri = self::URI . $href;
-        $title = html_entity_decode(trim((string) $titleNode->textContent), ENT_QUOTES, 'UTF-8');
-        $quoteText = trim((string) $quoteTextNode->textContent);
-
-        $content = htmlspecialchars($quoteText, ENT_QUOTES, 'UTF-8');
+        $uri = urljoin(self::URI, $href);
+        $content = e(trim($links[1]->textContent ?? ''));
 
         $voteButtons = $quote->querySelectorAll('.vote-btn');
-        if (count($voteButtons) >= 1) {
-            $content .= '<br>' . htmlspecialchars(trim((string) $voteButtons[0]->textContent), ENT_QUOTES, 'UTF-8');
+        if ($voteButtons->length >= 1) {
+            $content .= '<br>' . e(trim($voteButtons[0]->textContent ?? ''));
         }
-        if (count($voteButtons) >= 2) {
-            $content .= '<br>' . htmlspecialchars(trim((string) $voteButtons[1]->textContent), ENT_QUOTES, 'UTF-8');
-        }
-
-        $authorNode = $quote->querySelector('p');
-        $author = '';
-        if ($authorNode !== null) {
-            $author = trim((string) $authorNode->textContent);
+        if ($voteButtons->length >= 2) {
+            $content .= '<br>' . e(trim($voteButtons[1]->textContent ?? ''));
         }
 
         return [
             'uri' => $uri,
-            'title' => $title,
+            'title' => trim($titleNode->textContent ?? ''),
             'content' => $content,
-            'author' => $author,
-            'uid' => hash('sha256', $title),
+            'author' => trim($quote->querySelector('p')->textContent ?? ''),
+            'uid' => $uri,
         ];
     }
 }

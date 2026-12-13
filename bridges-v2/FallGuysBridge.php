@@ -183,8 +183,11 @@ final class FallGuysBridge extends BridgeAbstract
                 }
             }
 
+            $uid = is_scalar($newsItem->id ?? null) === true ? (string) $newsItem->id : '';
+            $uid = $uid !== '' ? $uid : $newsItemUrl;
+
             $this->items[] = [
-                'uid' => $newsItem->id ?? uniqid('fallguys-', true),
+                'uid' => $uid,
                 'uri' => $newsItemUrl,
                 'title' => $newsItemTitle,
                 'timestamp' => $newsItem->activeDate ?? '',

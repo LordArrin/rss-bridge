@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
+use RSSBridge\Utils\Json;
+
+use function e;
+use function urljoin;
 
 final class TheYeteeBridge extends BridgeAbstract
 {
@@ -14,58 +18,52 @@ final class TheYeteeBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 14400;
 
+    private const string IMG_STYLE = 'display: block; max-width: 100%; height: auto;';
+
     public function collectData(): void
     {
         $html = getContents(self::URI);
-
         if ($html === '') {
             throwServerException('Failed to fetch content');
         }
 
-        $pattern = '/<script class="product-data" type="application\/json">(.*?)<\/script>/s';
-        preg_match_all($pattern, $html, $matches);
-
-        if (isset($matches[1]) === false || $matches[1] === []) {
+        $dom = parseHtmlDocument($html);
+        $scripts = $dom->querySelectorAll('script.product-data[type="application/json"]');
+        if ($scripts->length === 0) {
             throwServerException('No products found');
         }
 
-        foreach ($matches[1] as $jsonStr) {
-            $data = json_decode($jsonStr, true);
-
+        foreach ($scripts as $script) {
+            try {
+                $data = Json::decode(trim($script->textContent ?? ''));
+            } catch (\JsonException) {
+                continue;
+            }
             if (is_array($data) === false) {
                 continue;
             }
 
-            $title = 'Untitled';
-            if (isset($data['title']) === true) {
-                $title = (string) $data['title'];
-            }
-
+            $rawTitle = $data['title'] ?? null;
+            $title = is_scalar($rawTitle) === true ? (string) $rawTitle : 'Untitled';
             $author = $this->extractAuthor($data);
 
-            $handle = '';
-            if (isset($data['handle']) === true) {
-                $handle = (string) $data['handle'];
-            }
-
-            $uri = self::URI;
-            if ($handle !== '') {
-                $uri = 'https://theyetee.com/products/' . $handle;
-            }
+            $rawHandle = $data['handle'] ?? null;
+            $handle = is_scalar($rawHandle) === true ? (string) $rawHandle : '';
+            $uri = $handle !== '' ? urljoin(self::URI, '/products/' . $handle) : self::URI;
 
             $content = '';
             $images = $data['images'] ?? [];
             if (is_array($images) === true) {
                 foreach ($images as $imageUrl) {
                     if (is_string($imageUrl) === true && $imageUrl !== '') {
-                        $absoluteUrl = 'https:' . $imageUrl;
-                        $content .= '<img src="' . htmlspecialchars($absoluteUrl, ENT_QUOTES, 'UTF-8') . '" /><br />';
+                        $absoluteUrl = urljoin(self::URI, $imageUrl);
+                        $content .= '<img src="' . e($absoluteUrl) . '" alt="' . e($title) . '" style="' . self::IMG_STYLE . '" /><br />';
                     }
                 }
             }
 
             if ($content === '') {
-                $content = '<p>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</p>';
+                $content = '<p>' . e($title) . '</p>';
             }
 
             $this->items[] = [
@@ -73,7 +71,7 @@ final class TheYeteeBridge extends BridgeAbstract
                 'author' => $author,
                 'uri' => $uri,
                 'content' => $content,
-                'uid' => $handle !== '' ? $uri : md5($title . $author),
+                'uid' => $handle !== '' ? $uri : $title . '|' . $author,
             ];
         }
 

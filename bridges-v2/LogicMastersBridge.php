@@ -6,6 +6,8 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function break_annoying_html_tags;
+use function e;
 use function urljoin;
 
 final class LogicMastersBridge extends BridgeAbstract
@@ -18,39 +20,34 @@ final class LogicMastersBridge extends BridgeAbstract
 
     public function collectData(): void
     {
-        $html = $this->fetchHtml(self::URI);
-        $items = $html->querySelectorAll('div.aktuelles_eintrag');
+        $dom = $this->fetchHtml(self::URI);
 
-        foreach ($items as $node) {
-            $titleNode = $node->querySelector('div.aktuelles_titel');
-            $dateNode = $node->querySelector('div.aktuelles_datum');
-            $contentNodes = $node->querySelectorAll('p');
-
-            $title = $titleNode !== null ? trim($titleNode->textContent ?? '') : '';
+        foreach ($dom->querySelectorAll('div.aktuelles_eintrag') as $node) {
+            $title = trim($node->querySelector('div.aktuelles_titel')->textContent ?? '');
             if ($title === '') {
                 $title = 'Untitled';
             }
 
-            $dateText = $dateNode !== null ? trim($dateNode->textContent ?? '') : '';
+            $dateText = trim($node->querySelector('div.aktuelles_datum')->textContent ?? '');
             $timestamp = $dateText !== '' ? $this->parseDate($dateText) : null;
 
             $content = '';
-            foreach ($contentNodes as $p) {
-                $htmlContent = $p->innerHTML;
-                if ($htmlContent !== '') {
-                    $content .= '<p>' . $this->makeUrlsAbsolute($htmlContent) . '</p>';
+            foreach ($node->querySelectorAll('p') as $paragraph) {
+                $this->absolutizeUrls($paragraph);
+                if ($paragraph->innerHTML !== '') {
+                    $content .= '<p>' . $paragraph->innerHTML . '</p>';
                 }
             }
 
             if ($content === '') {
-                $content = '<p>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</p>';
+                $content = '<p>' . e($title) . '</p>';
             }
 
             $feedItem = [
                 'title' => $title,
                 'uri' => self::URI,
-                'content' => $content,
-                'uid' => md5($title . '|' . $dateText),
+                'content' => break_annoying_html_tags($content),
+                'uid' => $title . '|' . $dateText,
             ];
 
             if ($timestamp !== null) {
@@ -65,39 +62,28 @@ final class LogicMastersBridge extends BridgeAbstract
         }
     }
 
-    private function makeUrlsAbsolute(string $html): string
+    private function absolutizeUrls(\Dom\Element $root): void
     {
-        $pattern = '/\b(href|src)=["\']([^"\']+)["\']/i';
-
-        return preg_replace_callback(
-            $pattern,
-            function (array $matches): string {
-                $attr = $matches[1];
-                $url = $matches[2];
-
-                if (str_starts_with($url, 'http://') === true || str_starts_with($url, 'https://') === true || str_starts_with($url, '#') === true) {
-                    return $matches[0];
+        foreach ($root->querySelectorAll('[href], [src]') as $element) {
+            foreach (['href', 'src'] as $attribute) {
+                $value = $element->getAttribute($attribute) ?? '';
+                if ($value !== '') {
+                    $element->setAttribute($attribute, urljoin(self::URI, $value));
                 }
-
-                $absoluteUrl = urljoin(self::URI, $url);
-                return $attr . '="' . htmlspecialchars($absoluteUrl, ENT_QUOTES, 'UTF-8') . '"';
-            },
-            $html
-        ) ?? $html;
+            }
+        }
     }
 
     private function parseDate(string $dateString): ?int
     {
-        $clean = preg_replace('/\s+/u', ' ', trim($dateString));
-        if (is_string($clean) === false) {
-            return null;
-        }
+        $clean = trim($dateString);
+        $clean = preg_replace('/\s+/u', ' ', $clean) ?? $clean;
 
         if (preg_match('/^(\d{1,2})\.\s*(\p{L}+)\s+(\d{4})$/u', $clean, $m) !== 1) {
             return null;
         }
 
-        $month = match (mb_strtolower($m[2])) {
+        $month = match (mb_strtolower($m[2], 'UTF-8')) {
             'januar', 'jänner' => 1,
             'februar', 'feber' => 2,
             'märz', 'maerz' => 3,
@@ -129,7 +115,6 @@ final class LogicMastersBridge extends BridgeAbstract
     private function fetchHtml(string $url): \Dom\HTMLDocument
     {
         $html = getContents($url);
-
         if ($html === '') {
             throwServerException('Failed to fetch ' . $url);
         }

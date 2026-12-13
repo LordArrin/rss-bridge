@@ -8,6 +8,8 @@ use RSSBridge\BridgeAbstract;
 use RSSBridge\LocalHost;
 use RSSBridge\Utils\Json;
 
+use function raw;
+
 final class FeedAggregatorBridge extends BridgeAbstract
 {
     public const NAME = 'Feed Aggregator';
@@ -15,6 +17,9 @@ final class FeedAggregatorBridge extends BridgeAbstract
     public const DESCRIPTION = 'Combines multiple local RSS-Bridge feeds into a single sorted feed. Only accepts URLs from the configured DOMAIN';
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 1800;
+
+    private const int FEED_COUNT = 5;
+    private const int DEFAULT_LIMIT = 50;
 
     public const PARAMETERS = [
         '' => [
@@ -50,9 +55,9 @@ final class FeedAggregatorBridge extends BridgeAbstract
     public function collectData(): void
     {
         $urls = [];
-        for ($i = 1; $i <= 5; $i++) {
-            $url = $this->getInput('feed_' . $i);
-            if (is_string($url) === true && $url !== '') {
+        for ($i = 1; $i <= self::FEED_COUNT; $i++) {
+            $url = (string) $this->getInput('feed_' . $i);
+            if ($url !== '') {
                 $urls[] = $url;
             }
         }
@@ -61,12 +66,13 @@ final class FeedAggregatorBridge extends BridgeAbstract
             throwClientException('At least one feed URL is required');
         }
 
+        $limitInput = (int) $this->getInput('limit');
+        $limit = $limitInput > 0 ? $limitInput : self::DEFAULT_LIMIT;
+
         $allItems = [];
-        $limitInput = $this->getInput('limit');
-        $limit = ($limitInput !== null && (int) $limitInput > 0) ? (int) $limitInput : 50;
 
         foreach ($urls as $url) {
-            $this->validateLocalDomain($url);
+            $this->assertLocalFeedUrl($url);
 
             $jsonUrl = $this->normalizeFeedUrl($url, 'Json');
 
@@ -77,47 +83,21 @@ final class FeedAggregatorBridge extends BridgeAbstract
                 }
 
                 $data = Json::decode($body);
+                if (is_array($data) === false) {
+                    continue;
+                }
+
                 $items = $data['items'] ?? $data['entries'] ?? [];
+                if (is_array($items) === false) {
+                    continue;
+                }
 
-                if (is_array($items) === true) {
-                    foreach ($items as $item) {
-                        $title = $item['title'] ?? 'Aggregated Item';
-                        $uri = $item['uri'] ?? $item['url'] ?? '';
-
-                        $author = $item['author'] ?? '';
-                        $hasAuthors = isset($item['authors']);
-                        if ($author === '' && $hasAuthors === true && is_array($item['authors']) === true) {
-                            $authorNames = array_column($item['authors'], 'name');
-                            $author = implode(', ', array_filter($authorNames, static fn($name): bool => is_string($name) === true && $name !== ''));
-                        }
-
-                        $timestamp = $item['timestamp'] ?? null;
-                        $hasDateModified = isset($item['date_modified']);
-                        if ($timestamp === null && $hasDateModified === true && is_string($item['date_modified']) === true) {
-                            $parsedTime = strtotime($item['date_modified']);
-                            if ($parsedTime !== false) {
-                                $timestamp = $parsedTime;
-                            }
-                        }
-
-                        $content = $item['content'] ?? $item['content_html'] ?? '';
-
-                        if (is_string($content) === true && $content !== '') {
-                            $content = raw($content);
-                        }
-
-                        $originalId = $uri !== '' ? $uri : ($title . $content);
-                        $uid = md5($jsonUrl . '|' . $originalId);
-
-                        $allItems[] = [
-                            'title' => $title,
-                            'uri' => $uri,
-                            'author' => $author !== '' ? $author : null,
-                            'timestamp' => $timestamp,
-                            'content' => $content,
-                            'uid' => $uid,
-                        ];
+                foreach ($items as $item) {
+                    if (is_array($item) === false) {
+                        continue;
                     }
+
+                    $allItems[] = $this->buildItem($item, $jsonUrl);
                 }
             } catch (\JsonException) {
                 $this->logger?->warning(sprintf('FeedAggregator: JSON parse error for %s', $jsonUrl));
@@ -127,47 +107,101 @@ final class FeedAggregatorBridge extends BridgeAbstract
         }
 
         usort($allItems, static fn(array $a, array $b): int => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
+
         $this->items = array_slice($allItems, 0, $limit);
     }
 
-    /**
-     * Validates that the provided URL belongs to the configured DOMAIN.
-     * Throws generic ClientException (HTTP 400) to prevent information disclosure.
-     */
-    private function validateLocalDomain(string $url): void
+    private function assertLocalFeedUrl(string $url): void
     {
-        $domainEnv = getenv('DOMAIN');
-        if ($domainEnv === false || $domainEnv === '') {
-            throwServerException('DOMAIN environment variable is not configured.');
+        try {
+            LocalHost::assertLocalUrl($url);
+        } catch (\ClientException) {
+            throwClientException('Invalid feed URL: only local RSS-Bridge display URLs from the configured domain are allowed.');
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $item
+     * @return array<string, mixed>
+     */
+    private function buildItem(array $item, string $jsonUrl): array
+    {
+        $rawTitle = $item['title'] ?? null;
+        $title = is_string($rawTitle) === true && $rawTitle !== '' ? $rawTitle : 'Aggregated Item';
+
+        $rawUri = $item['uri'] ?? $item['url'] ?? '';
+        $uri = is_string($rawUri) === true ? $rawUri : '';
+
+        $rawContent = $item['content'] ?? $item['content_html'] ?? '';
+        $content = is_string($rawContent) === true ? $rawContent : '';
+        if ($content !== '') {
+            $content = raw($content);
         }
 
-        $parsedDomain = parse_url($domainEnv);
-        $domainHasHost = isset($parsedDomain['host']);
-        if (is_array($parsedDomain) === false || $domainHasHost === false) {
-            throwServerException('Invalid DOMAIN environment variable format.');
+        $author = $this->extractAuthor($item);
+        $timestamp = $this->extractTimestamp($item);
+
+        $originalId = $uri !== '' ? $uri : $title . '|' . $content;
+
+        return [
+            'title' => $title,
+            'uri' => $uri,
+            'author' => $author !== '' ? $author : null,
+            'timestamp' => $timestamp,
+            'content' => $content,
+            'uid' => $jsonUrl . '|' . $originalId,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $item
+     */
+    private function extractAuthor(array $item): string
+    {
+        $author = $item['author'] ?? null;
+        if (is_string($author) === true && trim($author) !== '') {
+            return trim($author);
         }
 
-        $expectedHost = strtolower((string) $parsedDomain['host']);
-        $domainHasPort = isset($parsedDomain['port']);
-        $expectedPort = $domainHasPort === true ? (int) $parsedDomain['port'] : null;
-
-        $parsedUrl = parse_url($url);
-        $urlHasHost = isset($parsedUrl['host']);
-        if (is_array($parsedUrl) === false || $urlHasHost === false) {
-            throwClientException('Invalid URL format provided.');
+        if (is_array($author) === true && isset($author['name']) === true && is_string($author['name']) === true) {
+            return trim($author['name']);
         }
 
-        $inputHost = strtolower((string) $parsedUrl['host']);
-        $urlHasPort = isset($parsedUrl['port']);
-        $inputPort = $urlHasPort === true ? (int) $parsedUrl['port'] : null;
+        $authors = $item['authors'] ?? null;
+        if (is_array($authors) === true) {
+            $names = array_column($authors, 'name');
 
-        if ($inputHost !== $expectedHost) {
-            throwClientException('Cross-domain feeds are not allowed for security reasons.');
+            return implode(', ', array_filter($names, static fn($name): bool => is_string($name) === true && $name !== ''));
         }
 
-        if ($expectedPort !== null && $inputPort !== $expectedPort) {
-            throwClientException('Invalid URL port specified.');
+        return '';
+    }
+
+    /**
+     * @param array<string, mixed> $item
+     */
+    private function extractTimestamp(array $item): ?int
+    {
+        $timestamp = $item['timestamp'] ?? null;
+        if (is_int($timestamp) === true) {
+            return $timestamp;
         }
+
+        if (is_string($timestamp) === true && is_numeric($timestamp) === true) {
+            return (int) $timestamp;
+        }
+
+        foreach (['date_modified', 'date_published'] as $key) {
+            $date = $item[$key] ?? null;
+            if (is_string($date) === true && $date !== '') {
+                $parsed = strtotime($date);
+                if ($parsed !== false) {
+                    return $parsed;
+                }
+            }
+        }
+
+        return null;
     }
 
     private function normalizeFeedUrl(string $url, string $targetFormat): string

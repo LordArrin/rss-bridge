@@ -183,7 +183,9 @@ final class ASRockSupportBridge extends BridgeAbstract
 
         $path = $this->encodeSpaces($parts['path']);
         $segments = array_values(array_filter(explode('/', $path), static fn(string $s): bool => $s !== ''));
-        if ($segments !== [] && preg_match('/\.(asp|aspx|html?)$/i', $segments[count($segments) - 1]) === 1) {
+
+        $last = array_last($segments);
+        if ($last !== null && preg_match('/\.(asp|aspx|html?)$/i', $last) === 1) {
             array_pop($segments);
         }
 
@@ -191,7 +193,7 @@ final class ASRockSupportBridge extends BridgeAbstract
             return null;
         }
 
-        $model = rawurldecode($segments[count($segments) - 1]);
+        $model = rawurldecode(array_last($segments) ?? '');
         if ($model === '') {
             return null;
         }
@@ -688,7 +690,7 @@ final class ASRockSupportBridge extends BridgeAbstract
             'title' => ($data['type'] === 'bios' ? '[BIOS] ' : '[Drivers] ') . $data['title'],
             'uri' => $this->itemUri($info, $data['type']),
             'content' => $content,
-            'uid' => md5($info['model'] . '|' . $data['type'] . '|' . $data['title'] . '|' . $data['os'] . '|' . $discriminator),
+            'uid' => $info['model'] . '|' . $data['type'] . '|' . $data['title'] . '|' . $data['os'] . '|' . $discriminator,
         ];
 
         $timestamp = $this->parseDate($data['date']);

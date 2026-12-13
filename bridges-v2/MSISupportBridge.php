@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
+use RSSBridge\Utils\Json;
+
+use function e;
 
 final class MSISupportBridge extends BridgeAbstract
 {
@@ -14,6 +17,7 @@ final class MSISupportBridge extends BridgeAbstract
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 14400;
     public const array VALID_TYPES = ['bios', 'driver', 'manual', 'utility'];
+
     public const PARAMETERS = [
         [
             'url' => [
@@ -74,8 +78,8 @@ final class MSISupportBridge extends BridgeAbstract
 
     public function getURI(): string
     {
-        $url = $this->getInput('url');
-        if ($url === null || $url === '') {
+        $url = (string) $this->getInput('url');
+        if ($url === '') {
             return parent::getURI();
         }
         return $url;
@@ -90,8 +94,8 @@ final class MSISupportBridge extends BridgeAbstract
             return $this->productInfo;
         }
 
-        $url = $this->getInput('url');
-        if ($url === null || $url === '' || filter_var($url, FILTER_VALIDATE_URL) === false) {
+        $url = (string) $this->getInput('url');
+        if ($url === '' || filter_var($url, FILTER_VALIDATE_URL) === false) {
             return null;
         }
 
@@ -105,7 +109,7 @@ final class MSISupportBridge extends BridgeAbstract
             fn(string $s): bool => $s !== ''
         ));
 
-        if (end($segments) === 'support') {
+        if (array_last($segments) === 'support') {
             array_pop($segments);
         }
 
@@ -120,7 +124,7 @@ final class MSISupportBridge extends BridgeAbstract
         if (isset($parsedUrl['query']) === true && $parsedUrl['query'] !== '') {
             $queryParams = [];
             parse_str($parsedUrl['query'], $queryParams);
-            if (isset($queryParams['sub_product']) === true && is_scalar($queryParams['sub_product']) === true && (string) $queryParams['sub_product'] !== '') {
+            if (is_scalar($queryParams['sub_product'] ?? null) === true && (string) $queryParams['sub_product'] !== '') {
                 $subProduct = (string) $queryParams['sub_product'];
             }
         }
@@ -165,23 +169,20 @@ final class MSISupportBridge extends BridgeAbstract
         $url = self::URI . 'api/v1/product/support/panel?product=' . urlencode($apiProduct) . '&type=' . urlencode($type);
 
         try {
-            $json = getContents($url, self::HEADERS);
-            if (json_validate($json) === false) {
-                $this->apiCache[$type] = null;
-                return null;
-            }
-            $data = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-            if (is_array($data) === false || isset($data['result']['downloads']) === false) {
-                $this->apiCache[$type] = null;
-                return null;
-            }
-            $result = $data['result']['downloads'];
-            $this->apiCache[$type] = $result;
-            return $result;
+            $data = Json::decode(getContents($url, self::HEADERS));
         } catch (\Exception) {
             $this->apiCache[$type] = null;
             return null;
         }
+
+        if (is_array($data) === false || isset($data['result']['downloads']) === false) {
+            $this->apiCache[$type] = null;
+            return null;
+        }
+
+        $result = $data['result']['downloads'];
+        $this->apiCache[$type] = $result;
+        return $result;
     }
 
     private function decodeHtml(?string $str): string
@@ -212,13 +213,14 @@ final class MSISupportBridge extends BridgeAbstract
     private function enhanceAnchorTag(array $m): string
     {
         $attrs = $m[1];
-        if (stripos($attrs, 'target=') === false) {
+        $lowerAttrs = strtolower($attrs);
+        if (str_contains($lowerAttrs, 'target=') === false) {
             $attrs .= ' target="_blank"';
         }
-        if (stripos($attrs, 'rel=') === false) {
+        if (str_contains($lowerAttrs, 'rel=') === false) {
             $attrs .= ' rel="noopener noreferrer"';
         }
-        if (stripos($attrs, 'style=') === false) {
+        if (str_contains($lowerAttrs, 'style=') === false) {
             $attrs .= ' style="' . self::CSS['link'] . '"';
         }
         return '<a ' . trim($attrs) . '>';
@@ -250,7 +252,7 @@ final class MSISupportBridge extends BridgeAbstract
             'title'   => $itemTitle,
             'uri'     => $uri,
             'content' => $content,
-            'uid'     => (is_scalar($rawId) === true && (string) $rawId !== '') ? (string) $rawId : md5($itemTitle)
+            'uid'     => (is_scalar($rawId) === true && (string) $rawId !== '') ? (string) $rawId : $itemTitle
         ];
 
         if (isset($file['download_release']) === true && is_string($file['download_release']) === true && $file['download_release'] !== '') {
@@ -268,7 +270,7 @@ final class MSISupportBridge extends BridgeAbstract
      */
     private function buildSupportUri(array $info): string
     {
-        $uri = "https://www.msi.com/{$info['category']}/{$info['product']}/support";
+        $uri = self::URI . $info['category'] . '/' . $info['product'] . '/support';
         if ($info['sub_product'] !== '') {
             $uri .= '?sub_product=' . urlencode($info['sub_product']);
         }
@@ -296,7 +298,7 @@ final class MSISupportBridge extends BridgeAbstract
         if (isset($file['os']) === true && is_scalar($file['os']) === true) {
             $osStr = (string) $file['os'];
             if ($osStr !== '') {
-                $os = htmlspecialchars($this->decodeHtml($osStr), ENT_QUOTES, 'UTF-8');
+                $os = e($this->decodeHtml($osStr));
                 $content .= '<p style="' . self::CSS['p'] . '"><span style="' . self::CSS['label'] . '">OS:</span> ' . $os . '</p>';
             }
         }
@@ -307,7 +309,7 @@ final class MSISupportBridge extends BridgeAbstract
         }
 
         if ($hideAttachments === false && isset($file['download_url']) === true && is_string($file['download_url']) === true && $file['download_url'] !== '') {
-            $downloadUrl = htmlspecialchars($file['download_url'], ENT_QUOTES, 'UTF-8');
+            $downloadUrl = e($file['download_url']);
             $content .= sprintf(
                 '<p style="%s"><a href="%s" style="%s" target="_blank" rel="noopener noreferrer">Download</a></p>',
                 self::CSS['p'],
@@ -367,7 +369,7 @@ final class MSISupportBridge extends BridgeAbstract
             throwServerException('No items found for types: ' . implode(', ', $typesTried) . '. Product: ' . $info['product'] . '. The MSI API may have changed or blocked the request.');
         }
 
-        usort($allItems, fn(array $a, array $b): int => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
+        usort($allItems, static fn(array $a, array $b): int => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
 
         foreach ($allItems as $item) {
             $this->items[] = $item;

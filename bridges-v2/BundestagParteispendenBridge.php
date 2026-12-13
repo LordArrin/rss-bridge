@@ -101,7 +101,7 @@ TMPL;
         $item = [
             'title' => $party . ': ' . $amount,
             'content' => $content,
-            'uid' => sha1($content),
+            'uid' => $content,
         ];
 
         if ($dipEl !== null) {

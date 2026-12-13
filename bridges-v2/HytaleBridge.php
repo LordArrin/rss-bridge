@@ -6,6 +6,9 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
+use function urljoin;
+
 final class HytaleBridge extends BridgeAbstract
 {
     public const NAME = 'Hytale';
@@ -19,110 +22,83 @@ final class HytaleBridge extends BridgeAbstract
     ];
 
     private const string ARTICLES_CONTAINER_CLASS = 'space-y-0';
+    private const string TITLE_SELECTOR = 'h2 a, h3 a, h4 a';
     private const string DESCRIPTION_SELECTOR = 'span.line-clamp-4';
     private const string AUTHOR_SELECTOR = 'span.text-right';
 
     public function collectData(): void
     {
         $html = getContents(self::URI);
-
-        if (is_string($html) === false || $html === '') {
+        if ($html === '') {
             throwServerException('Empty response from Hytale news page');
         }
 
         $dom = parseHtmlDocument($html);
-
         $articlesContainer = $dom->querySelector('div.' . self::ARTICLES_CONTAINER_CLASS);
-
         if ($articlesContainer === null) {
-            return;
+            throwServerException('Articles container not found. The site may have changed its layout.');
         }
 
-        $articles = $articlesContainer->querySelectorAll('article');
-
-        foreach ($articles as $article) {
-            if ($article instanceof \Dom\Element === false) {
-                continue;
-            }
-
+        foreach ($articlesContainer->querySelectorAll('article') as $article) {
             $this->addBlogPost($article);
+        }
+
+        if ($this->items === []) {
+            throwServerException('No blog posts found. The site may have changed its layout.');
         }
     }
 
     private function addBlogPost(\Dom\Element $blogPost): void
     {
-        $link = $blogPost->querySelector('h4 a');
-
+        $link = $blogPost->querySelector(self::TITLE_SELECTOR);
         if ($link === null) {
             return;
         }
 
         $articlePath = $link->getAttribute('href') ?? '';
-
         if ($articlePath === '') {
             return;
         }
 
-        $articleUrl = 'https://hytale.com' . $articlePath;
-
-        $item = [];
-        $item['uri'] = $articleUrl;
-        $item['title'] = trim($link->textContent ?? '');
+        $articleUrl = urljoin(self::URI, $articlePath);
 
         $content = '';
+        $imageUrl = $blogPost->querySelector('img')?->getAttribute('src') ?? '';
+        if ($imageUrl !== '') {
+            $content .= '<img src="' . e(urljoin($articleUrl, $imageUrl)) . '" alt="Article thumbnail" style="' . self::CSS['img'] . '" />';
+        }
 
-        $imgElement = $blogPost->querySelector('img');
+        $descriptionText = trim($blogPost->querySelector(self::DESCRIPTION_SELECTOR)->textContent ?? '');
+        if ($descriptionText !== '') {
+            if ($content !== '') {
+                $content .= '<br />';
+            }
+            $content .= '<p>' . e($descriptionText) . '</p>';
+        }
 
-        if ($imgElement !== null) {
-            $imageUrl = $imgElement->getAttribute('src') ?? '';
+        $item = [
+            'title' => trim($link->textContent ?? ''),
+            'uri' => $articleUrl,
+            'content' => $content,
+            'uid' => $articleUrl,
+        ];
 
-            if ($imageUrl !== '') {
-                $content .= '<img src="' . htmlspecialchars($imageUrl) . '" alt="Article thumbnail" style="' . self::CSS['img'] . '" />';
+        $timeNode = $blogPost->querySelector('time');
+        $dateText = trim($timeNode?->getAttribute('datetime') ?? '');
+        if ($dateText === '') {
+            $dateText = trim($timeNode->textContent ?? '');
+        }
+        if ($dateText !== '') {
+            $timestamp = strtotime($dateText);
+            if ($timestamp !== false) {
+                $item['timestamp'] = $timestamp;
             }
         }
 
-        $descriptionElement = $blogPost->querySelector(self::DESCRIPTION_SELECTOR);
-
-        if ($descriptionElement !== null) {
-            $descriptionText = trim($descriptionElement->textContent ?? '');
-            if ($descriptionText !== '') {
-                if ($content !== '') {
-                    $content .= '<br />';
-                }
-                $content .= '<p>' . htmlspecialchars($descriptionText) . '</p>';
-            }
+        $authorText = trim($blogPost->querySelector(self::AUTHOR_SELECTOR)->textContent ?? '');
+        if (preg_match('/Posted by\s+(.+)/i', $authorText, $matches) === 1) {
+            $item['author'] = trim($matches[1]);
         }
-
-        if ($content !== '') {
-            $item['content'] = $content;
-        }
-
-        $footerSpans = $blogPost->querySelectorAll('span.flex.flex-row.gap-2 > span');
-
-        if ($footerSpans->length >= 1) {
-            $firstSpan = $footerSpans->item(0);
-            if ($firstSpan !== null) {
-                $dateText = trim($firstSpan->textContent ?? '');
-                if ($dateText !== '') {
-                    $timestamp = strtotime($dateText);
-                    if ($timestamp !== false) {
-                        $item['timestamp'] = $timestamp;
-                    }
-                }
-            }
-        }
-
-        $authorElement = $blogPost->querySelector(self::AUTHOR_SELECTOR);
-
-        if ($authorElement !== null) {
-            $authorText = trim($authorElement->textContent ?? '');
-
-            if (preg_match('/Posted by\s+(.+)/i', $authorText, $matches) === 1) {
-                $item['author'] = trim($matches[1]);
-            }
-        }
-
-        $item['uid'] = md5($articlePath);
 
         $this->items[] = $item;
     }
