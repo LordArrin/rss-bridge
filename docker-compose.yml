@@ -3,12 +3,25 @@ services:
     image: lordarrin/rss-bridge:latest
     container_name: rss-bridge
     volumes:
-      - /home/user/rssbridge/config:/config
+      - /home/user/rssbridge/config:/config:ro
     ports:
       - "3000:80"
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - KILL
+      - SETGID
+      - SETUID
+      - NET_BIND_SERVICE
     deploy:
       resources:
         limits:
           memory: 2G
           cpus: '2'
+          pids: 256

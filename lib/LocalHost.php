@@ -24,7 +24,7 @@ final class LocalHost
     private static ?int $domainPort = null;
     private static bool $domainLoaded = false;
 
-    private const LOCAL_ADDRESS = 'http://127.0.0.1';
+    private const LOCAL_ADDRESS = 'http://127.0.0.1:80';
     private const LOCAL_TIMEOUT_CAP = 30;
 
     /**
