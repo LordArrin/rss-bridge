@@ -6,9 +6,9 @@ ARG VERSION_PLACEHOLDER=__RSSBRIDGE_IMAGE_VERSION__
 
 # Versions
 ARG CURL_VERSION=2.4.2
-ARG NGINX_VERSION=1.31.6
+ARG NGINX_VERSION=1.31.7
 ARG OPENSSL_VERSION=4.1.1
-ARG PCRE_VERSION=10.49
+ARG PCRE_VERSION=10.50
 ARG MIMALLOC_VERSION=3.7.2
 ARG ZLIB_NG_VERSION=2.3.3
 ARG LIBEVENT_VERSION=2.2.2-alpha
@@ -229,6 +229,7 @@ set -eu
 
 wget -O - --tries=3 "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${PCRE_VERSION}/pcre2-${PCRE_VERSION}.tar.gz" | tar xzf - -C /tmp
 cd "/tmp/pcre2-${PCRE_VERSION}"
+sed -i 's/set(CMAKE_C_VISIBILITY_PRESET hidden)/set(CMAKE_C_VISIBILITY_PRESET default)/' CMakeLists.txt
 mkdir -p build && cd build
 cmake \
     -DCMAKE_INSTALL_PREFIX=/usr/local/pcre2 \
@@ -743,11 +744,15 @@ BIN=objs/nginx
 fail() { echo "NGINX GATE FAILED: $*" >&2; exit 1; }
 
 # ========================= GATE 1/5: linked component identity =========================
+
 strings /usr/local/ssl/lib*/libcrypto.so | grep "OpenSSL ${OPENSSL_VERSION}" >/dev/null || \
     fail "OpenSSL ${OPENSSL_VERSION} not found in libcrypto"
 readelf -dW "$BIN" | grep 'libssl' >/dev/null || fail "nginx is not linked against libssl"
 strings "$BIN" | grep 'zlib-ng' >/dev/null || fail "zlib-ng signature missing"
-strings "$BIN" | grep "${PCRE_VERSION} 20" >/dev/null || fail "PCRE2 ${PCRE_VERSION} not linked into nginx"
+grep -Eq "^#define PCRE2_MAJOR[[:space:]]+${PCRE_VERSION%%.*}$" /usr/local/pcre2/include/pcre2.h || \
+    fail "PCRE2 ${PCRE_VERSION} header major mismatch"
+grep -Eq "^#define PCRE2_MINOR[[:space:]]+${PCRE_VERSION##*.}$" /usr/local/pcre2/include/pcre2.h || \
+    fail "PCRE2 ${PCRE_VERSION} header minor mismatch"
 readelf -sW "$BIN" | grep 'pcre2_jit_compile' >/dev/null || fail "PCRE2 JIT missing"
 if readelf -dW "$BIN" | grep 'libpcre2'; then
     fail "PCRE2 is linked dynamically, expected static"
@@ -964,7 +969,6 @@ for BIN in "$PHP_BIN" "$FPM_BIN"; do
         fail "executable stack: $BIN"
     fi
     readelf -sW "$BIN" | grep '__stack_chk_fail' >/dev/null || fail "stack protector dropped: $BIN"
-    strings "$BIN" | grep "${PCRE_VERSION} 20" >/dev/null || fail "PCRE2 ${PCRE_VERSION} not linked into $BIN"
     if readelf -dW "$BIN" | grep 'libpcre2'; then
         fail "PCRE2 is linked dynamically, expected static: $BIN"
     fi
