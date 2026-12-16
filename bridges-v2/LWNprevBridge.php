@@ -61,7 +61,7 @@ final class LWNprevBridge extends BridgeAbstract
 <html><head><title>LWN</title></head><body>{$contentPart}</body></html>
 EOD;
             } else {
-                $contentPart = $contentPart . '</body></html>';
+                $contentPart .= '</body></html>';
             }
 
             $html = parseHtmlDocument($contentPart);

@@ -159,7 +159,7 @@ final class DockerHubBridge extends BridgeAbstract
             }
         }
 
-        usort($records, static fn($a, $b): int => $b['timestamp'] <=> $a['timestamp']);
+        usort($records, static fn(array $a, array $b): int => $b['timestamp'] <=> $a['timestamp']);
 
         foreach ($records as $record) {
             $item = [

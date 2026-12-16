@@ -123,7 +123,7 @@ final class CloudFlareException extends HttpException
             '<title>Access denied</title>',
         ];
         $body = $response->getBody();
-        return array_any($cloudflareTitles, fn($title): bool => str_contains($body, $title) === true);
+        return array_any($cloudflareTitles, fn(string $title): bool => str_contains($body, $title) === true);
     }
 }
 

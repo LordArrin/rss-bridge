@@ -82,7 +82,7 @@ final class KitsuBridge extends BridgeAbstract
             }
         }
 
-        usort($this->items, fn($a, $b): int => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
+        usort($this->items, fn(array $a, array $b): int => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
     }
 
     private function getPageSize(): int

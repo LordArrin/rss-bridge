@@ -76,9 +76,9 @@ final class GolemBridge extends FeedExpander
 
     public function collectData(): void
     {
-        $limit = (int) ($this->getInput('limit') ?? static::LIMIT);
+        $limit = (int) ($this->getInput('limit') ?? self::LIMIT);
         if ($limit === 0) {
-            $limit = static::LIMIT;
+            $limit = self::LIMIT;
         }
 
         $category = (string) $this->getInput('category');
@@ -108,7 +108,7 @@ final class GolemBridge extends FeedExpander
 
             $urls[$uri] = true;
 
-            $html = getContents($uri, static::HEADERS);
+            $html = getContents($uri, self::HEADERS);
             try {
                 $articlePage = parseHtmlDocument($html);
             } catch (\Throwable) {

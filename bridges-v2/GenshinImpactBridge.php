@@ -11,10 +11,10 @@ final class GenshinImpactBridge extends HoyoBase
     public const DESCRIPTION = 'Latest news from the Genshin Impact website';
     public const MAINTAINER = 'LordArrin';
 
-    protected const string API_URL_TEMPLATE = 'https://sg-public-api-static.hoyoverse.com/content_v2_user/app/a1b1f9d3315447cc/getContentList?iAppId=%u&iChanId=395&iPageSize=%u&iPage=1&sLangKey=%s';
-    protected const int API_APP_ID = 32;
-    protected const string ARTICLE_URL_TEMPLATE = '/news/detail/%u';
-    protected const string BANNER_KEY = 'banner';
+    private const string API_URL_TEMPLATE = 'https://sg-public-api-static.hoyoverse.com/content_v2_user/app/a1b1f9d3315447cc/getContentList?iAppId=%u&iChanId=395&iPageSize=%u&iPage=1&sLangKey=%s';
+    private const int API_APP_ID = 32;
+    private const string ARTICLE_URL_TEMPLATE = '/news/detail/%u';
+    private const string BANNER_KEY = 'banner';
 
     public const PARAMETERS = [
         '' => [

@@ -68,7 +68,7 @@ final class WashingtonPostBridge extends BridgeAbstract
         try {
             $response = getContents($url, $headers);
         } catch (\Exception $e) {
-            throw new \Exception('Failed to fetch category feed: ' . $e->getMessage());
+            throw new \Exception('Failed to fetch category feed: ' . $e->getMessage(), $e->getCode(), $e);
         }
 
         $listJson = json_decode($response, true);
@@ -76,7 +76,7 @@ final class WashingtonPostBridge extends BridgeAbstract
             throw new \Exception('Invalid JSON response from Washington Post API');
         }
 
-        $mains = array_filter($listJson['regions'][0]['items'], fn($item): bool => isset($item['items']) === true);
+        $mains = array_filter($listJson['regions'][0]['items'], fn(array $item): bool => isset($item['items']) === true);
         $list = [];
 
         foreach ($mains as $main) {

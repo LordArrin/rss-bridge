@@ -176,7 +176,7 @@ final class DanbooruBridge extends BridgeAbstract
     {
         $profile = (string) $this->getInput('proxy');
 
-        return in_array($profile, ['cf'], true) === true ? $profile : '';
+        return $profile === 'cf' ? $profile : '';
     }
 
     private function request(string $url, string $userAgent): string

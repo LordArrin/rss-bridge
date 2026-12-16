@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace RSSBridge\Formats;
 
-use RSSBridge\Configuration;
-
 /**
  * HTML format for displaying feed items in browser.
  */

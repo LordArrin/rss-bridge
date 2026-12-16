@@ -266,7 +266,7 @@ final class TopWarBridge extends BridgeAbstract
         if ($url === '' || $url === '#') {
             return true;
         }
-        return array_any(['http://', 'https://', 'mailto:', 'tel:', '#', 'data:'], fn($prefix): bool => str_starts_with($url, $prefix) === true);
+        return array_any(['http://', 'https://', 'mailto:', 'tel:', '#', 'data:'], fn(string $prefix): bool => str_starts_with($url, $prefix) === true);
     }
 
     private function processMedia(\Dom\Element $root): void

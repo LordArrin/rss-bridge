@@ -24,6 +24,6 @@ final class Paths
      */
     public static function getCache(): string
     {
-        return dirname(__DIR__) . '/cache/';
+        return __DIR__ . '/../cache/';
     }
 }

@@ -256,8 +256,7 @@ final class TldrTechBridge extends BridgeAbstract
         $pattern = '/(\d{4})-(\d{2})-(\d{2})$/';
         if (preg_match($pattern, $url, $matches) === 1) {
             $dateString = $matches[1] . '-' . $matches[2] . '-' . $matches[3];
-            $timestamp = strtotime($dateString);
-            return $timestamp !== false ? $timestamp : false;
+            return strtotime($dateString);
         }
         return false;
     }

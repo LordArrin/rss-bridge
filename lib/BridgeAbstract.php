@@ -159,10 +159,11 @@ abstract class BridgeAbstract
                 $this->configuration[$optionName] = $configurationOption;
                 continue;
             }
-
             if (isset($optionValue['required']) === true && $optionValue['required'] === true) {
                 throw new \Exception(sprintf('Missing configuration option: %s', $optionName));
-            } elseif (isset($optionValue['defaultValue']) === true) {
+            }
+
+            if (isset($optionValue['defaultValue']) === true) {
                 $this->configuration[$optionName] = $optionValue['defaultValue'];
             }
         }

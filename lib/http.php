@@ -14,7 +14,6 @@ declare(strict_types=1);
 namespace RSSBridge\Http;
 
 use HttpException;
-use CloudFlareException;
 
 interface HttpClient
 {
@@ -197,7 +196,7 @@ final class IpResolver
         if ($this->isWhitelisted($ip) === true) {
             return false;
         }
-        return array_any($this->blockedCidrs, fn($cidr): bool => self::matches($ip, $cidr) === true);
+        return array_any($this->blockedCidrs, fn(string $cidr): bool => self::matches($ip, $cidr) === true);
     }
 
     /**
@@ -205,7 +204,7 @@ final class IpResolver
      */
     public function isWhitelisted(string $ip): bool
     {
-        return array_any($this->allowedCidrs, fn($cidr): bool => self::matches($ip, $cidr) === true);
+        return array_any($this->allowedCidrs, fn(string $cidr): bool => self::matches($ip, $cidr) === true);
     }
 
     /**
@@ -1521,7 +1520,7 @@ final class Response
     /**
      * @var array<string, list<string>>
      */
-    private array $headers;
+    private array $headers = [];
 
     /**
      * @param array<string, string|list<string>> $headers
@@ -1530,7 +1529,6 @@ final class Response
     {
         $this->body = $body;
         $this->code = $code;
-        $this->headers = [];
 
         foreach ($headers as $name => $value) {
             $normalizedName = mb_strtolower($name);

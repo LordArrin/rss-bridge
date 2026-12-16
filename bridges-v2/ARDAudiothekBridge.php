@@ -54,7 +54,7 @@ final class ARDAudiothekBridge extends BridgeAbstract
         } else {
             $lastKey = count($pathComponents) - 1;
             $showID = $pathComponents[$lastKey];
-            if (strlen($showID) === 0) {
+            if ($showID === '') {
                 $showID = $pathComponents[$lastKey - 1];
             }
         }
@@ -93,7 +93,7 @@ final class ARDAudiothekBridge extends BridgeAbstract
             }
 
             $answerLength = count($processedJSON->items->nodes);
-            $offset = $offset + $answerLength;
+            $offset += $answerLength;
             $numberOfElements = $processedJSON->numberOfElements ?? PHP_INT_MAX;
 
             foreach ($processedJSON->items->nodes as $audio) {
@@ -156,7 +156,7 @@ final class ARDAudiothekBridge extends BridgeAbstract
                 (string)self::IMAGE_WIDTH,
                 (string)$processedJSON->image->url1X1
             );
-            $this->feedIcon = $this->feedIcon . self::IMAGE_EXTENSION;
+            $this->feedIcon .= self::IMAGE_EXTENSION;
         }
 
         $this->items = array_slice($this->items, 0, $limitValue);

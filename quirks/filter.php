@@ -77,7 +77,7 @@ function matches_keyword_rules(string $haystack, string $rules): bool
     if ($include === []) {
         return $exclude !== [];
     }
-    return array_any($include, fn($rule): bool => matches_keyword_rule($haystack, $rule) === true);
+    return array_any($include, fn(string $rule): bool => matches_keyword_rule($haystack, $rule) === true);
 }
 
 /**

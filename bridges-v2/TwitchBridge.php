@@ -316,7 +316,7 @@ EOD;
     /**
      * @param array<string, mixed> $variables
      */
-    private function apiRequest(string $query, array $variables): object
+    private function apiRequest(string $query, array $variables): \stdClass
     {
         $cacheKey = 'twitch_gql_' . md5($query . json_encode($variables));
 

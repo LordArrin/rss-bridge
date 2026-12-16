@@ -238,7 +238,7 @@ final class BridgeFactory
             assert($instance instanceof BridgeAbstract);
             return $instance;
         } catch (\Throwable $e) {
-            throw new \Exception(sprintf('Cannot instantiate bridge %s: %s', $resolved, $e->getMessage()));
+            throw new \Exception(sprintf('Cannot instantiate bridge %s: %s', $resolved, $e->getMessage()), $e->getCode(), $e);
         }
     }
 

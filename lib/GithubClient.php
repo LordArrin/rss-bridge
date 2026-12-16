@@ -291,12 +291,12 @@ final class GithubClient
 
             if ($code === 401) {
                 $this->logger->error('github: Authentication failed');
-                throw new \Exception('Auth failed');
+                throw new \Exception('Auth failed', $e->getCode(), $e);
             }
 
             if ($code === 404) {
                 $this->logger->error('github: Resource not found');
-                throw new \Exception('Repo not found');
+                throw new \Exception('Repo not found', $e->getCode(), $e);
             }
 
             if (in_array($code, [403, 429], true) === true) {

@@ -26,7 +26,6 @@
 declare(strict_types=1);
 
 use RSSBridge\Caches\CacheInterface;
-use RSSBridge\Http\Response;
 use RSSBridge\Logger\Logger;
 
 /**

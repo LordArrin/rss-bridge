@@ -191,7 +191,7 @@ final class GoodreadsBridge extends BridgeAbstract
     {
         $profile = (string) $this->getInput('proxy');
 
-        return in_array($profile, ['cf'], true) === true ? $profile : self::DEFAULT_PROXY_PROFILE;
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
     }
 
     private function fetchHtml(string $url, int $cacheTtl = self::CACHE_TIMEOUT): string

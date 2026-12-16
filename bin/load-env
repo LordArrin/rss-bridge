@@ -1095,12 +1095,12 @@ function applyTimezone(string $tz): bool
 // ============================================================================
 // Normalization
 // ============================================================================
-
 /**
  * Normalizes environment variables according to the declared rules.
  *
  * Returns array of warnings generated during normalization.
  * Modifies $env in-place, replacing raw values with canonical forms.
+ * @return string[]
  */
 function normalizeEnv(array &$env, array $rules): array
 {
@@ -1235,6 +1235,7 @@ function normalizeEnv(array &$env, array $rules): array
  * container RAM; the rest is reserved for memcached, OPcache, nginx and the OS.
  * Skipped when memory_limit is unlimited (-1) or RAM cannot be detected.
  * Modifies $env in-place; start/spare counts are kept <= max_children.
+ * @param array<string, mixed> $env
  */
 function clampFpmPool(array &$env): void
 {
@@ -1314,10 +1315,10 @@ function safeUnlink(string $path): void
 // ============================================================================
 // Config generators
 // ============================================================================
-
 /**
  * Generates PHP-FPM pool config from template.
  * Returns count of substitutions made.
+ * @param array<string, mixed> $env
  */
 function generatePhpFpmConfig(array $env): int
 {
@@ -1366,6 +1367,7 @@ function generatePhpFpmConfig(array $env): int
 /**
  * Generates PHP runtime configuration overrides.
  * Returns count of directives written.
+ * @param array<string, mixed> $env
  */
 function generatePhpIniOverrides(array $env): int
 {

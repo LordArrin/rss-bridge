@@ -469,7 +469,7 @@ final class FlareSolverrProxy extends ProxyAbstract
             'Timeout after',
             'size limit exceeded',
         ];
-        return array_all($markers, fn($marker): bool => !(stripos($message, $marker) !== false));
+        return array_all($markers, fn(string $marker): bool => stripos($message, $marker) === false);
     }
 
     /**

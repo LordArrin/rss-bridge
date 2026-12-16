@@ -45,12 +45,12 @@ final class FallGuysBridge extends BridgeAbstract
 
     public function getURI(): string
     {
-        return static::URI;
+        return self::URI;
     }
 
     public function getIcon(): string
     {
-        return static::URI . '/favicon.ico';
+        return self::URI . '/favicon.ico';
     }
 
     public function collectData(): void
@@ -199,7 +199,7 @@ final class FallGuysBridge extends BridgeAbstract
     private function buildNewsUri(string $slug): string
     {
         $locale = $this->getInput('locale') ?? self::DEFAULT_LOCALE;
-        $uri = static::URI . '/news';
+        $uri = self::URI . '/news';
 
         if ($slug !== '') {
             $uri .= '/' . $slug;
@@ -215,7 +215,7 @@ final class FallGuysBridge extends BridgeAbstract
 
         if (is_string($cachedHtml) === false || $cachedHtml === '') {
             $html = (string) getContents($url);
-            $this->saveCacheValue($cacheKey, $html, static::CACHE_TIMEOUT);
+            $this->saveCacheValue($cacheKey, $html, self::CACHE_TIMEOUT);
             $cachedHtml = $html;
         }
 

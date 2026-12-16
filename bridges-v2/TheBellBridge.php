@@ -53,7 +53,7 @@ final class TheBellBridge extends BridgeAbstract
         $category = $this->getInput('category');
         if ($category !== null && $category !== '') {
             // ИСПРАВЛЕНИЕ: Фильтруем null значения, так как array_flip требует int|string
-            $values = array_filter(self::PARAMETERS[0]['category']['values'], fn($v): bool => $v !== null);
+            $values = array_filter(self::PARAMETERS[0]['category']['values'], fn(?string $v): bool => $v !== null);
             $labels = array_flip($values);
             $label = $labels[$category] ?? $category;
             return self::NAME . ' - ' . $label;

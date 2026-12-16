@@ -146,7 +146,7 @@ final class TeefuryBridge extends BridgeAbstract
     {
         $profile = (string) $this->getInput('proxy');
 
-        return in_array($profile, ['cf'], true) === true ? $profile : '';
+        return $profile === 'cf' ? $profile : '';
     }
 
     private function fetchHtml(string $url): \Dom\HTMLDocument

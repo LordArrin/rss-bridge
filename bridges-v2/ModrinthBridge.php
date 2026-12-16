@@ -286,7 +286,7 @@ final class ModrinthBridge extends BridgeAbstract
         return $html;
     }
 
-    protected function parseInputList(string $input): ?string
+    private function parseInputList(string $input): ?string
     {
         if ($input === '') {
             return null;

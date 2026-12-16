@@ -171,7 +171,7 @@ final class UniverseTodayBridge extends FeedExpander
         }
 
         $prefixes = ['http://', 'https://', 'mailto:', 'tel:', '#'];
-        return array_any($prefixes, fn($prefix): bool => str_starts_with($url, $prefix) === true);
+        return array_any($prefixes, fn(string $prefix): bool => str_starts_with($url, $prefix) === true);
     }
 
     private function fixRelativeLinks(\Dom\Element $element): void

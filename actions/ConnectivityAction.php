@@ -8,7 +8,6 @@ use RSSBridge\Utils\Json;
 use RSSBridge\Http\Request;
 use RSSBridge\Http\Response;
 use RSSBridge\BridgeFactory;
-use RSSBridge\Configuration;
 use RSSBridge\SafeBridgeLoader;
 
 final class ConnectivityAction implements ActionInterface
@@ -72,7 +71,7 @@ final class ConnectivityAction implements ActionInterface
         try {
             $response = getContents($bridge::URI, [], $curl_opts, true);
             $result['http_code'] = $response->getCode();
-            if (in_array($result['http_code'], [200], true) === true) {
+            if ($result['http_code'] === 200) {
                 $result['successful'] = true;
             }
         } catch (\Exception) {

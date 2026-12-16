@@ -10,7 +10,7 @@ declare(strict_types=1);
  */
 function get_rssbridge_version(): string
 {
-    $versionFile = dirname(__DIR__) . '/VERSION';
+    $versionFile = __DIR__ . '/../VERSION';
 
     if (file_exists($versionFile) === true) {
         $content = file_get_contents($versionFile);

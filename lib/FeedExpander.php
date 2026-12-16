@@ -60,7 +60,7 @@ abstract class FeedExpander extends BridgeAbstract
         try {
             $this->feed = $feedParser->parseFeed($xmlString);
         } catch (\Exception $e) {
-            throw new \Exception(sprintf('Failed to parse xml from %s: %s', $url, Url::createSaneExceptionMessage($e)));
+            throw new \Exception(sprintf('Failed to parse xml from %s: %s', $url, Url::createSaneExceptionMessage($e)), $e->getCode(), $e);
         }
 
         $items = array_slice($this->feed['items'], 0, $maxItems);

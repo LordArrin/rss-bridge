@@ -1221,7 +1221,7 @@ final class Vk2Bridge extends BridgeAbstract
         if ($images === []) {
             return '';
         }
-        usort($images, static fn($a, $b): int => ($b['width'] ?? 0) <=> ($a['width'] ?? 0));
+        usort($images, static fn(array $a, array $b): int => ($b['width'] ?? 0) <=> ($a['width'] ?? 0));
         $url = $images[0]['url'] ?? '';
         return $url !== '' ? "<p>{$this->image($url, 'Sticker')}</p>" : '';
     }

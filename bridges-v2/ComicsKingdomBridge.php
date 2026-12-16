@@ -32,7 +32,7 @@ final class ComicsKingdomBridge extends BridgeAbstract
         ]
     ];
 
-    protected ?string $comicName = null;
+    private ?string $comicName = null;
 
     public function collectData(): void
     {

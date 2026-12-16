@@ -2,8 +2,13 @@
 
 declare(strict_types=1);
 
+use Rector\CodeQuality\Rector\BooleanAnd\RepeatedAndNotEqualToNotInArrayRector;
+use Rector\CodeQuality\Rector\BooleanOr\RepeatedOrEqualToInArrayRector;
 use Rector\CodeQuality\Rector\Identical\SimplifyBoolIdenticalTrueRector;
+use Rector\CodeQuality\Rector\If_\ExplicitNullableObjectInstanceRector;
+use Rector\CodeQuality\Rector\If_\SimplifyIfReturnBoolRector;
 use Rector\CodingStyle\Rector\FuncCall\FunctionFirstClassCallableRector;
+use Rector\CodingStyle\Rector\FuncCall\StrictArraySearchRector;
 use Rector\Config\RectorConfig;
 use Rector\DeadCode\Rector\Assign\RemoveUnusedVariableAssignRector;
 use Rector\DeadCode\Rector\BinaryOp\RemoveRedundantTypeCheckRector;
@@ -17,29 +22,22 @@ use Rector\DeadCode\Rector\If_\ReduceAlwaysFalseIfOrRector;
 use Rector\DeadCode\Rector\If_\RemoveAlwaysTrueIfConditionRector;
 use Rector\DeadCode\Rector\If_\RemoveDeadInstanceOfRector;
 use Rector\DeadCode\Rector\If_\RemoveTypedPropertyDeadInstanceOfRector;
-use Rector\DeadCode\Rector\Stmt\RemoveNextSameValueConditionRector;
 use Rector\DeadCode\Rector\StmtsAwareInterface\RemoveDeadInstanceOfAssertRector;
 use Rector\Php53\Rector\Ternary\TernaryToElvisRector;
 use Rector\Php55\Rector\String_\StringClassNameToClassConstantRector;
 use Rector\Php73\Rector\FuncCall\StringifyStrNeedlesRector;
-use Rector\Php74\Rector\Closure\ClosureToArrowFunctionRector;
 use Rector\Php80\Rector\Class_\ClassPropertyAssignToConstructorPromotionRector;
 use Rector\Php81\Rector\Property\ReadOnlyPropertyRector;
 use Rector\Php82\Rector\Class_\ReadOnlyClassRector;
 use Rector\Php83\Rector\Class_\ReadOnlyAnonymousClassRector;
 use Rector\Php83\Rector\ClassConst\AddTypeToConstRector;
-use Rector\TypeDeclaration\Rector\ArrowFunction\AddArrowFunctionReturnTypeRector;
-use Rector\TypeDeclaration\Rector\ClassLike\AddVoidReturnTypeWhereNoReturnRector;
-use Rector\TypeDeclaration\Rector\ClassMethod\BoolReturnTypeFromBooleanConstReturnsRector;
-use Rector\TypeDeclaration\Rector\ClassMethod\PrivateMethodReturnTypeFromStrictNewArrayRector;
-use Rector\TypeDeclaration\Rector\ClassMethod\ReturnTypeFromReturnCastRector;
-use Rector\TypeDeclaration\Rector\ClassMethod\ReturnTypeFromReturnDirectArrayRector;
-use Rector\TypeDeclaration\Rector\ClassMethod\ReturnTypeFromReturnNewRector;
-use Rector\TypeDeclaration\Rector\ClassMethod\ReturnTypeFromStrictTypedPropertyRector;
-use Rector\TypeDeclaration\Rector\ClassMethod\ReturnNeverTypeRector;
-use Rector\TypeDeclaration\Rector\ClassMethod\StringReturnTypeFromStrictScalarReturnsRector;
-use Rector\TypeDeclaration\Rector\Closure\AddClosureVoidReturnTypeWhereNoReturnRector;
-use Rector\TypeDeclaration\Rector\Closure\ClosureReturnTypeRector;
+use Rector\TypeDeclaration\Rector\ClassMethod\StrictArrayParamDimFetchRector;
+use Rector\TypeDeclaration\Rector\Class_\MergeDateTimePropertyTypeDeclarationRector;
+use Rector\TypeDeclaration\Rector\Class_\PropertyTypeFromStrictSetterGetterRector;
+use Rector\TypeDeclaration\Rector\Class_\TypedPropertyFromDocblockSetUpDefinedRector;
+use Rector\TypeDeclaration\Rector\Property\TypedPropertyFromAssignsRector;
+use Rector\TypeDeclaration\Rector\Property\TypedPropertyFromStrictConstructorRector;
+use Rector\TypeDeclaration\Rector\Property\TypedPropertyFromStrictSetUpRector;
 
 $extendablePaths = [
     __DIR__ . '/lib',
@@ -50,6 +48,18 @@ $extendablePaths = [
     __DIR__ . '/bridges-v2/NginxBase.php',
     __DIR__ . '/bridges-v2/PepperBase.php',
     __DIR__ . '/bridges-v2/PhilomenaBase.php',
+];
+
+$extendablePropertyRules = [
+    TypedPropertyFromAssignsRector::class,
+    TypedPropertyFromStrictConstructorRector::class,
+    TypedPropertyFromStrictSetUpRector::class,
+    PropertyTypeFromStrictSetterGetterRector::class,
+    MergeDateTimePropertyTypeDeclarationRector::class,
+    TypedPropertyFromDocblockSetUpDefinedRector::class,
+    AddTypeToConstRector::class,
+    ClassPropertyAssignToConstructorPromotionRector::class,
+    NarrowWideUnionReturnTypeRector::class,
 ];
 
 return RectorConfig::configure()
@@ -75,59 +85,65 @@ return RectorConfig::configure()
         __DIR__ . '/bin/test-bridges',
     ])
     ->withPhpSets(php86: true)
-    ->withSkip([
-        SimplifyBoolIdenticalTrueRector::class,
-        TernaryToElvisRector::class,
-        StringifyStrNeedlesRector::class,
-        ReadOnlyPropertyRector::class,
-        ReadOnlyClassRector::class,
-        ReadOnlyAnonymousClassRector::class,
-        RemoveUnusedPrivateMethodRector::class,
-        RemoveUnusedPublicMethodParameterRector::class,
-        RemoveUnusedConstructorParamRector::class,
-        RemoveEmptyClassMethodRector::class,
-        RemoveDeadInstanceOfRector::class,
-        RemoveTypedPropertyDeadInstanceOfRector::class,
-        RemoveDeadInstanceOfAssertRector::class,
-        RemoveAlwaysTrueIfConditionRector::class,
-        ReduceAlwaysFalseIfOrRector::class,
-        RemoveRedundantTypeCheckRector::class,
-        StringClassNameToClassConstantRector::class => [
-            __DIR__ . '/rules',
-        ],
-        FunctionFirstClassCallableRector::class => [
-            __DIR__ . '/bridges-v2/WirecutterDealsBridge.php',
-        ],
-        AddVoidReturnTypeWhereNoReturnRector::class => $extendablePaths,
-        ReturnTypeFromReturnDirectArrayRector::class => $extendablePaths,
-        StringReturnTypeFromStrictScalarReturnsRector::class => $extendablePaths,
-        BoolReturnTypeFromBooleanConstReturnsRector::class => $extendablePaths,
-        ReturnTypeFromReturnNewRector::class => $extendablePaths,
-        ReturnTypeFromReturnCastRector::class => $extendablePaths,
-        ReturnTypeFromStrictTypedPropertyRector::class => $extendablePaths,
-        NarrowWideUnionReturnTypeRector::class => $extendablePaths,
-        ReturnNeverTypeRector::class => $extendablePaths,
-        AddTypeToConstRector::class => $extendablePaths,
-        ClassPropertyAssignToConstructorPromotionRector::class => $extendablePaths,
-        RemoveUnusedVariableAssignRector::class => [
-            __DIR__ . '/bridges-v2/GettrBridge.php',
-        ],
-        RemoveUnusedPrivateMethodParameterRector::class => [
-            __DIR__ . '/bridges-v2/GettrBridge.php',
-        ],
+    ->withTypeGuardedClasses([
+        'RSSBridge\BridgeAbstract',
+        'RSSBridge\FeedExpander',
+        'RSSBridge\Formats\FormatAbstract',
+        'RSSBridge\Bridges\GelbooruBase',
+        'RSSBridge\Bridges\HoyoBase',
+        'RSSBridge\Bridges\MoebooruBase',
+        'RSSBridge\Bridges\NginxBase',
+        'RSSBridge\Bridges\PepperBase',
+        'RSSBridge\Bridges\PhilomenaBase',
     ])
-    ->withPreparedSets(deadCode: true)
+    ->withSkip(array_merge(
+        [
+            ExplicitNullableObjectInstanceRector::class,
+            RepeatedOrEqualToInArrayRector::class,
+            RepeatedAndNotEqualToNotInArrayRector::class,
+            SimplifyIfReturnBoolRector::class,
+            SimplifyBoolIdenticalTrueRector::class,
+            TernaryToElvisRector::class,
+            StringifyStrNeedlesRector::class,
+            ReadOnlyPropertyRector::class,
+            ReadOnlyClassRector::class,
+            ReadOnlyAnonymousClassRector::class,
+            RemoveUnusedPrivateMethodRector::class,
+            RemoveUnusedPublicMethodParameterRector::class,
+            RemoveUnusedConstructorParamRector::class,
+            RemoveEmptyClassMethodRector::class,
+            RemoveDeadInstanceOfRector::class,
+            RemoveTypedPropertyDeadInstanceOfRector::class,
+            RemoveDeadInstanceOfAssertRector::class,
+            RemoveAlwaysTrueIfConditionRector::class,
+            ReduceAlwaysFalseIfOrRector::class,
+            RemoveRedundantTypeCheckRector::class,
+            StringClassNameToClassConstantRector::class => [
+                __DIR__ . '/rules',
+            ],
+            FunctionFirstClassCallableRector::class => [
+                __DIR__ . '/bridges-v2/WirecutterDealsBridge.php',
+            ],
+            RemoveUnusedVariableAssignRector::class => [
+                __DIR__ . '/bridges-v2/GettrBridge.php',
+            ],
+            RemoveUnusedPrivateMethodParameterRector::class => [
+                __DIR__ . '/bridges-v2/GettrBridge.php',
+            ],
+            StrictArrayParamDimFetchRector::class => [
+                __DIR__ . '/lib/dependencies.php',
+            ],
+        ],
+        array_fill_keys($extendablePropertyRules, $extendablePaths),
+    ))
+    ->withPreparedSets(
+        deadCode: true,
+        codeQuality: true,
+        typeDeclarations: true,
+        typeDeclarationDocblocks: true,
+        privatization: true,
+    )
     ->withRules([
-        AddVoidReturnTypeWhereNoReturnRector::class,
-        PrivateMethodReturnTypeFromStrictNewArrayRector::class,
-        ReturnTypeFromReturnDirectArrayRector::class,
-        StringReturnTypeFromStrictScalarReturnsRector::class,
-        BoolReturnTypeFromBooleanConstReturnsRector::class,
-        ReturnTypeFromReturnNewRector::class,
-        ReturnTypeFromReturnCastRector::class,
-        ReturnTypeFromStrictTypedPropertyRector::class,
-        AddArrowFunctionReturnTypeRector::class,
-        ClosureReturnTypeRector::class,
-        AddClosureVoidReturnTypeWhereNoReturnRector::class,
+        StrictArraySearchRector::class,
     ])
-    ->withParallel();
+    ->withImportNames(importNames: false, importDocBlockNames: false, importShortClasses: false, removeUnusedImports: true);

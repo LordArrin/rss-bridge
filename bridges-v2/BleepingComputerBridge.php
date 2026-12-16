@@ -112,7 +112,7 @@ final class BleepingComputerBridge extends FeedExpander
     {
         $profile = (string) $this->getInput('proxy');
 
-        return in_array($profile, ['cf'], true) === true ? $profile : 'direct';
+        return $profile === 'cf' ? $profile : 'direct';
     }
 
     private function fetchArticle(string $uri): string
@@ -181,7 +181,7 @@ final class BleepingComputerBridge extends FeedExpander
             if ($child instanceof \Dom\Element === false || $child->localName !== 'div') {
                 continue;
             }
-            $hasSponsorLink = array_any(self::SPONSOR_DOMAINS, fn($domain): bool => $child->querySelector('a[href*="' . $domain . '"]') !== null);
+            $hasSponsorLink = array_any(self::SPONSOR_DOMAINS, fn(string $domain): bool => $child->querySelector('a[href*="' . $domain . '"]') !== null);
 
             $style = $child->getAttribute('style') ?? '';
             $hasClass = ($child->getAttribute('class') ?? '') !== '';

@@ -252,7 +252,7 @@ final class Rule34Bridge extends GelbooruBase
     {
         $profile = (string) $this->getInput('proxy');
 
-        return in_array($profile, ['cf'], true) === true ? $profile : self::DEFAULT_PROXY_PROFILE;
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
     }
 
     private function shouldEmbedImages(): bool

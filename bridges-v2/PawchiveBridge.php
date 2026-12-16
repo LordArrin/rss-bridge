@@ -717,7 +717,7 @@ TXT,
     {
         $profile = (string) $this->getInput('proxy');
 
-        return in_array($profile, ['cf'], true) === true ? $profile : '';
+        return $profile === 'cf' ? $profile : '';
     }
 
     /**

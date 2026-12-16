@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RSSBridge;
 
-use RSSBridge\Actions\ActionInterface;
 use RSSBridge\Actions\ConnectivityAction;
 use RSSBridge\Actions\DisplayAction;
 use RSSBridge\Actions\FrontpageAction;

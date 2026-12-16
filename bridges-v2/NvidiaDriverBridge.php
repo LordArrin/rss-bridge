@@ -154,7 +154,7 @@ final class NvidiaDriverBridge extends BridgeAbstract
     public function getName(): string
     {
         if ($this->queriedContext === null) {
-            return static::NAME;
+            return self::NAME;
         }
 
         $operatingSystem = match ($this->queriedContext) {
@@ -174,7 +174,7 @@ final class NvidiaDriverBridge extends BridgeAbstract
         $whqlValue = $key !== null ? $this->getInput($key) : '';
 
         if ($whqlValue === '' && $key !== null) {
-            $paramDef = static::PARAMETERS[$this->queriedContext][$key] ?? [];
+            $paramDef = self::PARAMETERS[$this->queriedContext][$key] ?? [];
             $whqlValue = $paramDef['defaultValue'] ?? '';
         }
 

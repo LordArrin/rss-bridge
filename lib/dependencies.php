@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use RSSBridge\BridgeFactory;
 use RSSBridge\Caches\CacheFactory;
-use RSSBridge\Caches\CacheInterface;
 use RSSBridge\Container;
 use RSSBridge\Http\CurlHttpClient;
 use RSSBridge\Logger\ErrorLogHandler;

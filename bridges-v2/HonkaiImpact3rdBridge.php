@@ -11,8 +11,8 @@ final class HonkaiImpact3rdBridge extends HoyoBase
     public const DESCRIPTION = 'Latest news from the Honkai Impact 3rd website';
     public const MAINTAINER = 'LordArrin';
 
-    protected const string API_URL_TEMPLATE = 'https://sg-public-api-static.hoyoverse.com/content_v2_user/app/5fcd2aa439ca4aea/getContentList?iPageSize=%u&iPage=1&sLangKey=%s&iChanId=514&isPreview=0';
-    protected const string ARTICLE_URL_TEMPLATE = '/global/en-us/news/%u';
+    private const string API_URL_TEMPLATE = 'https://sg-public-api-static.hoyoverse.com/content_v2_user/app/5fcd2aa439ca4aea/getContentList?iPageSize=%u&iPage=1&sLangKey=%s&iChanId=514&isPreview=0';
+    private const string ARTICLE_URL_TEMPLATE = '/global/en-us/news/%u';
 
     public const PARAMETERS = [
         '' => [

@@ -131,14 +131,14 @@ final class Rule34pahealBridge extends BridgeAbstract
 
     private function hasSkippedTag(string ...$tags): bool
     {
-        return array_any($tags, fn($tag): bool => in_array(mb_strtolower($tag, 'UTF-8'), self::SKIPPED_TAGS, true) === true);
+        return array_any($tags, fn(string $tag): bool => in_array(mb_strtolower($tag, 'UTF-8'), self::SKIPPED_TAGS, true) === true);
     }
 
     private function getProfile(): string
     {
         $profile = (string) $this->getInput('proxy');
 
-        return in_array($profile, ['cf'], true) === true ? $profile : self::DEFAULT_PROXY_PROFILE;
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
     }
 
     private function fetchHtml(string $url): string

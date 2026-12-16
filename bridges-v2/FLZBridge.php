@@ -202,7 +202,7 @@ final class FLZBridge extends BridgeAbstract
             throwServerException(sprintf('None of the %d selected flz.de feeds could be fetched', count($feeds)));
         }
 
-        usort($items, static fn($a, $b): int => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
+        usort($items, static fn(array $a, array $b): int => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
         $limit = (int) $this->getInput('limit');
         $items = array_slice($items, 0, $limit > 0 ? $limit : 50);
 
@@ -315,7 +315,7 @@ final class FLZBridge extends BridgeAbstract
      */
     private function checkedFields(array $fields): array
     {
-        return array_values(array_filter($fields, fn($field): bool => (bool) $this->getInput($field)));
+        return array_values(array_filter($fields, fn(string $field): bool => (bool) $this->getInput($field)));
     }
 
     /**
