@@ -58,9 +58,14 @@ abstract class MoebooruBase extends BridgeAbstract
             ],
             'embed_images' => [
                 'name' => 'Embed images',
-                'type' => 'checkbox',
-                'defaultValue' => false,
-                'title' => 'Download images and embed them as data URIs in the feed',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images and embed them as data URIs in the feed. Auto enables this whenever a proxy profile is selected',
             ],
         ],
     ];
@@ -71,6 +76,8 @@ abstract class MoebooruBase extends BridgeAbstract
     private const int EMBED_CACHE_TTL = 604800;
     private const string EMBED_MAX_SIZE = '2m';
     private const int SOURCE_DISPLAY_MAX = 60;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int PROXY_TIMEOUT_MS = 120000;
 
     private const array SKIP_STATUSES = ['deleted', 'flagged', 'pending'];
 
@@ -94,7 +101,27 @@ abstract class MoebooruBase extends BridgeAbstract
 
     protected function getProxyProfile(): string
     {
-        return '';
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function activeProxyProfile(): ?string
+    {
+        $profile = $this->getProxyProfile();
+
+        return $profile === '' || $profile === self::DEFAULT_PROXY_PROFILE ? null : $profile;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->activeProxyProfile() !== null,
+        };
     }
 
     public function collectData(): void
@@ -103,7 +130,7 @@ abstract class MoebooruBase extends BridgeAbstract
         $limit = clamp(self::int($this->getInput('limit'), self::LIMIT_DEFAULT), 1, self::LIMIT_MAX);
         $minScore = self::int($this->getInput('min_score'), 0);
         $includeTags = (bool) $this->getInput('include_tags');
-        $embedImages = (bool) $this->getInput('embed_images');
+        $embedImages = $this->shouldEmbedImages();
 
         $imageSize = self::str($this->getInput('image_size'));
         $imageSize = $imageSize === 'original' ? 'original' : 'sample';
@@ -151,11 +178,12 @@ abstract class MoebooruBase extends BridgeAbstract
         }
 
         $url = static::getBaseApiUrl() . '?' . http_build_query($params);
-        $profile = $this->getProxyProfile();
+        $profile = $this->activeProxyProfile();
 
-        if ($profile !== '') {
+        if ($profile !== null) {
             $response = getProtectedContents($url, $profile, [
                 'headers' => ['Accept: application/json'],
+                'timeout' => self::PROXY_TIMEOUT_MS,
                 'cache_ttl' => static::CACHE_TIMEOUT,
             ]);
         } else {
@@ -254,14 +282,16 @@ abstract class MoebooruBase extends BridgeAbstract
         $parts = [];
 
         if ($imageUrl !== '') {
-            $profile = $this->getProxyProfile();
+            $profile = $this->activeProxyProfile();
             $displayUrl = $embedImages === true ? media_embed_url_to_data_uri(
                 $imageUrl,
                 $this->cache,
                 self::EMBED_CACHE_TTL,
                 media_embed_parse_size(self::EMBED_MAX_SIZE),
-                $profile !== '' ? $profile : null,
-                $this->logger
+                $profile,
+                $this->logger,
+                1,
+                ['timeout' => self::PROXY_TIMEOUT_MS]
             ) : $imageUrl;
 
             $alt = 'Post #' . self::int($post['id'] ?? null, 0);

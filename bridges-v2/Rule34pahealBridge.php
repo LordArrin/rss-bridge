@@ -7,6 +7,8 @@ namespace RSSBridge\Bridges;
 use RSSBridge\BridgeAbstract;
 
 use function e;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
 use function urljoin;
 
 final class Rule34pahealBridge extends BridgeAbstract
@@ -21,6 +23,9 @@ final class Rule34pahealBridge extends BridgeAbstract
     private const string THUMB_LINK_SELECTOR = '.shm-thumb-link';
     private const string POST_ID_ATTRIBUTE = 'data-post-id';
     private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
     private const int DEFAULT_LIMIT = 10;
     private const array SKIPPED_TAGS = ['animated'];
 
@@ -54,6 +59,17 @@ final class Rule34pahealBridge extends BridgeAbstract
                 ],
                 'defaultValue' => self::DEFAULT_PROXY_PROFILE,
                 'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images server-side and embed them as data URIs, so readers need no direct access to rule34.paheal.net media. Auto enables this whenever a proxy profile is selected',
             ],
         ],
     ];
@@ -105,6 +121,10 @@ final class Rule34pahealBridge extends BridgeAbstract
                 continue;
             }
 
+            if ($this->shouldEmbedImages() === true) {
+                $thumbUri = $this->embedImage($thumbUri);
+            }
+
             $item = [
                 'uri' => $postUri,
                 'timestamp' => time(),
@@ -141,6 +161,33 @@ final class Rule34pahealBridge extends BridgeAbstract
         return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
     }
 
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
     private function fetchHtml(string $url): string
     {
         $profile = $this->getProfile();
@@ -148,7 +195,10 @@ final class Rule34pahealBridge extends BridgeAbstract
             return getContents($url);
         }
 
-        return getProtectedContents($url, $profile, ['cache_ttl' => self::CACHE_TIMEOUT]);
+        return getProtectedContents($url, $profile, [
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => self::CACHE_TIMEOUT,
+        ]);
     }
 
     private function normalizeTags(string $input): string

@@ -9,6 +9,8 @@ use RSSBridge\Utils\Json;
 
 use function break_annoying_html_tags;
 use function e;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
 use function urljoin;
 use function video_embed_iframe;
 
@@ -27,6 +29,10 @@ final class SteamAppNewsBridge extends BridgeAbstract
     private const string CSS_CODE = 'white-space:pre-wrap; overflow-wrap:break-word; word-break:break-word; margin:8px 0; padding:8px; font-family:monospace; font-size:13px;';
     private const string CSS_LIST = 'padding-left:24px; margin:8px 0; list-style-position:outside;';
     private const string CSS_LI = 'display:list-item; list-style-type:inherit; margin:4px 0;';
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
 
     private const array DROP_TAGS = ['script', 'style', 'object', 'embed', 'applet', 'svg', 'math', 'link', 'meta', 'base', 'form', 'input', 'button', 'textarea', 'select'];
 
@@ -57,6 +63,27 @@ final class SteamAppNewsBridge extends BridgeAbstract
                 'type' => 'text',
                 'exampleValue' => 'patchnotes',
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images server-side and embed them as data URIs, so readers need no direct access to Steam media. Auto enables this whenever a proxy profile is selected',
+            ],
         ],
     ];
 
@@ -74,7 +101,7 @@ final class SteamAppNewsBridge extends BridgeAbstract
             'tags' => $tags,
         ]);
 
-        $data = Json::decode(getContents($url));
+        $data = Json::decode($this->fetchContents($url));
         $appnews = is_array($data) === true ? ($data['appnews'] ?? null) : null;
 
         if (is_array($appnews) === false || isset($appnews['newsitems']) === false || is_array($appnews['newsitems']) === false) {
@@ -86,6 +113,57 @@ final class SteamAppNewsBridge extends BridgeAbstract
                 $this->items[] = $this->collectArticle($newsItem);
             }
         }
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     /**
@@ -492,7 +570,11 @@ final class SteamAppNewsBridge extends BridgeAbstract
         foreach ($body->querySelectorAll('img') as $img) {
             $src = trim($img->getAttribute('src') ?? '');
             if ($src !== '') {
-                $img->setAttribute('src', urljoin(self::URI, $src));
+                $src = urljoin(self::URI, $src);
+                if ($this->shouldEmbedImages() === true && str_starts_with($src, 'data:') === false) {
+                    $src = $this->embedImage($src);
+                }
+                $img->setAttribute('src', $src);
             }
 
             $img->setAttribute('style', self::CSS_IMG);

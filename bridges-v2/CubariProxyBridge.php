@@ -7,6 +7,9 @@ namespace RSSBridge\Bridges;
 use RSSBridge\BridgeAbstract;
 use RSSBridge\Utils\Json;
 
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
+
 final class CubariProxyBridge extends BridgeAbstract
 {
     public const NAME = 'Cubari Proxy';
@@ -54,9 +57,35 @@ final class CubariProxyBridge extends BridgeAbstract
                 'name' => 'Item limit',
                 'type' => 'number',
                 'defaultValue' => 10,
-            ]
+            ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download chapter images server-side and embed them as data URIs in content mode, so readers need no direct access to the image hosts. Auto enables this whenever a proxy profile is selected',
+            ],
         ]
     ];
+
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
 
     private ?string $title = null;
 
@@ -72,7 +101,7 @@ final class CubariProxyBridge extends BridgeAbstract
 
         $json = [];
         try {
-            $jsonRaw = getContents($apiUrl);
+            $jsonRaw = $this->fetchContents($apiUrl);
             $decoded = Json::decode($jsonRaw);
             if (is_array($decoded) === true) {
                 $json = $decoded;
@@ -148,7 +177,7 @@ final class CubariProxyBridge extends BridgeAbstract
                     $api = self::URI . $pages;
                     $item['comments'] = $api;
                     try {
-                        $jsonp = getContents($api);
+                        $jsonp = $this->fetchContents($api);
                         $pages = Json::decode($jsonp);
                     } catch (\Throwable $e) {
                         if ($e->getCode() !== 500) {
@@ -175,6 +204,9 @@ final class CubariProxyBridge extends BridgeAbstract
                         }
 
                         if ($imgSrc !== '') {
+                            if ($this->shouldEmbedImages() === true) {
+                                $imgSrc = $this->embedImage($imgSrc);
+                            }
                             $content .= '<img src="' . htmlspecialchars($imgSrc, ENT_QUOTES, 'UTF-8') . '" />';
                         }
                     }
@@ -185,6 +217,57 @@ final class CubariProxyBridge extends BridgeAbstract
             $this->items[] = $item;
             $count++;
         }
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     public function getName(): string

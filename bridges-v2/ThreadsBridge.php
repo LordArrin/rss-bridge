@@ -6,6 +6,10 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
+
 final class ThreadsBridge extends BridgeAbstract
 {
     public const NAME = 'Threads';
@@ -29,11 +33,36 @@ final class ThreadsBridge extends BridgeAbstract
                 'title' => 'Specify number of posts to fetch',
                 'defaultValue' => 5,
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images server-side and embed them as data URIs in the content, so readers need no direct access to Threads media. Auto enables this whenever a proxy profile is selected',
+            ],
         ],
     ];
 
     private const int THREAD_CODE_LENGTH = 11;
     private const string USERNAME_REGEX = '/^(https?:\/\/)?(www\.)?threads\.com\/(@)?([^\/?\n]+)/';
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
 
     private ?string $feedName = null;
 
@@ -77,7 +106,7 @@ final class ThreadsBridge extends BridgeAbstract
 
     public function collectData(): void
     {
-        $html = getContents($this->getURI());
+        $html = $this->fetchContents($this->getURI());
 
         $dom = parseHtmlDocument($html);
 
@@ -145,7 +174,7 @@ final class ThreadsBridge extends BridgeAbstract
             $code = $postData['code'];
             $postUrl = $this->getURI() . '/post/' . $code;
 
-            $articleHtml = getContents($postUrl);
+            $articleHtml = $this->fetchContents($postUrl);
 
             $articleDom = parseHtmlDocument($articleHtml);
 
@@ -189,9 +218,11 @@ final class ThreadsBridge extends BridgeAbstract
             if ($ogImage !== null) {
                 $imageUrl = $ogImage->getAttribute('content') ?? '';
                 if ($imageUrl !== '') {
-                    $item['enclosures'] = [
-                        html_entity_decode($imageUrl, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
-                    ];
+                    $imageUrl = html_entity_decode($imageUrl, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                    $item['enclosures'] = [$imageUrl];
+                    if ($this->shouldEmbedImages() === true) {
+                        $item['content'] .= '<p><img src="' . e($this->embedImage($imageUrl)) . '" alt=""></p>';
+                    }
                 }
             }
 
@@ -201,6 +232,57 @@ final class ThreadsBridge extends BridgeAbstract
 
             $this->items[] = $item;
         }
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     /**

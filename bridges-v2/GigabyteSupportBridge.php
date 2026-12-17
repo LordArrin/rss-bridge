@@ -23,6 +23,8 @@ final class GigabyteSupportBridge extends BridgeAbstract
     private const array VALID_TYPES = ['driver', 'bios'];
     private const array HEADERS = ['description', 'version', 'os', 'size', 'date'];
     private const array BLOCK_TAGS = ['p', 'div', 'li', 'tr', 'ul', 'ol', 'table'];
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
 
     private const array CSS = [
         'item' => 'font-family:sans-serif;line-height:1.6;color:inherit',
@@ -38,6 +40,7 @@ final class GigabyteSupportBridge extends BridgeAbstract
                 'name' => 'Support page URL',
                 'type' => 'text',
                 'required' => true,
+                'exampleValue' => 'https://www.gigabyte.com/Motherboard/B760M-H-DDR4-rev-10/support#Support-Bios',
                 'title' => 'Full URL of the product support page on gigabyte.com (hash fragments like #Support-Bios or #Support-Driver are supported)',
             ],
             'hide_download_button' => [
@@ -45,6 +48,16 @@ final class GigabyteSupportBridge extends BridgeAbstract
                 'type' => 'checkbox',
                 'defaultValue' => false,
                 'title' => 'Hide the download button from feed items',
+            ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
             ],
         ],
     ];
@@ -199,9 +212,33 @@ final class GigabyteSupportBridge extends BridgeAbstract
         return $type !== null ? [$type] : self::VALID_TYPES;
     }
 
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
+    }
+
     private function fetchPageDom(string $url): \Dom\HTMLDocument
     {
-        $html = (string) getContents($url);
+        $html = $this->fetchContents($url);
         if ($html === '') {
             throwServerException('Empty response from ' . $url);
         }

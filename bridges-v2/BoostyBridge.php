@@ -8,6 +8,8 @@ use RSSBridge\BridgeAbstract;
 use RSSBridge\Utils\Json;
 
 use function e;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
 use function render_ascii_poll;
 use function render_draftjs_to_html;
 use function strip_invisible_unicode;
@@ -26,6 +28,10 @@ final class BoostyBridge extends BridgeAbstract
     private const int MAX_LIMIT = 100;
     private const int TITLE_MAX_LENGTH = 120;
     private const string API_BASE = 'https://api.boosty.to/v1/blog/';
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
 
     private const array MEDIA_TYPES = ['image' => true, 'audio_file' => true, 'file' => true, 'ok_video' => true];
 
@@ -62,6 +68,27 @@ final class BoostyBridge extends BridgeAbstract
                 'defaultValue' => false,
                 'title' => 'Hide the tags list (feed categories) for this blog',
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images server-side and embed them as data URIs, so readers need no direct access to Boosty media. Auto enables this whenever a proxy profile is selected',
+            ],
         ],
     ];
 
@@ -86,6 +113,57 @@ final class BoostyBridge extends BridgeAbstract
         if ($this->items === []) {
             throwServerException('No published posts found for this blog.');
         }
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     public function getName(): string
@@ -121,7 +199,7 @@ final class BoostyBridge extends BridgeAbstract
     {
         $limit = clamp((int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT), 1, self::MAX_LIMIT);
         $url = self::API_BASE . rawurlencode($this->blogName) . '/post/?limit=' . $limit;
-        $data = Json::decode((string) getContents($url, ['Accept: application/json']));
+        $data = Json::decode($this->fetchContents($url, ['Accept: application/json']));
 
         if (is_array($data) === false || is_array($data['data'] ?? null) === false) {
             throwServerException('Failed to fetch data from Boosty API');
@@ -516,6 +594,9 @@ final class BoostyBridge extends BridgeAbstract
         if ($type === 'image' || $type === 'ok_video') {
             $src = $type === 'image' && $url !== '' ? $url : $preview;
             if ($src !== '') {
+                if ($this->shouldEmbedImages() === true) {
+                    $src = $this->embedImage($src);
+                }
                 $img = '<img src="' . e($src) . '"' . $this->style('img') . ' alt="">';
                 if ($type === 'ok_video' && $url !== '') {
                     $img = '<a href="' . e($url) . '">' . $img . '</a>';

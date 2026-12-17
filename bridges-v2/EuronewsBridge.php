@@ -10,6 +10,8 @@ use RSSBridge\Utils\Json;
 use function break_annoying_html_tags;
 use function e;
 use function handleYoutube;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
 use function urljoin;
 
 final class EuronewsBridge extends BridgeAbstract
@@ -39,6 +41,11 @@ final class EuronewsBridge extends BridgeAbstract
         '[data-ad-type]',
     ];
 
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
+
     public const PARAMETERS = [
         '' => [
             'lang' => [
@@ -67,6 +74,27 @@ final class EuronewsBridge extends BridgeAbstract
                 'defaultValue' => 10,
                 'title' => 'Maximum number of returned feed items. Maximum 20, default 10',
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images server-side and embed them as data URIs, so readers need no direct access to euronews.com media. Auto enables this whenever a proxy profile is selected',
+            ],
         ],
     ];
 
@@ -81,7 +109,7 @@ final class EuronewsBridge extends BridgeAbstract
         $url = $rootUrl . '/api/timeline.json?limit=' . $limit;
 
         try {
-            $data = Json::decode(getContents($url, ['Accept: application/json']));
+            $data = Json::decode($this->fetchContents($url, ['Accept: application/json']));
         } catch (\JsonException $e) {
             throwServerException('Invalid JSON from Euronews API: ' . $e->getMessage());
         }
@@ -156,13 +184,64 @@ final class EuronewsBridge extends BridgeAbstract
         }
     }
 
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
+    }
+
     /**
      * @return array{author: string, content: string, enclosures: list<string>}
      */
     private function getItemContent(string $url): array
     {
         try {
-            $dom = parseHtmlDocument(getContents($url));
+            $dom = parseHtmlDocument($this->fetchContents($url));
         } catch (\Throwable $e) {
             // Best-effort boundary: degrade to a link-only item, but log the failure.
             $this->logger?->warning('Euronews: article fetch/parse failed for ' . $url . ': ' . $e->getMessage());
@@ -219,8 +298,12 @@ final class EuronewsBridge extends BridgeAbstract
                     $imageUrl = $graphItem['image']['url'] ?? '';
                     $imageCaption = $graphItem['image']['caption'] ?? '';
                     if (is_string($imageUrl) === true && $imageUrl !== '') {
+                        $leadSrc = urljoin($url, $imageUrl);
+                        if ($this->shouldEmbedImages() === true) {
+                            $leadSrc = $this->embedImage($leadSrc);
+                        }
                         $content .= '<figure>';
-                        $content .= '<img src="' . e(urljoin($url, $imageUrl)) . '">';
+                        $content .= '<img src="' . e($leadSrc) . '">';
                         if (is_string($imageCaption) === true && $imageCaption !== '') {
                             $content .= '<figcaption>' . e($imageCaption) . '</figcaption>';
                         }
@@ -255,7 +338,11 @@ final class EuronewsBridge extends BridgeAbstract
                 $attribute = $element->localName === 'img' ? 'src' : 'href';
                 $value = $element->getAttribute($attribute) ?? '';
                 if ($value !== '') {
-                    $element->setAttribute($attribute, urljoin($url, $value));
+                    $resolved = urljoin($url, $value);
+                    if ($attribute === 'src' && $this->shouldEmbedImages() === true && str_starts_with($resolved, 'data:') === false) {
+                        $resolved = $this->embedImage($resolved);
+                    }
+                    $element->setAttribute($attribute, $resolved);
                 }
             }
 
@@ -269,8 +356,12 @@ final class EuronewsBridge extends BridgeAbstract
             if ($image !== null) {
                 $imgSrc = $image->getAttribute('src') ?? '';
                 if ($imgSrc !== '') {
+                    $fallbackSrc = urljoin($url, $imgSrc);
+                    if ($this->shouldEmbedImages() === true) {
+                        $fallbackSrc = $this->embedImage($fallbackSrc);
+                    }
                     $content .= '<figure>';
-                    $content .= '<img src="' . e(urljoin($url, $imgSrc)) . '">';
+                    $content .= '<img src="' . e($fallbackSrc) . '">';
                     $content .= '</figure><br>';
                 }
             }

@@ -61,11 +61,23 @@ final class CodebergReleasesBridge extends BridgeAbstract
                 'exampleValue' => 'librelancer-20*win64.zip',
                 'required' => false,
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
         ],
     ];
 
     private const int API_LIMIT = 50;
     private const int MAX_PAGES = 5;
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
 
     public function collectData(): void
     {
@@ -158,13 +170,37 @@ final class CodebergReleasesBridge extends BridgeAbstract
         }
     }
 
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
+    }
+
     /**
      * @return list<array<string, mixed>>
      */
     private function fetchJson(string $url): array
     {
         $headers = ['Accept: application/json', 'User-Agent: RSS-Bridge CodebergReleasesBridge'];
-        $body = getContents($url, $headers);
+        $body = $this->fetchContents($url, $headers);
         $trimmed = ltrim($body);
         if ($trimmed === '' || (str_starts_with($trimmed, '[') === false && str_starts_with($trimmed, '{') === false)) {
             throwServerException('Codeberg API returned a non-JSON response (anti-bot challenge or incorrect URL). Verify the repository and that the instance is reachable.');

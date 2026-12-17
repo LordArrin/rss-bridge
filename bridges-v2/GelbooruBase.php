@@ -8,6 +8,8 @@ use RSSBridge\BridgeAbstract;
 use RSSBridge\Utils\Json;
 
 use function e;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
 
 abstract class GelbooruBase extends BridgeAbstract
 {
@@ -32,12 +34,37 @@ abstract class GelbooruBase extends BridgeAbstract
                 'exampleValue' => 100,
                 'title' => 'How many posts to retrieve (hard limit of 1000)',
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => 'direct',
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images and embed them as data URIs, so readers need no direct access to the site. Auto enables this whenever a proxy profile is selected',
+            ],
         ],
         '' => [],
     ];
 
     private const int LIMIT_DEFAULT = 100;
     private const int LIMIT_MAX = 1000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
 
     protected const array CSS = [
         'img' => 'display:block; float:none; clear:both; max-width:100%; height:auto; margin:8px 0;',
@@ -47,7 +74,7 @@ abstract class GelbooruBase extends BridgeAbstract
 
     public function collectData(): void
     {
-        $content = getContents($this->getFullURI());
+        $content = $this->fetchContents($this->getFullURI());
 
         if ($content === '') {
             throwServerException('Empty response from the imageboard API');
@@ -58,6 +85,66 @@ abstract class GelbooruBase extends BridgeAbstract
         if ($this->items === []) {
             throwClientException('No posts found for the given criteria. Check your tags.');
         }
+    }
+
+    protected function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    protected function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    protected function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    protected function maybeEmbedImage(string $imageUrl): string
+    {
+        if ($imageUrl !== '' && $this->shouldEmbedImages() === true) {
+            return $this->embedImage($imageUrl);
+        }
+
+        return $imageUrl;
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    protected function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     protected function getFullURI(): string
@@ -218,6 +305,8 @@ abstract class GelbooruBase extends BridgeAbstract
         if ($source !== '') {
             $meta[] = $source;
         }
+
+        $imageUrl = $this->maybeEmbedImage($imageUrl);
 
         return self::imageLink($imageUrl, $uri, $title) . self::metaBlock($meta);
     }

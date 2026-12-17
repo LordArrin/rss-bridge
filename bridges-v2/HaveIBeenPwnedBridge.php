@@ -32,8 +32,21 @@ final class HaveIBeenPwnedBridge extends BridgeAbstract
                 'required' => true,
                 'defaultValue' => 20,
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
         ],
     ];
+
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
 
     private const array BREACH_TYPES = [
         'IsVerified' => [
@@ -63,7 +76,7 @@ final class HaveIBeenPwnedBridge extends BridgeAbstract
 
     public function collectData(): void
     {
-        $json = getContents(self::API_URI . '/breaches');
+        $json = $this->fetchContents(self::API_URI . '/breaches');
         $data = json_decode($json, true);
 
         if (is_array($data) === false) {
@@ -125,6 +138,30 @@ EOD;
 
         $this->orderBreaches();
         $this->createItems();
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     /**

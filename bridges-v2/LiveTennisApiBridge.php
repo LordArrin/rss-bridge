@@ -31,6 +31,16 @@ final class LiveTennisApiBridge extends BridgeAbstract
                 'required' => false,
                 'title' => 'Your Live Tennis API key. Leave empty to use server default',
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
         ],
         '' => [
             'mode' => [
@@ -89,6 +99,8 @@ final class LiveTennisApiBridge extends BridgeAbstract
     ];
 
     private const string API_BASE = 'https://api.livetennisapi.com/api/public/v1';
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
 
     public function collectData(): void
     {
@@ -145,6 +157,30 @@ final class LiveTennisApiBridge extends BridgeAbstract
         }
     }
 
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
+    }
+
     private function resolveCredential(string $name): string
     {
         $input = $this->getInput($name);
@@ -195,8 +231,11 @@ final class LiveTennisApiBridge extends BridgeAbstract
         ];
 
         try {
-            $body = getContents($url, $headers);
+            $body = $this->fetchContents($url, $headers);
         } catch (\HttpException $e) {
+            if ($e->response === null) {
+                throw $e;
+            }
             throw $this->apiException($e);
         }
 

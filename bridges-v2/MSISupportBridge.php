@@ -31,6 +31,16 @@ final class MSISupportBridge extends BridgeAbstract
                 'name' => 'Hide download button',
                 'type' => 'checkbox',
                 'title' => 'Check this box to hide the download button from feed items'
+            ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
             ]
         ]
     ];
@@ -46,6 +56,9 @@ final class MSISupportBridge extends BridgeAbstract
     private const array HEADERS = [
         'Referer: https://www.msi.com/',
     ];
+
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
 
     /** @var array{product: string, category: string, fragment: string, sub_product: string}|null */
     private ?array $productInfo = null;
@@ -150,6 +163,30 @@ final class MSISupportBridge extends BridgeAbstract
         return array_values(array_filter($types, fn(string $t): bool => $t !== 'manual'));
     }
 
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
+    }
+
     /**
      * @return array<string, list<array<string, mixed>>>|null
      */
@@ -169,7 +206,7 @@ final class MSISupportBridge extends BridgeAbstract
         $url = self::URI . 'api/v1/product/support/panel?product=' . urlencode($apiProduct) . '&type=' . urlencode($type);
 
         try {
-            $data = Json::decode(getContents($url, self::HEADERS));
+            $data = Json::decode($this->fetchContents($url, self::HEADERS));
         } catch (\Exception) {
             $this->apiCache[$type] = null;
             return null;

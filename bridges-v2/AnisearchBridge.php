@@ -6,6 +6,9 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
 use function urljoin;
 
 final class AnisearchBridge extends BridgeAbstract
@@ -15,6 +18,11 @@ final class AnisearchBridge extends BridgeAbstract
     public const DESCRIPTION = 'Feed for Anisearch';
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 1800;
+
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
 
     public const PARAMETERS = [
         [
@@ -50,6 +58,27 @@ final class AnisearchBridge extends BridgeAbstract
                 'title' => 'Will include trailers',
                 'defaultValue' => false,
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images server-side and embed them as data URIs, so readers need no direct access to anisearch media. Auto enables this whenever a proxy profile is selected',
+            ],
         ]
     ];
 
@@ -80,7 +109,7 @@ final class AnisearchBridge extends BridgeAbstract
         $baseUrl = 'https://www.anisearch.' . $siteLang;
         $categoryUrl = $baseUrl . '/anime/index/page-1?char=all&dubbed=' . $dubLang . '&sort=newest&order=desc&view=4';
 
-        $html = (string) getContents($categoryUrl);
+        $html = $this->fetchContents($categoryUrl);
         $dom = parseHtmlDocument($html);
 
         $listItems = $dom->querySelectorAll('li.btype0');
@@ -108,7 +137,7 @@ final class AnisearchBridge extends BridgeAbstract
             }
             $url = urljoin($baseUrl, $href);
 
-            $articleHtml = (string) getContents($url);
+            $articleHtml = $this->fetchContents($url);
             $articleDom = parseHtmlDocument($articleHtml);
 
             $contentDiv = $articleDom->querySelector('div.details-text');
@@ -125,6 +154,15 @@ final class AnisearchBridge extends BridgeAbstract
                 }
             }
 
+            if ($this->shouldEmbedImages() === true) {
+                foreach ($contentDiv->querySelectorAll('img[src]') as $img) {
+                    $imgSrc = $img->getAttribute('src') ?? '';
+                    if ($imgSrc !== '' && str_starts_with($imgSrc, 'data:') === false) {
+                        $img->setAttribute('src', $this->embedImage(urljoin($baseUrl, $imgSrc)));
+                    }
+                }
+            }
+
             $contentHtml = $contentDiv->innerHTML ?? '';
 
             $imageHtml = '';
@@ -132,6 +170,9 @@ final class AnisearchBridge extends BridgeAbstract
                 $src = $headerImage->getAttribute('src');
                 if (is_string($src) === true && $src !== '') {
                     $absoluteSrc = urljoin($baseUrl, $src);
+                    if ($this->shouldEmbedImages() === true) {
+                        $absoluteSrc = $this->embedImage($absoluteSrc);
+                    }
                     $imageHtml = sprintf(
                         '<img src="%s" style="display: block; max-width: 1200px; width: 100%%; height: auto; margin: 1em 0;">',
                         e($absoluteSrc)
@@ -149,7 +190,7 @@ final class AnisearchBridge extends BridgeAbstract
 
                     if (is_string($trailerHref) === true && $trailerHref !== '') {
                         $trailerUrl = urljoin($baseUrl, $trailerHref);
-                        $trailerHtml = (string) getContents($trailerUrl);
+                        $trailerHtml = $this->fetchContents($trailerUrl);
                         $trailerDom = parseHtmlDocument($trailerHtml);
 
                         $iframe = $trailerDom->querySelector('div#video > iframe');
@@ -182,5 +223,56 @@ final class AnisearchBridge extends BridgeAbstract
 
             $count++;
         }
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 }

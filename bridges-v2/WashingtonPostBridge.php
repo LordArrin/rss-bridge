@@ -6,6 +6,9 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
+
 final class WashingtonPostBridge extends BridgeAbstract
 {
     public const NAME = 'Washington Post';
@@ -13,6 +16,11 @@ final class WashingtonPostBridge extends BridgeAbstract
     public const DESCRIPTION = 'Returns full articles from The Washington Post';
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 1800;
+
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
 
     public const PARAMETERS = [
         [
@@ -30,6 +38,27 @@ final class WashingtonPostBridge extends BridgeAbstract
                 'defaultValue' => 5,
                 'exampleValue' => 5,
                 'title' => 'Number of articles to fetch. Full text is downloaded for each article',
+            ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images server-side and embed them as data URIs, so readers need no direct access to washingtonpost.com media. Auto enables this whenever a proxy profile is selected',
             ],
         ],
     ];
@@ -66,7 +95,7 @@ final class WashingtonPostBridge extends BridgeAbstract
         ];
 
         try {
-            $response = getContents($url, $headers);
+            $response = $this->fetchContents($url, $headers);
         } catch (\Exception $e) {
             throw new \Exception('Failed to fetch category feed: ' . $e->getMessage(), $e->getCode(), $e);
         }
@@ -129,7 +158,7 @@ final class WashingtonPostBridge extends BridgeAbstract
             $contentUrl = 'https://rainbowapi-a.wpdigital.net/rainbow-data-service/rainbow/content-by-url.json?followLinks=false&url=' . urlencode($item['uri']);
 
             try {
-                $contentResponse = getContents($contentUrl, $headers);
+                $contentResponse = $this->fetchContents($contentUrl, $headers);
                 $contentJson = json_decode($contentResponse, true);
 
                 if ($contentJson !== null) {
@@ -167,6 +196,57 @@ final class WashingtonPostBridge extends BridgeAbstract
 
             $this->items[] = $item;
         }
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     /**
@@ -209,7 +289,11 @@ final class WashingtonPostBridge extends BridgeAbstract
             } elseif ($type === 'deck') {
                 $html .= '<blockquote><p>' . $safeContent . '</p></blockquote>';
             } elseif ($type === 'image') {
-                $imgUrl = htmlspecialchars((string)($entry['imageURL'] ?? ''));
+                $rawUrl = (string)($entry['imageURL'] ?? '');
+                if ($rawUrl !== '' && $this->shouldEmbedImages() === true) {
+                    $rawUrl = $this->embedImage($rawUrl);
+                }
+                $imgUrl = htmlspecialchars($rawUrl);
                 $alt = htmlspecialchars((string)($entry['blurb'] ?? ''));
                 $caption = htmlspecialchars((string)($entry['fullcaption'] ?? ''));
                 $html .= '<figure><img src="' . $imgUrl . '" alt="' . $alt . '" />';
@@ -223,7 +307,11 @@ final class WashingtonPostBridge extends BridgeAbstract
                     $html .= $entry['content']['html'];
                 } elseif (isset($entry['mediaURL']) === true) {
                     $mediaUrl = htmlspecialchars((string)$entry['mediaURL']);
-                    $poster = htmlspecialchars((string)($entry['imageURL'] ?? ''));
+                    $posterUrl = (string)($entry['imageURL'] ?? '');
+                    if ($posterUrl !== '' && $this->shouldEmbedImages() === true) {
+                        $posterUrl = $this->embedImage($posterUrl);
+                    }
+                    $poster = htmlspecialchars($posterUrl);
                     $caption = htmlspecialchars((string)($entry['fullcaption'] ?? ''));
                     $html .= '<figure><video controls poster="' . $poster . '"><source src="' . $mediaUrl . '" /></video>';
                     if ($caption !== '') {

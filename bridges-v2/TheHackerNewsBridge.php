@@ -158,7 +158,6 @@ final class TheHackerNewsBridge extends BridgeAbstract
                 }
             }
         } elseif ($spans->length === 1) {
-            // Если span только один, проверяем, не дата ли это. Если нет - это автор.
             $text = trim($spans->item(0)->textContent ?? '');
             if ($text !== '' && preg_match('/^\d{4}-\d{2}-\d{2}|^\w{3}\s+\d{1,2},\s+\d{4}$/', $text) === false) {
                 $author = $text;

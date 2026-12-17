@@ -9,6 +9,9 @@ use Dom\Element;
 use Dom\Node;
 use RSSBridge\BridgeAbstract;
 
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
+
 final class AlternativesEconomiquesBlogsBridge extends BridgeAbstract
 {
     public const NAME = "Les blogs d'Alternatives Economiques";
@@ -19,6 +22,11 @@ final class AlternativesEconomiquesBlogsBridge extends BridgeAbstract
 
     public const string FAVICON = 'https://www.alternatives-economiques.fr/themes/custom/front/favicon.ico';
 
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
+
     public const PARAMETERS = [
         [
             'blogname' => [
@@ -26,6 +34,27 @@ final class AlternativesEconomiquesBlogsBridge extends BridgeAbstract
                 'type' => 'text',
                 'exampleValue' => 'eco-presidentielle',
                 'required' => true,
+            ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images server-side and embed them as data URIs, so readers need no direct access to alternatives-economiques.fr media. Auto enables this whenever a proxy profile is selected',
             ],
         ],
     ];
@@ -63,7 +92,7 @@ final class AlternativesEconomiquesBlogsBridge extends BridgeAbstract
         $baseUrl = self::URI . urlencode($blogname) . '/';
 
         try {
-            $html = getContents($baseUrl);
+            $html = $this->fetchContents($baseUrl);
         } catch (\HttpException $e) {
             throwServerException('Failed to fetch blog page: ' . $e->getMessage());
         }
@@ -78,6 +107,57 @@ final class AlternativesEconomiquesBlogsBridge extends BridgeAbstract
                 $this->items[] = $item;
             }
         }
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     /**
@@ -121,7 +201,7 @@ final class AlternativesEconomiquesBlogsBridge extends BridgeAbstract
         // Do NOT inject a <meta> tag into the body: feed readers render it as text.
         $contentHtml = '';
         try {
-            $articleHtml = getContents($url);
+            $articleHtml = $this->fetchContents($url);
             $articleDom = HTMLDocument::createFromString($articleHtml, LIBXML_NOERROR);
 
             $this->fixRelativeUrls($articleDom, $url);
@@ -171,6 +251,13 @@ final class AlternativesEconomiquesBlogsBridge extends BridgeAbstract
                     $currentSrc = $element->getAttribute('src');
                     if ($currentSrc === null || $currentSrc === '' || str_starts_with($currentSrc, 'data:') === true) {
                         $element->setAttribute('src', $this->resolveUrl($baseUrl, $dataSrc));
+                    }
+                }
+
+                if ($this->shouldEmbedImages() === true) {
+                    $finalSrc = $element->getAttribute('src') ?? '';
+                    if ($finalSrc !== '' && str_starts_with($finalSrc, 'data:') === false) {
+                        $element->setAttribute('src', $this->embedImage($finalSrc));
                     }
                 }
             }

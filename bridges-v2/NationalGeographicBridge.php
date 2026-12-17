@@ -10,6 +10,8 @@ use RSSBridge\Utils\Json;
 use function break_annoying_html_tags;
 use function e;
 use function extractFromDelimiters;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
 
 final class NationalGeographicBridge extends BridgeAbstract
 {
@@ -32,6 +34,27 @@ final class NationalGeographicBridge extends BridgeAbstract
                 'title' => 'Enable to load full articles',
                 'defaultValue' => false,
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images server-side and embed them as data URIs, so readers need no direct access to nationalgeographic.com media. Auto enables this whenever a proxy profile is selected',
+            ],
         ],
     ];
 
@@ -42,6 +65,10 @@ final class NationalGeographicBridge extends BridgeAbstract
     private const string ARTICLE_FRAME_ID = 'natgeo-template1-frame-1';
     private const string ARTICLE_MODULE_ID = 'natgeo-template1-frame-1-module-1';
     private const int ARTICLE_CACHE_TTL = 86400;
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
 
     private const array CSS = [
         'figure' => 'margin:8px 0; text-align:left;',
@@ -85,6 +112,57 @@ final class NationalGeographicBridge extends BridgeAbstract
         }
     }
 
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
+    }
+
     /**
      * @return list<string>
      */
@@ -105,7 +183,7 @@ final class NationalGeographicBridge extends BridgeAbstract
             . '&id=' . rawurlencode($moduleId)
             . '&moduleType=InfiniteFeedModule&_xhr=pageContent';
 
-        $response = getContents($url);
+        $response = $this->fetchContents($url);
         if ($response === '') {
             return [];
         }
@@ -169,6 +247,9 @@ final class NationalGeographicBridge extends BridgeAbstract
 
         $imageSrc = $this->extractStoryImage($story);
         if ($imageSrc !== '') {
+            if ($this->shouldEmbedImages() === true) {
+                $imageSrc = $this->embedImage($imageSrc);
+            }
             $content = '<img src="' . e($imageSrc) . '" style="' . self::CSS['img'] . '">' . $content;
         }
 
@@ -249,7 +330,7 @@ final class NationalGeographicBridge extends BridgeAbstract
         }
 
         try {
-            $html = getContents($uri);
+            $html = $this->fetchContents($uri);
         } catch (\HttpException $e) {
             $this->logger?->warning('National Geographic article fetch failed: ' . $e->getMessage());
             return null;
@@ -536,7 +617,7 @@ final class NationalGeographicBridge extends BridgeAbstract
             }
         }
 
-        return self::figure($imageSrc, $imageAlt, trim($caption . ' ' . $credit));
+        return $this->figure($imageSrc, $imageAlt, trim($caption . ' ' . $credit));
     }
 
     /**
@@ -615,7 +696,7 @@ final class NationalGeographicBridge extends BridgeAbstract
             $caption = is_array($captionData) === true ? self::stringValue($captionData['text'] ?? null) : '';
             $credit = is_array($captionData) === true ? self::stringValue($captionData['credit'] ?? null) : '';
 
-            $html .= self::figure($imageSrc, self::stringValue($img['altText'] ?? null), trim($caption . ' ' . $credit));
+            $html .= $this->figure($imageSrc, self::stringValue($img['altText'] ?? null), trim($caption . ' ' . $credit));
         }
 
         return $html;
@@ -656,8 +737,12 @@ final class NationalGeographicBridge extends BridgeAbstract
         return $html . '</figure>';
     }
 
-    private static function figure(string $src, string $alt, string $caption): string
+    private function figure(string $src, string $alt, string $caption): string
     {
+        if ($src !== '' && $this->shouldEmbedImages() === true) {
+            $src = $this->embedImage($src);
+        }
+
         $html = '<figure style="' . self::CSS['figure'] . '"><img src="' . e($src) . '" alt="' . e($alt) . '" style="' . self::CSS['img'] . '">';
         if ($caption !== '') {
             $html .= '<figcaption style="' . self::CSS['figcaption'] . '">' . e($caption) . '</figcaption>';

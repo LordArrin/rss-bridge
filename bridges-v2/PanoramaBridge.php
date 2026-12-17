@@ -8,6 +8,8 @@ use RSSBridge\BridgeAbstract;
 
 use function break_annoying_html_tags;
 use function e;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
 use function strip_invisible_unicode;
 use function urljoin;
 
@@ -20,7 +22,29 @@ final class PanoramaBridge extends BridgeAbstract
     public const CACHE_TIMEOUT = 3600;
 
     public const PARAMETERS = [
-        '' => [],
+        '' => [
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images server-side and embed them as data URIs, so readers need no direct access to panorama.pub media. Auto enables this whenever a proxy profile is selected',
+            ],
+        ],
     ];
 
     private const int REQUEST_DELAY_US = 800000;
@@ -28,6 +52,10 @@ final class PanoramaBridge extends BridgeAbstract
     private const string DATE_FORMAT = 'd-m-Y';
     private const int FETCH_DAYS_BACK = 1;
     private const string DEFAULT_AUTHOR = 'IA Panorama';
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
 
     public function collectData(): void
     {
@@ -79,9 +107,60 @@ final class PanoramaBridge extends BridgeAbstract
         }
     }
 
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
+    }
+
     private function fetchHtml(string $url): \Dom\HTMLDocument
     {
-        $html = getContents($url);
+        $html = $this->fetchContents($url);
         if ($html === '') {
             throw new \Exception(sprintf('Failed to fetch %s', $url));
         }
@@ -96,7 +175,7 @@ final class PanoramaBridge extends BridgeAbstract
 
         if ($cachedHtml === null) {
             try {
-                $htmlString = getContents($url);
+                $htmlString = $this->fetchContents($url);
                 if ($htmlString !== '') {
                     $this->saveCacheValue($cacheKey, $htmlString, $ttl);
                     $cachedHtml = $htmlString;
@@ -288,6 +367,15 @@ final class PanoramaBridge extends BridgeAbstract
                 $junk->remove();
             }
 
+            if ($this->shouldEmbedImages() === true) {
+                foreach ($contentElem->querySelectorAll('img[src]') as $img) {
+                    $src = $img->getAttribute('src') ?? '';
+                    if ($src !== '' && str_starts_with($src, 'data:') === false) {
+                        $img->setAttribute('src', $this->embedImage(urljoin(self::URI, $src)));
+                    }
+                }
+            }
+
             return break_annoying_html_tags($contentElem->innerHTML, true);
         }
 
@@ -310,6 +398,10 @@ final class PanoramaBridge extends BridgeAbstract
         $finalContent = '';
 
         if ($imageUrl !== '') {
+            if ($this->shouldEmbedImages() === true) {
+                $imageUrl = $this->embedImage($imageUrl);
+            }
+
             $finalContent .= sprintf(
                 '<figure><img src="%s" alt="%s" /></figure><br/>',
                 e($imageUrl),

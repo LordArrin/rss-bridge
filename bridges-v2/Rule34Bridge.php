@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use function e;
-use function media_embed_parse_size;
-use function media_embed_url_to_data_uri;
 
 final class Rule34Bridge extends GelbooruBase
 {
@@ -44,7 +42,7 @@ final class Rule34Bridge extends GelbooruBase
                     'Direct (no proxy)' => 'direct',
                     'Cloudflare WARP' => 'cf',
                 ],
-                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'defaultValue' => 'direct',
                 'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
             ],
             'embed_images' => [
@@ -77,9 +75,6 @@ final class Rule34Bridge extends GelbooruBase
         '' => [],
     ];
 
-    private const int EMBED_CACHE_TTL = 604800;
-    private const string EMBED_MAX_SIZE = '2m';
-    private const string DEFAULT_PROXY_PROFILE = 'direct';
     private const string CREDENTIALS_HINT = 'Set api_key and user_id in the [Rule34Bridge] section of /config/.bridges and restart the container. Get the values from your account options at https://api.rule34.xxx/';
 
     private string $apiKey = '';
@@ -102,22 +97,7 @@ final class Rule34Bridge extends GelbooruBase
             throwServerException('Rule34 API credentials are empty: ' . implode(', ', $missing) . '. ' . self::CREDENTIALS_HINT);
         }
 
-        $profile = $this->getProfile();
-        if ($profile === self::DEFAULT_PROXY_PROFILE) {
-            parent::collectData();
-            return;
-        }
-
-        $content = getProtectedContents($this->getFullURI(), $profile, ['cache_ttl' => self::CACHE_TIMEOUT]);
-        if ($content === '') {
-            throwServerException('Empty response from the imageboard API');
-        }
-
-        $this->processResponse($content);
-
-        if ($this->items === []) {
-            throwClientException('No posts found for the given criteria. Check your tags.');
-        }
+        parent::collectData();
     }
 
     public function getName(): string
@@ -193,18 +173,7 @@ final class Rule34Bridge extends GelbooruBase
             $imageUrl = $this->buildThumbnailURI($element);
         }
 
-        if ($imageUrl !== '' && $this->shouldEmbedImages() === true) {
-            $profile = $this->getProfile();
-            $imageUrl = media_embed_url_to_data_uri(
-                $imageUrl,
-                $this->cache,
-                self::EMBED_CACHE_TTL,
-                media_embed_parse_size(self::EMBED_MAX_SIZE),
-                $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
-                $this->logger,
-                2
-            );
-        }
+        $imageUrl = $this->maybeEmbedImage($imageUrl);
 
         $title = sprintf('Image %d', $postId);
         $meta = [];
@@ -246,24 +215,6 @@ final class Rule34Bridge extends GelbooruBase
         }
 
         return $item;
-    }
-
-    private function getProfile(): string
-    {
-        $profile = (string) $this->getInput('proxy');
-
-        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
-    }
-
-    private function shouldEmbedImages(): bool
-    {
-        $mode = (string) $this->getInput('embed_images');
-
-        return match ($mode) {
-            'on' => true,
-            'off' => false,
-            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
-        };
     }
 
     private function credential(string $name): string

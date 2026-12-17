@@ -16,12 +16,12 @@ final class KonachanBridge extends MoebooruBase
             'proxy' => [
                 'name' => 'Proxy profile',
                 'type' => 'list',
-                'defaultValue' => '',
+                'defaultValue' => 'direct',
                 'values' => [
-                    'No proxy' => '',
+                    'Direct (no proxy)' => 'direct',
                     'Cloudflare WARP' => 'cf',
                 ],
-                'title' => 'Route API requests and image downloads through a server-side profile. Configure PROXY_PROFILE_CF_PROXY_URL first; "No proxy" uses the built-in HTTP client',
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
             ],
         ],
     ];
@@ -39,12 +39,5 @@ final class KonachanBridge extends MoebooruBase
     protected static function getBaseCategory(): string
     {
         return 'konachan.com';
-    }
-
-    protected function getProxyProfile(): string
-    {
-        $profile = (string) $this->getInput('proxy');
-
-        return $profile === 'cf' ? $profile : '';
     }
 }

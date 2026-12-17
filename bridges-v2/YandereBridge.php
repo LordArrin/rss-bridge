@@ -11,6 +11,21 @@ final class YandereBridge extends MoebooruBase
     public const DESCRIPTION = 'Returns latest posts from yande.re';
     public const MAINTAINER = 'No maintainer';
 
+    public const PARAMETERS = [
+        '' => parent::PARAMETERS[''] + [
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'defaultValue' => 'direct',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+        ],
+    ];
+
     protected static function getBaseApiUrl(): string
     {
         return 'https://yande.re/post.json';

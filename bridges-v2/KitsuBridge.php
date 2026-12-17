@@ -6,6 +6,10 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
+
 final class KitsuBridge extends BridgeAbstract
 {
     public const NAME = 'Kitsu Episode Updates';
@@ -48,11 +52,36 @@ final class KitsuBridge extends BridgeAbstract
                 'title' => 'Specify the number of items in the resulting feed (max 20)',
                 'exampleValue' => 20,
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images server-side and embed them as data URIs, so readers need no direct access to kitsu.app media. Auto enables this whenever a proxy profile is selected',
+            ],
         ],
     ];
 
     private const int MAX_PAGE_SIZE = 20;
     private const int DEFAULT_PAGE_SIZE = 20;
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
 
     private const array CSS = [
         'image' => 'display: block; max-width: 500px; height: auto; margin: 10px 0;',
@@ -63,7 +92,7 @@ final class KitsuBridge extends BridgeAbstract
         $pageSize = $this->getPageSize();
         $urlApi = $this->buildApiUrl($pageSize);
 
-        $feedContent = json_decode((string) getContents($urlApi), true);
+        $feedContent = json_decode($this->fetchContents($urlApi), true);
 
         if (is_array($feedContent) === false || isset($feedContent['data']) === false || is_array($feedContent['data']) === false) {
             throwServerException('Invalid API response');
@@ -83,6 +112,57 @@ final class KitsuBridge extends BridgeAbstract
         }
 
         usort($this->items, fn(array $a, array $b): int => ($b['timestamp'] ?? 0) <=> ($a['timestamp'] ?? 0));
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     private function getPageSize(): int
@@ -154,7 +234,7 @@ final class KitsuBridge extends BridgeAbstract
         }
 
         $urlApiAnime = self::URI . '/api/edge/anime?' . http_build_query($params);
-        $animeList = json_decode((string) getContents($urlApiAnime), true);
+        $animeList = json_decode($this->fetchContents($urlApiAnime), true);
 
         if (is_array($animeList) === false || isset($animeList['meta']['count']) === false) {
             throwClientException('Invalid API response');
@@ -231,6 +311,9 @@ final class KitsuBridge extends BridgeAbstract
         if (is_array($thumbnail) === true && isset($thumbnail['original']) === true) {
             $thumbnailUrl = (string)$thumbnail['original'];
             if ($thumbnailUrl !== '') {
+                if ($this->shouldEmbedImages() === true) {
+                    $thumbnailUrl = $this->embedImage($thumbnailUrl);
+                }
                 $content .= '<img src="' . e($thumbnailUrl) . '" style="' . self::CSS['image'] . '" />';
             }
         }

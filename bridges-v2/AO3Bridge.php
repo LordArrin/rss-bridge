@@ -60,6 +60,18 @@ final class AO3Bridge extends BridgeAbstract
                 'exampleValue' => '18181853',
             ],
         ],
+        'global' => [
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+        ],
     ];
 
     // AO3 asked us to identify as a bot rather than imitate a browser (RSS-Bridge#3188)
@@ -77,6 +89,9 @@ final class AO3Bridge extends BridgeAbstract
         'Priority:',
     ];
 
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+
     private ?string $title = null;
 
     public function collectData(): void
@@ -87,6 +102,30 @@ final class AO3Bridge extends BridgeAbstract
         } elseif ($queriedContext === 'Work') {
             $this->collectWork($this->getURI());
         }
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     /**
@@ -120,7 +159,7 @@ final class AO3Bridge extends BridgeAbstract
         $lastException = null;
         foreach ($urlsToTry as $tryUrl) {
             try {
-                $response = getContents($tryUrl, $headers);
+                $response = $this->fetchContents($tryUrl, $headers);
                 if ($response !== '') {
                     return $response;
                 }

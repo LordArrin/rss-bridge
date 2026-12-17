@@ -9,6 +9,8 @@ use RSSBridge\BridgeAbstract;
 use function break_annoying_html_tags;
 use function e;
 use function html_find_seo_metadata;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
 use function strip_invisible_unicode;
 use function urljoin;
 
@@ -29,6 +31,9 @@ final class GoodreadsBridge extends BridgeAbstract
     private const int DESCRIPTION_CACHE_TTL = 604800;
     private const string APCU_KEY_PREFIX = 'GoodreadsBridge_';
     private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
 
     public const PARAMETERS = [
         'Books by Author' => [
@@ -65,6 +70,17 @@ final class GoodreadsBridge extends BridgeAbstract
                 ],
                 'defaultValue' => self::DEFAULT_PROXY_PROFILE,
                 'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download cover images server-side and embed them as data URIs, so readers need no direct access to the cover hosts. Auto enables this whenever a proxy profile is selected',
             ],
         ],
     ];
@@ -154,6 +170,9 @@ final class GoodreadsBridge extends BridgeAbstract
             $authorName = ($authorNameNode !== null) ? trim($authorNameNode->textContent ?? '') : '';
 
             $coverSrc = $this->coverUrl($row);
+            if ($coverSrc !== '' && $this->shouldEmbedImages() === true) {
+                $coverSrc = $this->embedImage($coverSrc);
+            }
 
             $content = '';
             if ($coverSrc !== '') {
@@ -194,6 +213,33 @@ final class GoodreadsBridge extends BridgeAbstract
         return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
     }
 
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
     private function fetchHtml(string $url, int $cacheTtl = self::CACHE_TIMEOUT): string
     {
         $profile = $this->getProfile();
@@ -201,7 +247,10 @@ final class GoodreadsBridge extends BridgeAbstract
             return getContents($url);
         }
 
-        return getProtectedContents($url, $profile, ['cache_ttl' => $cacheTtl]);
+        return getProtectedContents($url, $profile, [
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     private function coverUrl(\Dom\Element $row): string

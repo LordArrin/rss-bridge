@@ -6,6 +6,10 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
+use function urljoin;
+
 final class TheBellBridge extends BridgeAbstract
 {
     public const NAME = 'The Bell';
@@ -17,6 +21,10 @@ final class TheBellBridge extends BridgeAbstract
     private const string API_URL = 'https://thebell.io/api/v2/graphql';
     private const int TIMESTAMP_DIVISOR = 1000;
     private const string STORAGE_PATH = '/storage_v';
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
 
     public const PARAMETERS = [[
         'category' => [
@@ -40,6 +48,27 @@ final class TheBellBridge extends BridgeAbstract
         ],
         'limit' => self::LIMIT + [
             'defaultValue' => 20,
+        ],
+        'proxy' => [
+            'name' => 'Proxy profile',
+            'type' => 'list',
+            'values' => [
+                'Direct (no proxy)' => 'direct',
+                'Cloudflare WARP' => 'cf',
+            ],
+            'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+            'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+        ],
+        'embed_images' => [
+            'name' => 'Embed images',
+            'type' => 'list',
+            'values' => [
+                'Auto (follow proxy)' => 'auto',
+                'Always embed' => 'on',
+                'Never embed' => 'off',
+            ],
+            'defaultValue' => 'auto',
+            'title' => 'Download images server-side and embed them as data URIs, so readers need no direct access to thebell.io media. Auto enables this whenever a proxy profile is selected',
         ],
     ]];
 
@@ -112,19 +141,7 @@ GQL;
             $variables['category'] = $category;
         }
 
-        $opts = [
-            CURLOPT_CUSTOMREQUEST => 'POST',
-            CURLOPT_POSTFIELDS => json_encode([
-                'query' => $query,
-                'variables' => $variables,
-            ]),
-        ];
-
-        $response = getContents(
-            self::API_URL,
-            ['Content-Type: application/json'],
-            $opts
-        );
+        $response = $this->fetchGraphql($query, $variables);
 
         $data = json_decode($response, true);
         if (is_array($data) === false) {
@@ -166,6 +183,7 @@ GQL;
             }
 
             $processedContent = $this->processContent($content);
+            $processedContent = $this->embedContentImages($processedContent);
 
             $this->items[] = [
                 'uid' => (string)$id,
@@ -197,6 +215,94 @@ GQL;
         }
 
         return null;
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $variables
+     */
+    private function fetchGraphql(string $query, array $variables): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents(
+                self::API_URL,
+                ['Content-Type: application/json'],
+                [
+                    CURLOPT_CUSTOMREQUEST => 'POST',
+                    CURLOPT_POSTFIELDS => json_encode([
+                        'query' => $query,
+                        'variables' => $variables,
+                    ]),
+                ]
+            );
+        }
+
+        $url = self::API_URL . '?query=' . rawurlencode($query) . '&variables=' . rawurlencode((string) json_encode($variables));
+
+        return getProtectedContents($url, $profile, [
+            'headers' => ['Content-Type: application/json', 'X-Apollo-Operation-Name: GetLatestArticles'],
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => self::CACHE_TIMEOUT,
+        ]);
+    }
+
+    private function embedContentImages(string $html): string
+    {
+        if ($html === '' || $this->shouldEmbedImages() === false) {
+            return $html;
+        }
+
+        try {
+            $dom = parseHtmlDocument($html);
+        } catch (\Throwable $e) {
+            $this->logger?->warning('thebell: could not parse content for image embedding: ' . $e->getMessage());
+            return $html;
+        }
+
+        foreach ($dom->querySelectorAll('img[src]') as $img) {
+            $src = $img->getAttribute('src') ?? '';
+            if ($src === '' || str_starts_with($src, 'data:') === true) {
+                continue;
+            }
+            $img->setAttribute('src', $this->embedImage(urljoin(self::URI, $src)));
+        }
+
+        $body = $dom->querySelector('body');
+        return $body->innerHTML ?? $html;
     }
 
     /**
