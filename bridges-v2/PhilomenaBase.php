@@ -7,6 +7,8 @@ namespace RSSBridge\Bridges;
 use RSSBridge\BridgeAbstract;
 
 use function e;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
 
 abstract class PhilomenaBase extends BridgeAbstract
 {
@@ -64,9 +66,35 @@ abstract class PhilomenaBase extends BridgeAbstract
                 'type' => 'checkbox',
                 'required' => false,
                 'defaultValue' => true
-            ]
+            ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download images and embed them as data URIs, so readers need no direct access to the site. Auto enables this whenever a proxy profile is selected',
+            ],
         ]
     ];
+
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
 
     /**
      * @return array<string, int|string>
@@ -224,7 +252,7 @@ abstract class PhilomenaBase extends BridgeAbstract
         $apiUrl = $this->buildApiUrl($q, (int) $f, $sf, $sd, $limit);
 
         try {
-            $jsonString = getContents($apiUrl);
+            $jsonString = $this->fetchContents($apiUrl);
             $json = json_decode($jsonString, false, 512, JSON_THROW_ON_ERROR);
         } catch (\JsonException $e) {
             throwServerException('Failed to parse API response: ' . $e->getMessage());
@@ -268,6 +296,66 @@ abstract class PhilomenaBase extends BridgeAbstract
                 'content' => $this->buildPostHtml($post, $postUri, $postId, $hideTags),
             ];
         }
+    }
+
+    protected function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    protected function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    protected function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    protected function maybeEmbedImage(string $url): string
+    {
+        if ($url !== '' && $this->shouldEmbedImages() === true) {
+            return $this->embedImage($url);
+        }
+
+        return $url;
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    protected function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     private function buildApiUrl(string $query, int $filter, string $sf, string $sd, int $limit): string
@@ -326,6 +414,7 @@ abstract class PhilomenaBase extends BridgeAbstract
                 e($mediaUrl)
             );
         } elseif ($thumbUrl !== '') {
+            $thumbUrl = $this->maybeEmbedImage($thumbUrl);
             $html .= sprintf(
                 '<p><a href="%s"><img src="%s" alt="Image %d"></a></p>',
                 $postUri,

@@ -6,6 +6,10 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
+use function urljoin;
+
 final class DagensNyheterDirektBridge extends BridgeAbstract
 {
     public const NAME = 'Dagens Nyheter Direkt';
@@ -14,13 +18,39 @@ final class DagensNyheterDirektBridge extends BridgeAbstract
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
+
     public const PARAMETERS = [[
         'limit' => [
             'name' => 'Limit',
             'type' => 'number',
             'defaultValue' => 20,
             'title' => 'Number of articles to fetch'
-        ]
+        ],
+        'proxy' => [
+            'name' => 'Proxy profile',
+            'type' => 'list',
+            'values' => [
+                'Direct (no proxy)' => 'direct',
+                'Cloudflare WARP' => 'cf',
+            ],
+            'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+            'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+        ],
+        'embed_images' => [
+            'name' => 'Embed images',
+            'type' => 'list',
+            'values' => [
+                'Auto (follow proxy)' => 'auto',
+                'Always embed' => 'on',
+                'Never embed' => 'off',
+            ],
+            'defaultValue' => 'auto',
+            'title' => 'Download images server-side and embed them as data URIs, so readers need no direct access to dn.se media. Auto enables this whenever a proxy profile is selected',
+        ],
     ]];
 
     public function getIcon(): string
@@ -38,7 +68,7 @@ final class DagensNyheterDirektBridge extends BridgeAbstract
         $baseUrl = parse_url(self::URI, PHP_URL_SCHEME) . '://' . parse_url(self::URI, PHP_URL_HOST);
         $newsUrl = $baseUrl . '/ajax/direkt/';
 
-        $html = getContents($newsUrl);
+        $html = $this->fetchContents($newsUrl);
         if ($html === '') {
             throwServerException('Could not fetch: ' . $newsUrl);
         }
@@ -85,6 +115,16 @@ final class DagensNyheterDirektBridge extends BridgeAbstract
                 $figcaption = $figure->querySelector('figcaption');
 
                 if ($img !== null) {
+                    $src = $this->realImageSrc($img);
+                    if ($src !== '') {
+                        $src = urljoin($baseUrl, $src);
+                        if ($this->shouldEmbedImages() === true) {
+                            $src = $this->embedImage($src);
+                        }
+                        $img->setAttribute('src', $src);
+                        $img->removeAttribute('srcset');
+                        $img->removeAttribute('sizes');
+                    }
                     $articleHtml .= $dom->saveHtml($img);
                 }
                 if ($figcaption !== null) {
@@ -115,6 +155,113 @@ final class DagensNyheterDirektBridge extends BridgeAbstract
                 'content' => trim($articleHtml),
             ];
         }
+    }
+
+    private function realImageSrc(\Dom\Element $img): string
+    {
+        $dataSrc = trim($img->getAttribute('data-src') ?? '');
+        if ($dataSrc !== '' && str_starts_with($dataSrc, 'data:') === false) {
+            return $dataSrc;
+        }
+
+        $srcset = trim($img->getAttribute('data-srcset') ?? '');
+        if ($srcset === '') {
+            $srcset = trim($img->getAttribute('srcset') ?? '');
+        }
+        if ($srcset !== '') {
+            $url = $this->srcsetUrl($srcset);
+            if ($url !== '') {
+                return $url;
+            }
+        }
+
+        $src = trim($img->getAttribute('src') ?? '');
+        if ($src !== '' && str_starts_with($src, 'data:') === false) {
+            return $src;
+        }
+
+        return '';
+    }
+
+    private function srcsetUrl(string $srcset): string
+    {
+        $best = '';
+        $bestWidth = -1;
+
+        foreach (explode(',', $srcset) as $candidate) {
+            $parts = preg_split('/\s+/', trim($candidate));
+            if ($parts === false || $parts === []) {
+                continue;
+            }
+
+            $url = $parts[0];
+            if ($url === '' || str_starts_with($url, 'data:') === true) {
+                continue;
+            }
+
+            $width = 0;
+            if (isset($parts[1]) === true && str_ends_with($parts[1], 'w') === true) {
+                $width = (int) rtrim($parts[1], 'w');
+            }
+
+            if ($width >= $bestWidth) {
+                $bestWidth = $width;
+                $best = $url;
+            }
+        }
+
+        return $best;
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     private function resolveRelativeUrls(?\Dom\Element $container, string $baseUrl): void

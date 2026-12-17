@@ -27,7 +27,30 @@ final class PinterestBridge extends FeedExpander
                 'exampleValue' => 'bathroom-remodels',
                 'required' => true
             ]
-        ]
+        ],
+        'global' => [
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+            'embed_images' => [
+                'name' => 'Embed images',
+                'type' => 'list',
+                'values' => [
+                    'Auto (follow proxy)' => 'auto',
+                    'Always embed' => 'on',
+                    'Never embed' => 'off',
+                ],
+                'defaultValue' => 'auto',
+                'title' => 'Download board images server-side and embed them as data URIs, so readers need no direct access to i.pinimg.com. Auto enables this whenever a proxy profile is selected',
+            ],
+        ],
     ];
 
     public function getIcon(): string
@@ -124,6 +147,11 @@ final class PinterestBridge extends FeedExpander
             $img->removeAttribute('height');
             $img->removeAttribute('align');
             $img->setAttribute('style', $imgStyle);
+
+            $src = $img->getAttribute('src') ?? '';
+            if ($src !== '' && str_starts_with($src, 'data:') === false) {
+                $img->setAttribute('src', $this->maybeEmbedImage($src));
+            }
 
             $parent = $img->parentElement;
             if ($parent instanceof \Dom\Element === true && $parent->localName === 'a') {

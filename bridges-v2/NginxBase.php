@@ -30,12 +30,24 @@ abstract class NginxBase extends BridgeAbstract
                 'type' => 'number',
                 'defaultValue' => 5,
             ],
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
         ],
     ];
 
     private const int LIMIT_DEFAULT = 5;
     private const int LIMIT_MIN = 1;
     private const int LIMIT_MAX = 20;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int PROXY_TIMEOUT_MS = 120000;
 
     private const array CSS = [
         'wrapper' => 'font-size:14px; line-height:1.6; word-wrap:break-word;',
@@ -94,9 +106,33 @@ abstract class NginxBase extends BridgeAbstract
         }
     }
 
+    protected function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    protected function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
+    }
+
     private function collectChanges(): void
     {
-        $content = getContents($this->getChangesUrl());
+        $content = $this->fetchContents($this->getChangesUrl());
         if ($content === '') {
             throwServerException('Failed to load CHANGES');
         }
@@ -249,7 +285,7 @@ abstract class NginxBase extends BridgeAbstract
     private function collectNews(): void
     {
         $newsUrl = $this->getNewsUrl();
-        $html = getContents($newsUrl);
+        $html = $this->fetchContents($newsUrl);
         if ($html === '') {
             throwServerException('Failed to load news page');
         }

@@ -23,8 +23,21 @@ final class PlaySrfBridge extends BridgeAbstract
                 'exampleValue' => 'https://www.srf.ch/play/tv/sendung/arena?id=09784065-687b-4b60-bd23-9ed0d2d43cdc'
             ],
             'limit' => self::LIMIT,
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
         ]
     ];
+
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
 
     private string $title = '';
 
@@ -46,9 +59,9 @@ final class PlaySrfBridge extends BridgeAbstract
         $limit = is_numeric($limitInput) === true ? (int) $limitInput : null;
 
         $apiUrl = 'https://www.' . $region . '.ch/play/v3/api/' . $region . '/production/videos-by-show-id?showId=' . $showId;
-        $raw = getContents($apiUrl);
+        $raw = $this->fetchContents($apiUrl);
 
-        if (is_string($raw) === false || $raw === '') {
+        if ($raw === '') {
             throwServerException('Empty response from SRF API');
         }
 
@@ -105,6 +118,30 @@ final class PlaySrfBridge extends BridgeAbstract
 
             $this->items[] = $item;
         }
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    private function fetchContents(string $url, array $headers = [], int $cacheTtl = self::CACHE_TIMEOUT): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     public function getName(): string
