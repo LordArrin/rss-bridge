@@ -15,7 +15,7 @@ final class YouTubeCommunityTabBridge extends BridgeAbstract
 {
     public const NAME = 'YouTube Posts Tab';
     public const URI = 'https://www.youtube.com';
-    public const DESCRIPTION = 'Returns posts from a channel\'s posts tab';
+    public const DESCRIPTION = "Returns posts from a channel's posts tab";
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 

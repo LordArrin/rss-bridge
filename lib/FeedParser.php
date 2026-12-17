@@ -124,10 +124,7 @@ final class FeedParser
             foreach (get_html_translation_table(HTML_ENTITIES, ENT_QUOTES | ENT_HTML5, 'UTF-8') as $char => $entity) {
                 $replacement = '';
                 foreach (mb_str_split($char, 1, 'UTF-8') as $ch) {
-                    $code = mb_ord($ch, 'UTF-8');
-                    if ($code !== false) {
-                        $replacement .= '&#' . $code . ';';
-                    }
+                    $replacement .= '&#' . mb_ord($ch, 'UTF-8') . ';';
                 }
                 $entityMap[$entity] = $replacement;
             }

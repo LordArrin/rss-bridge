@@ -13,7 +13,7 @@ final class HytaleBridge extends BridgeAbstract
 {
     public const NAME = 'Hytale';
     public const URI = 'https://hytale.com/news';
-    public const DESCRIPTION = 'All blog posts from Hytale\'s news blog';
+    public const DESCRIPTION = "All blog posts from Hytale's news blog";
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 

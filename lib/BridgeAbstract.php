@@ -318,7 +318,8 @@ abstract class BridgeAbstract
         if ($this->queriedContext === null) {
             return null;
         }
-        return $this->inputs[$this->queriedContext][$input]['value'] ?? null;
+        $entry = $this->inputs[$this->queriedContext][$input] ?? null;
+        return $entry === null ? null : $entry['value'];
     }
 
     public function getKey(string $input): ?string

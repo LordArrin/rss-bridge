@@ -78,7 +78,7 @@ final class FLZBridge extends BridgeAbstract
                 'name' => 'Individual Locations',
                 'type' => 'text',
                 'required' => false,
-                'title' => 'Comma-separated if you don\'t want the entire district',
+                'title' => "Comma-separated if you don't want the entire district",
                 'exampleValue' => 'Insingen, Sugenheim',
             ],
             'filter_ads' => [
@@ -546,7 +546,7 @@ final class FLZBridge extends BridgeAbstract
             return $this->buildContent($image, $body);
         }
 
-        $reason = $this->loginProblem !== '' ? $this->loginProblem : 'Login is active, but flz.de still doesn\'t deliver the article freely (subscription expired or article not included in subscription).';
+        $reason = $this->loginProblem !== '' ? $this->loginProblem : "Login is active, but flz.de still doesn't deliver the article freely (subscription expired or article not included in subscription).";
 
         return $this->buildNotice('FLZ+ article as teaser only: ' . $reason) . $this->buildContent($image, $body);
     }

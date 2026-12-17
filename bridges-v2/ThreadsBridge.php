@@ -10,7 +10,7 @@ final class ThreadsBridge extends BridgeAbstract
 {
     public const NAME = 'Threads';
     public const URI = 'https://www.threads.com/';
-    public const DESCRIPTION = 'Say more with Threads — Instagram\'s new text app.';
+    public const DESCRIPTION = "Say more with Threads — Instagram's new text app.";
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 

@@ -43,7 +43,7 @@ final class FFXIVLodestoneNewsBridge extends BridgeAbstract
                     'Maintenance' => 'maintenance',
                     'Updates' => 'updates',
                     'Status' => 'status',
-                    'Developers\' Blog' => 'developers',
+                    "Developers' Blog" => 'developers',
                 ],
                 'title' => 'Choose article category',
                 'defaultValue' => 'feed',

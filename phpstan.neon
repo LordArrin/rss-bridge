@@ -57,6 +57,8 @@ parameters:
     # PHPDoc-derived types are uncertain: redundant instanceof/null guards tolerated.
     treatPhpDocTypesAsCertain: false
 
+    ignoreErrors: []
+
 rules:
     - RSSBridge\PHPStan\Rules\ForbidOldDomApiRule
     - RSSBridge\PHPStan\Rules\DomTagNameComparisonRule

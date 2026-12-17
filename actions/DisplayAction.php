@@ -7,7 +7,6 @@ namespace RSSBridge\Actions;
 use RSSBridge\BridgeAbstract;
 use RSSBridge\BridgeFactory;
 use RSSBridge\Caches\CacheInterface;
-use RSSBridge\FeedItem;
 use RSSBridge\Formats\FormatFactory;
 use RSSBridge\Formats\FormatInterface;
 use RSSBridge\Http\FeedDeadline;
@@ -252,16 +251,8 @@ final class DisplayAction implements ActionInterface
                 $dataGenerated = time();
 
                 if ($ttl > 0) {
-                    $normalizedItems = [];
-                    foreach ($items as $item) {
-                        if ($item instanceof FeedItem) {
-                            $normalizedItems[] = $item->toArray();
-                        } elseif (is_array($item) === true) {
-                            $normalizedItems[] = $item;
-                        }
-                    }
                     $this->cache->set($dataKey, [
-                        'items' => $normalizedItems,
+                        'items' => $items,
                         'feed' => $feed,
                         'generated' => $dataGenerated,
                     ], $ttl);
@@ -354,7 +345,7 @@ final class DisplayAction implements ActionInterface
      * same cached payload, which keeps the ETag stable and enables 304
      * responses. Without any anchor at all it falls back to now.
      *
-     * @param list<FeedItem|array<string, mixed>> $items
+     * @param list<array<string, mixed>> $items
      * @param array<string, mixed> $feed
      */
     private function renderFeed(FormatInterface $formatObj, array $items, array $feed, int $dataGenerated = 0): Response
@@ -574,7 +565,7 @@ final class DisplayAction implements ActionInterface
                 implode(', @', $maintainers),
             ),
             'labels' => 'Bridge-Broken',
-            'assignee' => $maintainers[0] ?? 'unknown',
+            'assignee' => $maintainers[0],
         ];
 
         return 'https://github.com/LordArrin/rss-bridge/issues/new?' . http_build_query($query);

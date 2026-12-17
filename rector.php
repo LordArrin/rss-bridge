@@ -8,7 +8,7 @@ use Rector\CodeQuality\Rector\Identical\SimplifyBoolIdenticalTrueRector;
 use Rector\CodeQuality\Rector\If_\ExplicitNullableObjectInstanceRector;
 use Rector\CodeQuality\Rector\If_\SimplifyIfReturnBoolRector;
 use Rector\CodingStyle\Rector\FuncCall\FunctionFirstClassCallableRector;
-use Rector\CodingStyle\Rector\FuncCall\StrictArraySearchRector;
+use Rector\CodingStyle\Rector\String_\UseClassKeywordForClassNameResolutionRector;
 use Rector\Config\RectorConfig;
 use Rector\DeadCode\Rector\Assign\RemoveUnusedVariableAssignRector;
 use Rector\DeadCode\Rector\BinaryOp\RemoveRedundantTypeCheckRector;
@@ -121,6 +121,9 @@ return RectorConfig::configure()
             StringClassNameToClassConstantRector::class => [
                 __DIR__ . '/rules',
             ],
+            UseClassKeywordForClassNameResolutionRector::class => [
+                __DIR__ . '/rules',
+            ],
             FunctionFirstClassCallableRector::class => [
                 __DIR__ . '/bridges-v2/WirecutterDealsBridge.php',
             ],
@@ -139,11 +142,11 @@ return RectorConfig::configure()
     ->withPreparedSets(
         deadCode: true,
         codeQuality: true,
+        codingStyle: true,
         typeDeclarations: true,
         typeDeclarationDocblocks: true,
         privatization: true,
+        phpunitCodeQuality: true,
     )
-    ->withRules([
-        StrictArraySearchRector::class,
-    ])
+    ->withComposerBased()
     ->withImportNames(importNames: false, importDocBlockNames: false, importShortClasses: false, removeUnusedImports: true);

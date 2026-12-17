@@ -46,7 +46,7 @@ final class IpResolver
         '240.0.0.0/4',
         '::/128',
         '::1/128',
-        '::ffff:0:0/104',
+        '64:ff9b:1::/48',
         'fc00::/7',
         'fe80::/10',
         'ff00::/8',
@@ -105,6 +105,20 @@ final class IpResolver
         $this->allowedCidrs = array_values(array_unique($mergedAllowed));
     }
 
+    private static ?IpResolver $environmentResolver = null;
+
+    public static function fromEnvironment(): IpResolver
+    {
+        if (self::$environmentResolver instanceof IpResolver === false) {
+            $blocked = getenv('HTTP_BLOCKED_IP_RANGES');
+            $blocked = $blocked !== false && $blocked !== '' ? $blocked : null;
+            $allowed = getenv('HTTP_ALLOWED_IP_RANGES');
+            $allowed = $allowed !== false && $allowed !== '' ? $allowed : null;
+            self::$environmentResolver = new IpResolver($blocked, $allowed);
+        }
+        return self::$environmentResolver;
+    }
+
     private static function normalizeToCidr(string $input): string
     {
         if ($input === '') {
@@ -145,16 +159,24 @@ final class IpResolver
             }
         }
 
-        $ips = gethostbynamel($host);
-        $ips = is_array($ips) === true ? $ips : [];
-
-        $aaaaRecords = @dns_get_record($host, DNS_AAAA);
-        if (is_array($aaaaRecords) === false) {
-            $aaaaRecords = [];
+        $ips = [];
+        $records = @dns_get_record($host, DNS_A | DNS_AAAA);
+        if (is_array($records) === true) {
+            foreach ($records as $record) {
+                $ip = $record['ip'] ?? ($record['ipv6'] ?? null);
+                if (is_string($ip) === true && filter_var($ip, FILTER_VALIDATE_IP) !== false) {
+                    $ips[] = $ip;
+                }
+            }
         }
-        foreach ($aaaaRecords as $record) {
-            if (isset($record['ipv6']) === true && filter_var($record['ipv6'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
-                $ips[] = $record['ipv6'];
+
+        $hasV4 = array_any($ips, static fn(string $ip): bool => filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false);
+        if ($hasV4 === false) {
+            $legacy = gethostbynamel($host);
+            if (is_array($legacy) === true) {
+                foreach ($legacy as $ip) {
+                    $ips[] = $ip;
+                }
             }
         }
 
@@ -223,8 +245,7 @@ final class IpResolver
         }
         $bits = $bitsStr === null ? strlen($blockBin) * 8 : (int)$bitsStr;
 
-        $ipBin = self::unwrapV4Mapped($ipBin);
-        $blockBin = self::unwrapV4Mapped($blockBin);
+        $ipBin = self::unwrapEmbeddedV4($ipBin);
 
         if (strlen($ipBin) !== strlen($blockBin)) {
             return false;
@@ -246,11 +267,19 @@ final class IpResolver
     }
 
     /**
-     * Unwraps IPv4-mapped IPv6 addresses to their IPv4 representation.
+     * Unwraps IPv4-embedded IPv6 (mapped, compatible, NAT64) to IPv4.
      */
-    private static function unwrapV4Mapped(string $bin): string
+    private static function unwrapEmbeddedV4(string $bin): string
     {
-        if (strlen($bin) === 16 && substr($bin, 0, 10) === str_repeat("\x00", 10) && substr($bin, 10, 2) === "\xff\xff") {
+        if (strlen($bin) !== 16) {
+            return $bin;
+        }
+        $prefix = substr($bin, 0, 12);
+        if (
+            $prefix === str_repeat("\x00", 10) . "\xff\xff"
+            || $prefix === str_repeat("\x00", 12)
+            || $prefix === "\x00\x64\xff\x9b" . str_repeat("\x00", 8)
+        ) {
             return substr($bin, 12);
         }
         return $bin;
@@ -387,21 +416,12 @@ final class CurlHttpClient implements HttpClient
         return $explicit === '' || $explicit === 'none';
     }
 
-    private static ?IpResolver $ipResolver = null;
-
     /**
      * Gets or creates the singleton IpResolver instance.
      */
     private static function ipResolver(): IpResolver
     {
-        if (self::$ipResolver instanceof IpResolver === false) {
-            $blocked = getenv('HTTP_BLOCKED_IP_RANGES');
-            $blocked = $blocked !== false && $blocked !== '' ? $blocked : null;
-            $allowed = getenv('HTTP_ALLOWED_IP_RANGES');
-            $allowed = $allowed !== false && $allowed !== '' ? $allowed : null;
-            self::$ipResolver = new IpResolver($blocked, $allowed);
-        }
-        return self::$ipResolver;
+        return IpResolver::fromEnvironment();
     }
 
     /**

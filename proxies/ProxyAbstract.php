@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RSSBridge\Proxies;
 
 use RSSBridge\Caches\CacheInterface;
+use RSSBridge\Http\IpResolver;
 use RSSBridge\Logger\Logger;
 
 /**
@@ -307,6 +308,32 @@ abstract class ProxyAbstract implements ProxyInterface
         }
 
         return $merged;
+    }
+
+    protected function isPrivateUrl(string $url): bool
+    {
+        $parsed = parse_url($url);
+        if (is_array($parsed) === false || isset($parsed['host']) === false) {
+            return true;
+        }
+        $host = strtolower($parsed['host']);
+        if ($host === '') {
+            return true;
+        }
+        if ($host === 'localhost' || str_ends_with($host, '.localhost') === true || str_ends_with($host, '.local') === true) {
+            return true;
+        }
+        if (str_starts_with($host, '[') === true && str_ends_with($host, ']') === true) {
+            $host = substr($host, 1, -1);
+        }
+
+        $resolver = IpResolver::fromEnvironment();
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return $resolver->isBlocked($host);
+        }
+
+        $ips = $resolver->resolve($host);
+        return array_any($ips, fn(string $ip): bool => $resolver->isBlocked($ip) === true);
     }
 
     /**

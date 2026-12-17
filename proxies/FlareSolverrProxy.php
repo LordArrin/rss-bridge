@@ -670,44 +670,6 @@ final class FlareSolverrProxy extends ProxyAbstract
         }
     }
 
-    private function isPrivateUrl(string $url): bool
-    {
-        $parsed = parse_url($url);
-        if (is_array($parsed) === false || isset($parsed['host']) === false) {
-            return true;
-        }
-        $host = $parsed['host'];
-        if ($host === '') {
-            return true;
-        }
-
-        $lower = strtolower($host);
-        if ($lower === 'localhost' || str_ends_with($lower, '.localhost') === true || str_ends_with($lower, '.local') === true) {
-            return true;
-        }
-
-        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
-            return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
-        }
-
-        $records = @dns_get_record($host, DNS_A | DNS_AAAA);
-        if (is_array($records) === false || $records === []) {
-            return false;
-        }
-
-        foreach ($records as $record) {
-            $ip = $record['ip'] ?? ($record['ipv6'] ?? null);
-            if (is_string($ip) === false || $ip === '') {
-                continue;
-            }
-            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     /**
      * @return list<array<string, mixed>>
      */

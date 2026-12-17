@@ -20,7 +20,7 @@ final class AsahiShimbunAJWBridge extends BridgeAbstract
                 'type' => 'list',
                 'name' => 'Section',
                 'values' => [
-                    'What\'s New' => 'new',
+                    "What's New" => 'new',
                     'National Report' => 'national_report',
                     'Politics' => 'politics',
                     'Business' => 'business',

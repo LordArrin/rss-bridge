@@ -25,7 +25,7 @@ final class FimfictionBridge extends BridgeAbstract
     private const int IMAGE_CACHE_TTL = 604800;
     private const int IMAGE_MAX_SIZE = 8388608;
     private const string CAMO_HOST = 'camo.fimfiction.net';
-    private const string DEFAULT_PROXY = 'flaresolverr';
+    private const string DEFAULT_PROXY = 'trawl';
     private const string COOKIE_DOMAIN = 'www.fimfiction.net';
 
     private const array JUNK_TAGS = ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select'];
@@ -48,7 +48,7 @@ final class FimfictionBridge extends BridgeAbstract
                 'type' => 'text',
                 'required' => true,
                 'pattern' => '\d+',
-                'exampleValue' => '582300',
+                'exampleValue' => '550684',
             ],
             'full_content' => [
                 'name' => 'Fetch full chapters',

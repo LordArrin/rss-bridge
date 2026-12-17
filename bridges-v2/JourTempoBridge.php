@@ -20,7 +20,7 @@ final class JourTempoBridge extends BridgeAbstract
     private const string PAGE_PP = 'https://jourtempo.fr/couleurs/jours-pp1-pp2/';
     private const string TIMEZONE = 'Europe/Paris';
     private const string DAY_PATTERN = 'EEEE d MMMM yyyy';
-    private const string UPDATED_PATTERN = 'd MMMM yyyy \'à\' H\' h \'mm';
+    private const string UPDATED_PATTERN = "d MMMM yyyy 'à' H' h 'mm";
 
     public const PARAMETERS = [
         '' => [
@@ -56,7 +56,7 @@ final class JourTempoBridge extends BridgeAbstract
             $updated = $this->formatTimestamp($collectedAt, self::UPDATED_PATTERN);
         }
 
-        foreach (['aujourdhui' => 'Aujourd\'hui', 'demain' => 'Demain'] as $key => $label) {
+        foreach (['aujourdhui' => "Aujourd'hui", 'demain' => 'Demain'] as $key => $label) {
             $day = $data[$key] ?? null;
             if (is_array($day) === false) {
                 continue;

@@ -18,7 +18,7 @@ final class WikipediaBridge extends BridgeAbstract
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 10800;
 
-    private const string CONTEXT_TFA = 'Today\'s featured article';
+    private const string CONTEXT_TFA = "Today's featured article";
     private const string CONTEXT_DYK = 'Did you know…';
     private const string CONTEXT_ITD = 'In this day';
 
@@ -124,7 +124,7 @@ final class WikipediaBridge extends BridgeAbstract
         $label = match ($this->subject()) {
             'dyk' => 'Did you know?',
             'itd' => 'In this day',
-            default => 'Today\'s featured article',
+            default => "Today's featured article",
         };
 
         return $label . ' — ' . $this->language() . '.wikipedia.org';
