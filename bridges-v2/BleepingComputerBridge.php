@@ -30,7 +30,7 @@ final class BleepingComputerBridge extends FeedExpander
     ];
 
     private const int ARTICLE_CACHE_TTL = 86400;
-    private const int PROXY_TIMEOUT_MS = 120000;
+    protected const int PROXY_TIMEOUT_MS = 120000;
 
     private const array SPONSOR_DOMAINS = [
         'wiz.io',
@@ -108,7 +108,7 @@ final class BleepingComputerBridge extends FeedExpander
         return $item;
     }
 
-    private function getProfile(): string
+    protected function getProfile(): string
     {
         $profile = (string) $this->getInput('proxy');
 

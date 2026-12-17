@@ -66,6 +66,8 @@ const MEDIA_EMBED_FAIL_JITTER = 300;
  */
 const MEDIA_EMBED_SIZE_FAIL_TTL = 21600;
 
+const MEDIA_EMBED_FETCH_MAX_SIZE = 32 * 1024 * 1024;
+
 /**
  * Convert a remote media URL into an embedded data URI.
  *
@@ -74,7 +76,9 @@ const MEDIA_EMBED_SIZE_FAIL_TTL = 21600;
  * attributes. Supports persistent caching and size limits.
  *
  * Behavior:
- * - If $maxSize > 0 and the fetched content exceeds it, returns the original URL.
+ * - If $maxSize > 0 and the fetched content exceeds it, oversized images are
+ *   re-encoded/downscaled through GD to fit; if that still fails, returns the
+ *   original URL.
  * - If $cache is provided, the result is cached under key 'embed_' . md5($url).
  * - If fetching fails, returns the original URL as fallback and records a
  *   short-lived negative cache entry so the URL is not retried immediately.
@@ -120,12 +124,20 @@ function media_embed_url_to_data_uri(
     }
 
     // 2. Fetch binary content (size limit enforced during transfer when possible)
-    $media = media_embed_fetch_binary($url, $proxyProfile, $logger, $retries, $maxSize, $options);
+    $fetchMaxSize = $maxSize > 0 ? max($maxSize, MEDIA_EMBED_FETCH_MAX_SIZE) : 0;
+    $media = media_embed_fetch_binary($url, $proxyProfile, $logger, $retries, $fetchMaxSize, $options);
     if ($media === null) {
         if ($cache !== null) {
             media_embed_record_failure($cache, $url, 'fetch');
         }
         return $url;
+    }
+
+    if ($maxSize > 0 && strlen($media['body']) > $maxSize && str_starts_with($media['type'], 'image/') === true) {
+        $compressed = media_embed_compress_image($media['body'], $maxSize);
+        if ($compressed !== null) {
+            $media = ['body' => $compressed, 'type' => 'image/webp'];
+        }
     }
 
     // 3. Check size limit (safety net; the fetch already aborts oversized transfers)
@@ -153,6 +165,42 @@ function media_embed_url_to_data_uri(
     }
 
     return $dataUri;
+}
+
+/**
+ * Re-encode/downscale an oversized image through GD (via sanitize_image) until
+ * it fits the target size. Returns the compressed WebP binary, or null when GD
+ * is unavailable or the target cannot be reached.
+ */
+function media_embed_compress_image(string $body, int $targetSize): ?string
+{
+    if (extension_loaded('gd') === false || $targetSize <= 0) {
+        return null;
+    }
+
+    $placeholder = sanitize_image_placeholder();
+
+    /** @var list<array{0: int|null, 1: int}> $attempts */
+    $attempts = [
+        [null, 70],
+        [null, 50],
+        [2560, 70],
+        [2048, 60],
+        [1600, 55],
+        [1280, 50],
+    ];
+
+    foreach ($attempts as [$maxWidth, $quality]) {
+        $result = sanitize_image($body, $maxWidth, null, $quality);
+        if ($result === '' || $result === $placeholder || $result === $body) {
+            continue;
+        }
+        if (strlen($result) <= $targetSize) {
+            return $result;
+        }
+    }
+
+    return null;
 }
 
 /**
@@ -307,7 +355,8 @@ function media_embed_fetch_binary(
 
     if ($logger !== null && $lastException !== null) {
         $logger->warning(sprintf(
-            'media_embed_fetch_binary exhausted retries for %s: %s',
+            'media_embed_fetch_binary exhausted retries (%d) for %s: %s',
+            $retries,
             $url,
             $lastException->getMessage()
         ));
@@ -316,14 +365,13 @@ function media_embed_fetch_binary(
     return null;
 }
 
-
 /**
  * Detect MIME type from a URL's file extension.
  *
  * Falls back to 'application/octet-stream' if the extension is unknown.
  *
  * @param string $url The URL to inspect.
- * @return string The MIME type, or empty string if not detectable.
+ * @return string The detected MIME type, or empty string if not detectable.
  */
 function media_embed_mime_from_url(string $url): string
 {
@@ -345,8 +393,8 @@ function media_embed_mime_from_url(string $url): string
 /**
  * Detect MIME type from a file extension string.
  *
- * @param string $ext The extension (with or without leading dot).
- * @return string The MIME type, or empty string if unknown.
+ * @param string $ext The file extension (with or without leading dot).
+ * @return string The detected MIME type, or empty string if not detectable.
  */
 function media_embed_mime_from_extension(string $ext): string
 {

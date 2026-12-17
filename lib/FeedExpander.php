@@ -9,6 +9,9 @@ use RSSBridge\Formats\MrssFormat;
 use RSSBridge\Formats\AtomFormat;
 use RSSBridge\Utils\Url;
 
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
+
 /**
  * Abstract base class for bridges that expand an existing RSS/Atom feed.
  *
@@ -19,6 +22,11 @@ use RSSBridge\Utils\Url;
  */
 abstract class FeedExpander extends BridgeAbstract
 {
+    protected const string DEFAULT_PROXY_PROFILE = 'direct';
+    protected const int PROXY_TIMEOUT_MS = 120000;
+    protected const int EMBED_CACHE_TTL = 604800;
+    protected const string EMBED_MAX_SIZE = '2m';
+
     /**
      * Parsed feed data returned by {@see FeedParser::parseFeed()}.
      *
@@ -50,7 +58,7 @@ abstract class FeedExpander extends BridgeAbstract
 
         $accept = [MrssFormat::MIME_TYPE, AtomFormat::MIME_TYPE, '*/*'];
         $httpHeaders = array_merge(['Accept: ' . implode(', ', $accept)], $headers);
-        $xmlString = getContents($url, $httpHeaders);
+        $xmlString = $this->fetchFeedContents($url, $httpHeaders);
 
         if ($xmlString === '') {
             throw new \Exception(sprintf('Unable to parse xml from `%s` because we got the empty string', $url), 10);
@@ -71,6 +79,95 @@ abstract class FeedExpander extends BridgeAbstract
                 $this->items[] = $parsedItem;
             }
         }
+    }
+
+    /**
+     * Fetches the raw feed body. Proxy-aware by default: routes through the
+     * selected server-side profile when a `proxy` parameter is set to a
+     * non-direct value, otherwise uses the standard HTTP client. Override for
+     * feed-specific behaviour.
+     *
+     * @param list<string> $headers
+     */
+    protected function fetchFeedContents(string $url, array $headers): string
+    {
+        return $this->fetchContents($url, $headers);
+    }
+
+    /**
+     * Resolves the configured proxy profile ('direct' when unset).
+     */
+    protected function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    /**
+     * Whether images should be embedded as data URIs (auto follows the proxy).
+     */
+    protected function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    /**
+     * Downloads a remote image and returns it as a data URI (original URL on failure).
+     */
+    protected function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
+    }
+
+    /**
+     * Embeds the image only when embedding is enabled; otherwise returns it unchanged.
+     */
+    protected function maybeEmbedImage(string $url): string
+    {
+        if ($url !== '' && $this->shouldEmbedImages() === true) {
+            return $this->embedImage($url);
+        }
+
+        return $url;
+    }
+
+    /**
+     * Fetches a URL through the selected proxy profile (or directly). Useful for
+     * article/page requests inside parseItem(). Defaults to the bridge cache TTL.
+     *
+     * @param list<string> $headers
+     */
+    protected function fetchContents(string $url, array $headers = [], ?int $cacheTtl = null): string
+    {
+        $cacheTtl ??= static::CACHE_TIMEOUT;
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url, $headers);
+        }
+
+        return getProtectedContents($url, $profile, [
+            'headers' => $headers,
+            'timeout' => self::PROXY_TIMEOUT_MS,
+            'cache_ttl' => $cacheTtl,
+        ]);
     }
 
     /**
