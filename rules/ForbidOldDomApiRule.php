@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RSSBridge\PHPStan\Rules;
 
 use PhpParser\Node;
+use PhpParser\Node\Expr\NullsafePropertyFetch;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
@@ -84,6 +85,9 @@ final class ForbidOldDomApiRule implements Rule
     private const array DEPRECATED_PROPERTIES = [
         'actualEncoding' => ['DOMDocument', 'DOMEntity'],
         'config' => ['DOMDocument'],
+        'formatOutput' => ['DOMDocument'],
+        'resolveExternals' => ['DOMDocument'],
+        'validateOnParse' => ['DOMDocument'],
         'encoding' => ['DOMEntity'],
         'version' => ['DOMEntity'],
     ];
@@ -117,7 +121,7 @@ final class ForbidOldDomApiRule implements Rule
             $errors = array_merge($errors, $this->processClassName($className, $scope));
         }
 
-        if ($node instanceof PropertyFetch) {
+        if ($node instanceof PropertyFetch || $node instanceof NullsafePropertyFetch) {
             $errors = array_merge($errors, $this->processPropertyFetch($node, $scope));
         }
 
@@ -192,6 +196,10 @@ final class ForbidOldDomApiRule implements Rule
             return $this->extractNamesFromType($node->returnType);
         }
 
+        if ($node instanceof Node\Expr\Closure || $node instanceof Node\Expr\ArrowFunction) {
+            return $this->extractNamesFromType($node->returnType);
+        }
+
         if ($node instanceof Node\Stmt\Property) {
             return $this->extractNamesFromType($node->type);
         }
@@ -258,7 +266,7 @@ final class ForbidOldDomApiRule implements Rule
     /**
      * @return list<\PHPStan\Rules\IdentifierRuleError>
      */
-    private function processPropertyFetch(PropertyFetch $node, Scope $scope): array
+    private function processPropertyFetch(PropertyFetch|NullsafePropertyFetch $node, Scope $scope): array
     {
         if ($node->name instanceof Identifier === false) {
             return [];

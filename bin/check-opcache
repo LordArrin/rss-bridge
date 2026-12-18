@@ -69,7 +69,7 @@ $result = [
 
 echo "=== OPcache Status Check ===\n\n";
 
-$preloadFile = ini_get('opcache.preload');
+$preloadFile = (string) ini_get('opcache.preload');
 $preloadUser = ini_get('opcache.preload_user');
 $opcacheEnabled = ini_get('opcache.enable') !== '' && ini_get('opcache.enable') !== '0';
 $opcacheCliEnabled = ini_get('opcache.enable_cli') !== '' && ini_get('opcache.enable_cli') !== '0';
@@ -110,17 +110,19 @@ if ($preloadFile !== '' && file_exists($preloadFile) === false) {
 
 if ($preloadFile !== '' && file_exists($preloadFile) === true) {
     $preloadStats = stat($preloadFile);
-    $result['preload_file_stats'] = [
-        'exists' => true,
-        'size' => $preloadStats['size'],
-        'owner_uid' => $preloadStats['uid'],
-        'permissions' => decoct($preloadStats['mode'] & 0777),
-    ];
+    if ($preloadStats !== false) {
+        $result['preload_file_stats'] = [
+            'exists' => true,
+            'size' => $preloadStats['size'],
+            'owner_uid' => $preloadStats['uid'],
+            'permissions' => decoct($preloadStats['mode'] & 0777),
+        ];
 
-    echo "Preload file exists: Yes\n";
-    echo '  Size: ' . $preloadStats['size'] . " bytes\n";
-    echo '  Owner UID: ' . $preloadStats['uid'] . "\n";
-    echo '  Permissions: ' . decoct($preloadStats['mode'] & 0777) . "\n\n";
+        echo "Preload file exists: Yes\n";
+        echo '  Size: ' . $preloadStats['size'] . " bytes\n";
+        echo '  Owner UID: ' . $preloadStats['uid'] . "\n";
+        echo '  Permissions: ' . decoct($preloadStats['mode'] & 0777) . "\n\n";
+    }
 }
 
 $status = opcache_get_status(false);

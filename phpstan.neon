@@ -5,7 +5,14 @@ parameters:
     paths:
         - .github
         - actions
-        - bin
+        - bin/bench-cache
+        - bin/cache-bridge-metadata
+        - bin/cache-clear
+        - bin/cache-prune
+        - bin/check-opcache
+        - bin/load-env
+        - bin/test
+        - bin/test-bridges
         - bridges-v2
         - caches
         - config
@@ -23,14 +30,6 @@ parameters:
             - cache/*
 
     scanFiles:
-        - bin/bench-cache
-        - bin/cache-bridge-metadata
-        - bin/cache-clear
-        - bin/cache-prune
-        - bin/check-opcache
-        - bin/load-env
-        - bin/test
-        - bin/test-bridges
         - lib/contents.php
         - lib/dependencies.php
         - lib/exceptions.php
@@ -60,6 +59,7 @@ parameters:
     ignoreErrors: []
 
 rules:
-    - RSSBridge\PHPStan\Rules\ForbidOldDomApiRule
     - RSSBridge\PHPStan\Rules\DomTagNameComparisonRule
+    - RSSBridge\PHPStan\Rules\ForbidLanguageConstructsRule
+    - RSSBridge\PHPStan\Rules\ForbidOldDomApiRule
     - RSSBridge\PHPStan\Rules\Utf8EncodingRule

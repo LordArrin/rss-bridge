@@ -6,6 +6,8 @@ declare(strict_types=1);
 use RSSBridge\Configuration;
 
 require __DIR__ . '/../vendor/autoload.php';
+require __DIR__ . '/../lib/cli-env.php';
+
 Configuration::loadConfiguration();
 
 $container = require __DIR__ . '/../lib/dependencies.php';

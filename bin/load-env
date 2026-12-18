@@ -335,6 +335,8 @@ $normalizationRules = [
  * quoted values (single and double), multi-line is NOT supported.
  *
  * Returns empty array if file is missing or unreadable (graceful).
+ *
+ * @return array<string, string>
  */
 function parseEnvFile(string $file): array
 {
@@ -651,7 +653,7 @@ function validateTimezone(string $value): ?string
 
     if (preg_match('/^UTC([+-])(\d{1,2})(?::(\d{2}))?$/i', $value, $m) === 1) {
         $hours = (int) $m[2];
-        $minutes = isset($m[3]) === true && $m[3] !== '' ? (int) $m[3] : 0;
+        $minutes = isset($m[3]) === true ? (int) $m[3] : 0;
         if ($hours > 14 || $minutes > 59) {
             return null;
         }
@@ -953,7 +955,12 @@ function validateSystemMessages(string $value): ?string
         return '';
     }
 
-    return json_encode($validated, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $encoded = json_encode($validated, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($encoded === false) {
+        return null;
+    }
+
+    return $encoded;
 }
 
 /**
@@ -1100,6 +1107,20 @@ function applyTimezone(string $tz): bool
  *
  * Returns array of warnings generated during normalization.
  * Modifies $env in-place, replacing raw values with canonical forms.
+ *
+ * @param array<string, mixed> $env
+ * @param array<string, array{
+ *     type: string,
+ *     fallback?: string,
+ *     min?: int,
+ *     max?: int,
+ *     allowUnlimited?: bool,
+ *     allowZero?: bool,
+ *     containerCap?: float,
+ *     canonicalize?: callable(int): string,
+ *     validate?: string,
+ *     sanitize?: bool
+ * }> $rules
  * @return string[]
  */
 function normalizeEnv(array &$env, array $rules): array
@@ -1349,7 +1370,7 @@ function generatePhpFpmConfig(array $env): int
             continue;
         }
         $value = $env[$envVar];
-        $safeValue = preg_replace('/[^a-zA-Z0-9_.\-]/', '', (string)$value);
+        $safeValue = preg_replace('/[^a-zA-Z0-9_.\-]/', '', (string)$value) ?? '';
         $placeholder = '{{' . $envVar . '}}';
         if (str_contains($template, $placeholder) === true) {
             $template = str_replace($placeholder, $safeValue, $template);

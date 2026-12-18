@@ -1,31 +1,75 @@
 #!/usr/bin/env php
 <?php
 
-/**
- * Benchmark cache performance.
- *
- * Tests:
- * - Simple get/set operations
- * - Large object serialization
- * - Network latency (for memcached)
- */
-
 declare(strict_types=1);
 
-use RSSBridge\Configuration;
+use RSSBridge\Caches\CacheInterface;
+use RSSBridge\Caches\MemcachedCache;
 
 require __DIR__ . '/../vendor/autoload.php';
-Configuration::loadConfiguration();
+require __DIR__ . '/../lib/cli-env.php';
+
+$s6EnvDir = '/run/s6/container_environment';
+if (is_dir($s6EnvDir) === true) {
+    $entries = scandir($s6EnvDir);
+    if ($entries !== false) {
+        foreach ($entries as $entry) {
+            if (preg_match('/^[A-Za-z0-9_]+$/', $entry) !== 1) {
+                continue;
+            }
+            if (getenv($entry) !== false) {
+                continue;
+            }
+            $path = $s6EnvDir . '/' . $entry;
+            if (is_file($path) === false || is_readable($path) === false) {
+                continue;
+            }
+            $value = file_get_contents($path);
+            if ($value === false) {
+                continue;
+            }
+            $value = rtrim($value, "\r\n");
+            putenv($entry . '=' . $value);
+            $_ENV[$entry] = $value;
+        }
+    }
+}
 
 $container = require __DIR__ . '/../lib/dependencies.php';
 
-/** @var \RSSBridge\Caches\CacheInterface $cache */
-$cache = $container['cache'];
+try {
+    /** @var CacheInterface $cache */
+    $cache = $container['cache'];
+} catch (\Throwable $e) {
+    fwrite(STDERR, 'ERROR: cannot initialize the configured cache: ' . $e->getMessage() . "\n");
+    fwrite(STDERR, "Hint: the CLI SAPI may lack the memcached/sqlite3 extension, or the memcached socket is not up yet.\n");
+    exit(1);
+}
+
+$asString = static fn(mixed $value): string => is_scalar($value) === true ? (string) $value : '0';
+$opsPerSec = static fn(int $ops, float $ms): string => $ms > 0.0 ? number_format($ops * 1000 / $ms, 1) : 'n/a';
 
 echo sprintf("Cache type: %s\n", $cache::class);
+
+$isMemcached = $cache instanceof MemcachedCache;
+if ($isMemcached === true) {
+    $memcachedTypeRaw = getenv('CACHE_MEMCACHED_TYPE');
+    $memcachedType = ($memcachedTypeRaw !== false && $memcachedTypeRaw !== '') ? $memcachedTypeRaw : 'internal';
+    if ($memcachedType === 'external') {
+        $hostRaw = getenv('CACHE_MEMCACHED_HOST');
+        $host = ($hostRaw !== false && $hostRaw !== '') ? $hostRaw : '127.0.0.1';
+        $portRaw = getenv('CACHE_MEMCACHED_PORT');
+        $port = ($portRaw !== false && $portRaw !== '') ? $portRaw : '11211';
+        echo sprintf("Connection: external TCP %s:%s\n", $host, $port);
+    } else {
+        $socketRaw = getenv('MEMCACHED_SOCKET_PATH');
+        $socket = ($socketRaw !== false && $socketRaw !== '') ? $socketRaw : '/var/run/memcached/memcached.sock';
+        echo sprintf("Connection: internal unix socket %s\n", $socket);
+    }
+}
+
 echo str_repeat('-', 60) . "\n";
 
-// Test 1: Simple string operations
 $iterations = 1000;
 $testKey = 'bench_simple_';
 $testValue = str_repeat('x', 100);
@@ -34,33 +78,21 @@ $start = microtime(true);
 for ($i = 0; $i < $iterations; $i++) {
     $cache->set($testKey . $i, $testValue, 60);
 }
-$setTime = round((microtime(true) - $start) * 1000, 2);
+$setTime = (microtime(true) - $start) * 1000;
 
 $start = microtime(true);
 for ($i = 0; $i < $iterations; $i++) {
     $cache->get($testKey . $i);
 }
-$getTime = round((microtime(true) - $start) * 1000, 2);
+$getTime = (microtime(true) - $start) * 1000;
 
-echo sprintf(
-    "Simple set: %d ops in %sms (%.1f ops/s)\n",
-    $iterations,
-    $setTime,
-    $iterations / $setTime * 1000
-);
-echo sprintf(
-    "Simple get: %d ops in %sms (%.1f ops/s)\n",
-    $iterations,
-    $getTime,
-    $iterations / $getTime * 1000
-);
+echo sprintf("Simple set: %d ops in %.2fms (%s ops/s)\n", $iterations, $setTime, $opsPerSec($iterations, $setTime));
+echo sprintf("Simple get: %d ops in %.2fms (%s ops/s)\n", $iterations, $getTime, $opsPerSec($iterations, $getTime));
 
-// Cleanup
 for ($i = 0; $i < $iterations; $i++) {
     $cache->delete($testKey . $i);
 }
 
-// Test 2: Large object (simulate BridgeMetadataCache)
 echo "\n";
 $largeData = [];
 for ($i = 0; $i < 431; $i++) {
@@ -72,27 +104,48 @@ for ($i = 0; $i < 431; $i++) {
 }
 
 $largeKey = 'bench_large';
+$largeBytes = strlen(serialize($largeData));
 
 $start = microtime(true);
 $cache->set($largeKey, $largeData, 60);
-$largeSetTime = round((microtime(true) - $start) * 1000, 2);
+$largeSetTime = (microtime(true) - $start) * 1000;
 
 $start = microtime(true);
-$result = $cache->get($largeKey);
-$largeGetTime = round((microtime(true) - $start) * 1000, 2);
+$largeResult = $cache->get($largeKey);
+$largeGetTime = (microtime(true) - $start) * 1000;
 
 echo sprintf(
-    "Large object (%d bytes): set=%sms, get=%sms\n",
-    strlen(serialize($largeData)),
+    "Large array (%d bytes, %d entries): set=%.2fms, get=%.2fms, integrity=%s\n",
+    $largeBytes,
+    count($largeData),
     $largeSetTime,
-    $largeGetTime
+    $largeGetTime,
+    $largeResult === $largeData ? 'OK' : 'MISMATCH'
 );
-
-// Cleanup
 $cache->delete($largeKey);
 
-// Test 3: Network latency (if memcached)
-if ($cache instanceof \RSSBridge\Caches\MemcachedCache) {
+if ($isMemcached === true) {
+    echo "\n";
+    $bigKey = 'bench_chunked';
+    $bigValue = str_repeat('A', 2 * 1048576);
+
+    $start = microtime(true);
+    $cache->set($bigKey, $bigValue, 60);
+    $bigSetTime = (microtime(true) - $start) * 1000;
+
+    $start = microtime(true);
+    $bigResult = $cache->get($bigKey);
+    $bigGetTime = (microtime(true) - $start) * 1000;
+
+    echo sprintf(
+        "Chunked value (%d bytes): set=%.2fms, get=%.2fms, integrity=%s\n",
+        strlen($bigValue),
+        $bigSetTime,
+        $bigGetTime,
+        $bigResult === $bigValue ? 'OK' : 'MISMATCH'
+    );
+    $cache->delete($bigKey);
+
     echo "\n";
     $pingKey = 'bench_ping';
     $latencies = [];
@@ -102,15 +155,32 @@ if ($cache instanceof \RSSBridge\Caches\MemcachedCache) {
         $cache->get($pingKey);
         $latencies[] = (microtime(true) - $start) * 1000;
     }
-    echo sprintf(
-        "Network latency (avg 10 pings): %.2fms\n",
-        array_sum($latencies) / count($latencies)
-    );
-    echo sprintf(
-        "Latency range: %.2fms - %.2fms\n",
-        min($latencies),
-        max($latencies)
-    );
+    if ($latencies !== []) {
+        echo sprintf("Network latency (avg %d pings): %.2fms\n", count($latencies), array_sum($latencies) / count($latencies));
+        echo sprintf("Latency range: %.2fms - %.2fms\n", min($latencies), max($latencies));
+    }
+    $cache->delete($pingKey);
+
+    $lockKey = 'bench_lock';
+    $start = microtime(true);
+    $acquired = $cache->acquireLock($lockKey, 5);
+    $cache->releaseLock($lockKey);
+    $lockTime = (microtime(true) - $start) * 1000;
+    echo sprintf("Lock acquire+release: %.2fms (acquired=%s)\n", $lockTime, $acquired === true ? 'yes' : 'no');
+
+    echo "\n";
+    foreach ($cache->getStats() as $server => $serverStats) {
+        echo sprintf(
+            "Server %s: items=%s, bytes=%s/%s, get_hits=%s, get_misses=%s, uptime=%ss\n",
+            $server,
+            $asString($serverStats['curr_items'] ?? null),
+            $asString($serverStats['bytes'] ?? null),
+            $asString($serverStats['limit_maxbytes'] ?? null),
+            $asString($serverStats['get_hits'] ?? null),
+            $asString($serverStats['get_misses'] ?? null),
+            $asString($serverStats['uptime'] ?? null)
+        );
+    }
 }
 
 echo "\n";

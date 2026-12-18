@@ -24,7 +24,7 @@ final class FicbookBridge extends BridgeAbstract
     private const int CHAPTER_CACHE_TTL = 86400;
     private const int CONTENT_CACHE_TTL = 604800;
     private const int PROXY_TIMEOUT_MS = 120000;
-    private const int PROXY_HEADROOM_SECONDS = 33;
+    private const int CHAPTER_TIMEOUT_MS = 30000;
     private const int MIN_PROXY_TIMEOUT_MS = 5000;
     private const float FETCH_RESERVE_SECONDS = 3.0;
     private const string PROXY_SESSION_ID = 'ficbook';
@@ -225,28 +225,37 @@ final class FicbookBridge extends BridgeAbstract
         return in_array($profile, ['flaresolverr', 'trawl', 'cf', 'direct'], true) === true ? $profile : 'trawl';
     }
 
-    private function fetchPage(string $url, string $profile, int $cacheTtl): \Dom\HTMLDocument
+    private function remainingSeconds(): float
     {
-        return getProtectedSimpleHTMLDOM($url, $profile, [
-            'timeout' => $this->proxyTimeoutMs(),
-            'cache_ttl' => $cacheTtl,
-            'session_id' => self::PROXY_SESSION_ID,
-        ]);
+        $deadline = FeedDeadline::deadline();
+        if ($deadline === null) {
+            return self::PROXY_TIMEOUT_MS / 1000.0;
+        }
+
+        return max(0.0, $deadline - microtime(true));
     }
 
     private function proxyTimeoutMs(): int
     {
-        $budgetMs = (FeedDeadline::hardBudgetSeconds() - self::PROXY_HEADROOM_SECONDS) * 1000;
+        $budgetMs = (int) (($this->remainingSeconds() - self::FETCH_RESERVE_SECONDS) * 1000);
 
         return clamp($budgetMs, self::MIN_PROXY_TIMEOUT_MS, self::PROXY_TIMEOUT_MS);
     }
 
-    private function remainingWorkerSeconds(): float
+    private function chapterTimeoutMs(): int
     {
-        $start = $_SERVER['REQUEST_TIME_FLOAT'] ?? null;
-        $anchor = (is_float($start) === true || is_int($start) === true) ? (float) $start : microtime(true);
+        $budgetMs = (int) (($this->remainingSeconds() - self::FETCH_RESERVE_SECONDS) * 1000);
 
-        return max(0.0, $anchor + FeedDeadline::hardBudgetSeconds() - microtime(true));
+        return clamp($budgetMs, self::MIN_PROXY_TIMEOUT_MS, self::CHAPTER_TIMEOUT_MS);
+    }
+
+    private function fetchPage(string $url, string $profile, int $cacheTtl, ?int $timeoutMs = null): \Dom\HTMLDocument
+    {
+        return getProtectedSimpleHTMLDOM($url, $profile, [
+            'timeout' => $timeoutMs ?? $this->proxyTimeoutMs(),
+            'cache_ttl' => $cacheTtl,
+            'session_id' => self::PROXY_SESSION_ID,
+        ]);
     }
 
     private function extractFicTitle(\Dom\HTMLDocument $dom): string
@@ -398,14 +407,14 @@ final class FicbookBridge extends BridgeAbstract
             return $cached;
         }
 
-        $required = $this->proxyTimeoutMs() / 1000.0 + self::FETCH_RESERVE_SECONDS;
-        if ($this->remainingWorkerSeconds() < $required) {
+        $minRequired = self::MIN_PROXY_TIMEOUT_MS / 1000.0 + self::FETCH_RESERVE_SECONDS;
+        if ($this->remainingSeconds() < $minRequired) {
             $this->logger?->warning(sprintf('Ficbook: worker budget exhausted, full text skipped for %s', $uri));
             return '';
         }
 
         try {
-            $dom = $this->fetchPage($uri, $profile, self::CHAPTER_CACHE_TTL);
+            $dom = $this->fetchPage($uri, $profile, self::CHAPTER_CACHE_TTL, $this->chapterTimeoutMs());
         } catch (\Throwable $e) {
             $this->logger?->warning(sprintf('Ficbook: chapter fetch via "%s" failed for %s: %s', $profile, $uri, $e->getMessage()));
             return '';

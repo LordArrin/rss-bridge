@@ -9,10 +9,12 @@ use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\BinaryOp;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\Match_;
+use PhpParser\Node\Expr\NullsafePropertyFetch;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\String_;
+use PhpParser\Node\Stmt\Switch_;
 use PHPStan\Analyser\Scope;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
@@ -25,7 +27,8 @@ use PHPStan\Type\TypeCombinator;
  * In PHP 8.4+ \Dom\HTMLDocument, tagName is UPPERCASE ('DIV', 'H2') per the WHATWG DOM spec,
  * so `$el->tagName === 'div'` is always false. Use $node->localName (always lowercase).
  *
- * Covers: ===, ==, !==, !=, in_array() needles, match() arms.
+ * Covers: ===, ==, !==, !=, in_array() needles, match() arms, switch() cases,
+ * and nullsafe fetches (?->tagName).
  * Does NOT track variable indirection ($t = $el->tagName; $t === 'div') — use the grep pass.
  *
  * XML documents (\Dom\XMLDocument) preserve the original tag case, so lowercase
@@ -65,6 +68,9 @@ final class DomTagNameComparisonRule implements Rule
         if ($node instanceof Match_) {
             return $this->processMatch($node, $scope);
         }
+        if ($node instanceof Switch_) {
+            return $this->processSwitch($node, $scope);
+        }
         return [];
     }
 
@@ -103,9 +109,8 @@ final class DomTagNameComparisonRule implements Rule
 
         foreach ([[$node->left, $node->right], [$node->right, $node->left]] as [$fetch, $literal]) {
             if (
-                $fetch instanceof PropertyFetch
-                && $literal instanceof String_
-                && $this->isDomTagNameFetch($fetch, $scope) === true
+                $literal instanceof String_
+                && $this->isTagNameFetch($fetch, $scope) === true
                 && $this->hasLowercase($literal->value) === true
             ) {
                 return [$this->error($literal->value)];
@@ -128,7 +133,7 @@ final class DomTagNameComparisonRule implements Rule
         }
         $needle = $args[0]->value;
         $haystack = $args[1]->value;
-        if ($needle instanceof PropertyFetch === false || $this->isDomTagNameFetch($needle, $scope) === false) {
+        if ($this->isTagNameFetch($needle, $scope) === false) {
             return [];
         }
         if ($haystack instanceof Array_ === false) {
@@ -147,7 +152,7 @@ final class DomTagNameComparisonRule implements Rule
      */
     private function processMatch(Match_ $node, Scope $scope): array
     {
-        if ($node->cond instanceof PropertyFetch === false || $this->isDomTagNameFetch($node->cond, $scope) === false) {
+        if ($this->isTagNameFetch($node->cond, $scope) === false) {
             return [];
         }
         foreach ($node->arms as $arm) {
@@ -163,7 +168,31 @@ final class DomTagNameComparisonRule implements Rule
         return [];
     }
 
-    private function isDomTagNameFetch(PropertyFetch $node, Scope $scope): bool
+    /**
+     * @return list<\PHPStan\Rules\IdentifierRuleError>
+     */
+    private function processSwitch(Switch_ $node, Scope $scope): array
+    {
+        if ($this->isTagNameFetch($node->cond, $scope) === false) {
+            return [];
+        }
+        foreach ($node->cases as $case) {
+            if ($case->cond instanceof String_ && $this->hasLowercase($case->cond->value) === true) {
+                return [$this->error($case->cond->value)];
+            }
+        }
+        return [];
+    }
+
+    private function isTagNameFetch(Node $node, Scope $scope): bool
+    {
+        if ($node instanceof PropertyFetch === false && $node instanceof NullsafePropertyFetch === false) {
+            return false;
+        }
+        return $this->isDomTagNameFetch($node, $scope);
+    }
+
+    private function isDomTagNameFetch(PropertyFetch|NullsafePropertyFetch $node, Scope $scope): bool
     {
         if ($node->name instanceof Identifier === false || $node->name->toString() !== 'tagName') {
             return false;

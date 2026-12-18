@@ -25,6 +25,8 @@ final class Utf8EncodingRule implements Rule
 {
     private const int PREVIEW_LIMIT = 24;
 
+    private const int MAX_ERRORS_PER_FILE = 20;
+
     public function getNodeType(): string
     {
         return FileNode::class;
@@ -62,6 +64,9 @@ final class Utf8EncodingRule implements Rule
                     ->line($lineNumber)
                     ->identifier('encoding.invalidUtf8')
                     ->build();
+                if (count($errors) >= self::MAX_ERRORS_PER_FILE) {
+                    return $errors;
+                }
             }
         }
 

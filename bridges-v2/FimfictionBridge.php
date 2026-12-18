@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
+use RSSBridge\Http\FeedDeadline;
 
 use function break_annoying_html_tags;
 use function e;
@@ -24,6 +25,12 @@ final class FimfictionBridge extends BridgeAbstract
     private const int CHAPTER_CACHE_TTL = 604800;
     private const int IMAGE_CACHE_TTL = 604800;
     private const int IMAGE_MAX_SIZE = 8388608;
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const int CHAPTER_TIMEOUT_MS = 30000;
+    private const int MIN_PROXY_TIMEOUT_MS = 5000;
+
+    private const float FETCH_RESERVE_SECONDS = 3.0;
+
     private const string CAMO_HOST = 'camo.fimfiction.net';
     private const string DEFAULT_PROXY = 'trawl';
     private const string COOKIE_DOMAIN = 'www.fimfiction.net';
@@ -64,6 +71,7 @@ final class FimfictionBridge extends BridgeAbstract
                     'FlareSolverr' => 'flaresolverr',
                     'Trawl' => 'trawl',
                 ],
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_FLARESOLVERR_URL or PROXY_PROFILE_TRAWL_URL first',
                 'required' => true,
                 'defaultValue' => self::DEFAULT_PROXY,
             ],
@@ -138,9 +146,9 @@ final class FimfictionBridge extends BridgeAbstract
         return self::URI . 'story/' . $storyId . '/';
     }
 
-    private function fetchPage(string $url, int $cacheTtl): \Dom\HTMLDocument
+    private function fetchPage(string $url, int $cacheTtl, ?int $timeoutMs = null): \Dom\HTMLDocument
     {
-        $html = getProtectedContents($url, $this->proxyProfile, $this->proxyOptions($cacheTtl));
+        $html = getProtectedContents($url, $this->proxyProfile, $this->proxyOptions($cacheTtl, $timeoutMs ?? $this->proxyTimeoutMs()));
         if ($html === '') {
             throwServerException('Empty response from ' . $url);
         }
@@ -149,9 +157,9 @@ final class FimfictionBridge extends BridgeAbstract
     }
 
     /**
-     * @return array{cookies: list<array{name: string, value: string, domain: string}>, cache_ttl: int}
+     * @return array{cookies: list<array{name: string, value: string, domain: string}>, cache_ttl: int, timeout: int}
      */
-    private function proxyOptions(int $cacheTtl): array
+    private function proxyOptions(int $cacheTtl, int $timeoutMs): array
     {
         $cookies = [
             ['name' => 'view_mature', 'value' => 'true', 'domain' => self::COOKIE_DOMAIN],
@@ -164,7 +172,31 @@ final class FimfictionBridge extends BridgeAbstract
             $cookies[] = ['name' => 'signing_key', 'value' => $signingKey, 'domain' => self::COOKIE_DOMAIN];
         }
 
-        return ['cookies' => $cookies, 'cache_ttl' => $cacheTtl];
+        return ['cookies' => $cookies, 'cache_ttl' => $cacheTtl, 'timeout' => $timeoutMs];
+    }
+
+    private function remainingSeconds(): float
+    {
+        $deadline = FeedDeadline::deadline();
+        if ($deadline === null) {
+            return self::PROXY_TIMEOUT_MS / 1000.0;
+        }
+
+        return max(0.0, $deadline - microtime(true));
+    }
+
+    private function proxyTimeoutMs(): int
+    {
+        $budgetMs = (int) (($this->remainingSeconds() - self::FETCH_RESERVE_SECONDS) * 1000);
+
+        return clamp($budgetMs, self::MIN_PROXY_TIMEOUT_MS, self::PROXY_TIMEOUT_MS);
+    }
+
+    private function chapterTimeoutMs(): int
+    {
+        $budgetMs = (int) (($this->remainingSeconds() - self::FETCH_RESERVE_SECONDS) * 1000);
+
+        return clamp($budgetMs, self::MIN_PROXY_TIMEOUT_MS, self::CHAPTER_TIMEOUT_MS);
     }
 
     private function detectStoryError(\Dom\HTMLDocument $dom): ?string
@@ -280,9 +312,16 @@ final class FimfictionBridge extends BridgeAbstract
 
     private function buildFullContent(string $uri): string
     {
+        $minRequired = self::MIN_PROXY_TIMEOUT_MS / 1000.0 + self::FETCH_RESERVE_SECONDS;
+        if ($this->remainingSeconds() < $minRequired) {
+            $this->logger?->info('fimfiction: request budget low, link fallback for ' . $uri);
+
+            return $this->buildLinkContent($uri);
+        }
+
         try {
-            $dom = $this->fetchPage($uri, self::CHAPTER_CACHE_TTL);
-        } catch (\HttpException $e) {
+            $dom = $this->fetchPage($uri, self::CHAPTER_CACHE_TTL, $this->chapterTimeoutMs());
+        } catch (\Throwable $e) {
             $this->logger?->warning('fimfiction: failed to load chapter ' . $uri . ': ' . $e->getMessage());
 
             return $this->buildLinkContent($uri);

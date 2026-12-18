@@ -18,6 +18,16 @@
     <file>./middlewares</file>
     <file>./proxies</file>
     <file>./quirks</file>
+    <file>./bin/bench-cache</file>
+    <file>./bin/cache-bridge-metadata</file>
+    <file>./bin/cache-clear</file>
+    <file>./bin/cache-prune</file>
+    <file>./bin/check-opcache</file>
+    <file>./bin/load-env</file>
+    <file>./bin/test</file>
+    <file>./bin/test-bridges</file>
+    <file>./index.php</file>
+    <file>./rules</file>
 
     <exclude-pattern>./vendor/*</exclude-pattern>
     <exclude-pattern>./static/*</exclude-pattern>

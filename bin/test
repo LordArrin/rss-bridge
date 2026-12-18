@@ -13,14 +13,21 @@ declare(strict_types=1);
 
 require __DIR__ . '/../vendor/autoload.php';
 
-// Check if PHPUnit is available
 if (file_exists(__DIR__ . '/../vendor/bin/phpunit') === false) {
     fprintf(STDERR, "PHPUnit not found. Run 'composer install' first.\n");
     exit(1);
 }
 
-// Forward all arguments to PHPUnit
-$args = array_slice($argv, 1);
+$rawArgs = $_SERVER['argv'] ?? [];
+$args = [];
+if (is_array($rawArgs) === true) {
+    foreach (array_slice($rawArgs, 1) as $arg) {
+        if (is_string($arg) === true) {
+            $args[] = $arg;
+        }
+    }
+}
+
 $command = [__DIR__ . '/../vendor/bin/phpunit', ...$args];
 
 // phpcs:disable Generic.PHP.ForbiddenFunctions

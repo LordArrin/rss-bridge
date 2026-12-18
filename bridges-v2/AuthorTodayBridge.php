@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
+use RSSBridge\Http\FeedDeadline;
 use RSSBridge\Utils\Json;
 
+use function break_annoying_html_tags;
 use function e;
 use function urljoin;
 
@@ -37,20 +39,14 @@ final class AuthorTodayBridge extends BridgeAbstract
                 'name' => 'Disable tags',
                 'type' => 'checkbox',
                 'required' => false,
-                'defaultValue' => 'checked',
+                'defaultValue' => true,
             ],
             'fulltext' => [
                 'name' => 'Fetch full chapters',
                 'type' => 'checkbox',
                 'required' => false,
-                'title' => 'Feed contains only full chapter texts instead of previews. Paid chapters are skipped.',
-            ],
-            'fullcount' => [
-                'name' => 'Chapters with full text (max 3)',
-                'type' => 'number',
-                'required' => false,
-                'defaultValue' => 3,
-                'title' => 'Used only when Fetch full chapters is enabled. Paid ones are remembered for a day.',
+                'defaultValue' => false,
+                'title' => 'Feed contains only full chapter texts instead of previews. Paid chapters are skipped (without authorization).',
             ],
         ],
     ];
@@ -81,6 +77,7 @@ final class AuthorTodayBridge extends BridgeAbstract
     private const int PAID_CACHE_TTL = 86400;
     private const int MIN_DELAY_US = 1000000;
     private const int MAX_DELAY_US = 3000000;
+    private const float FETCH_BUDGET_RESERVE = 6.0;
     private const int FOOTER_SEARCH_DEPTH = 8;
     private const string ADULT_COOKIE = 'AdultUser=true';
     private const string COLOR_STYLE_PATTERN = '/(?<![-\w])(?:color|background|background-color)\s*:[^;"\']*(?:;|$)/i';
@@ -368,7 +365,7 @@ final class AuthorTodayBridge extends BridgeAbstract
      */
     private function addFullTextItems(array $items): void
     {
-        $count = (int)($this->getInput('fullcount') ?? self::FULL_TEXT_LIMIT);
+        $count = (int) ($this->getInput('fullcount') ?? self::FULL_TEXT_LIMIT);
 
         if ($count === 0) {
             $count = self::FULL_TEXT_LIMIT;
@@ -381,6 +378,11 @@ final class AuthorTodayBridge extends BridgeAbstract
                 break;
             }
 
+            if ($this->remainingSeconds() < self::FETCH_BUDGET_RESERVE) {
+                $this->logger?->info('AuthorTodayBridge: request budget low, stopping full-text fetch');
+                break;
+            }
+
             if (preg_match(pattern: '#/reader/(\d+)/(\d+)#', subject: $item['uri'], matches: $matches) !== 1) {
                 continue;
             }
@@ -389,7 +391,6 @@ final class AuthorTodayBridge extends BridgeAbstract
 
             if ($result['full'] !== true) {
                 $this->logger?->info('AuthorTodayBridge: chapter ' . $matches[2] . ' is not readable, skipped');
-
                 continue;
             }
 
@@ -421,44 +422,50 @@ final class AuthorTodayBridge extends BridgeAbstract
         $this->chapterRequests++;
         usleep(random_int(self::MIN_DELAY_US, self::MAX_DELAY_US));
 
-        $url = self::URI . '/reader/' . $workId . '/chapter?id=' . $chapterId;
-        $referer = self::URI . '/reader/' . $workId . '/' . $chapterId;
-        $response = getContents($url, $this->requestHeaders($referer), [], true);
-        $data = Json::decode($response->getBody());
+        try {
+            $url = self::URI . '/reader/' . $workId . '/chapter?id=' . $chapterId;
+            $referer = self::URI . '/reader/' . $workId . '/' . $chapterId;
+            $response = getContents($url, $this->requestHeaders($referer), [], true);
+            $data = Json::decode($response->getBody());
 
-        if (is_array($data) === false) {
-            throwServerException('Author.Today returned an unexpected chapter response');
+            if (is_array($data) === false) {
+                throwServerException('Author.Today returned an unexpected chapter response');
+            }
+
+            if (($data['isSuccessful'] ?? false) !== true) {
+                $messages = $data['messages'] ?? [];
+                $reason = is_array($messages) === true && isset($messages[0]) === true && is_string($messages[0]) === true ? $messages[0] : '';
+                $this->logger?->info('AuthorTodayBridge: chapter ' . $chapterId . ' rejected by the site: ' . ($reason !== '' ? $reason : 'unknown reason'));
+
+                return $this->rememberChapter($cacheKey, ['html' => $this->noticeHtml($reason), 'full' => false]);
+            }
+
+            $payload = $data['data'] ?? null;
+            $encoded = is_array($payload) === true ? ($payload['text'] ?? null) : null;
+
+            if (is_string($encoded) === false || $encoded === '') {
+                return $this->rememberChapter($cacheKey, ['html' => $this->noticeHtml('Empty'), 'full' => false]);
+            }
+
+            $secret = $response->getHeader('Reader-Secret');
+
+            if (is_string($secret) === false || $secret === '') {
+                throwServerException('Author.Today did not return the Reader-Secret header');
+            }
+
+            $text = $this->decodeChapter($encoded, $secret, $chapterId);
+            $html = $this->sanitizeChapter($text);
+
+            if ($html === '') {
+                return $this->rememberChapter($cacheKey, ['html' => $this->noticeHtml('Empty'), 'full' => false]);
+            }
+
+            return $this->rememberChapter($cacheKey, ['html' => $html, 'full' => true]);
+        } catch (\Throwable $e) {
+            $this->logger?->warning('AuthorTodayBridge: chapter ' . $chapterId . ' fetch/decode failed, skipped: ' . $e->getMessage());
+
+            return ['html' => '', 'full' => false];
         }
-
-        if (($data['isSuccessful'] ?? false) !== true) {
-            $messages = $data['messages'] ?? [];
-            $reason = is_array($messages) === true && isset($messages[0]) === true && is_string($messages[0]) === true ? $messages[0] : '';
-            $this->logger?->info('AuthorTodayBridge: chapter ' . $chapterId . ' rejected by the site: ' . ($reason !== '' ? $reason : 'unknown reason'));
-
-            return $this->rememberChapter($cacheKey, ['html' => $this->noticeHtml($reason), 'full' => false]);
-        }
-
-        $payload = $data['data'] ?? null;
-        $encoded = is_array($payload) === true ? ($payload['text'] ?? null) : null;
-
-        if (is_string($encoded) === false || $encoded === '') {
-            return $this->rememberChapter($cacheKey, ['html' => $this->noticeHtml('Empty'), 'full' => false]);
-        }
-
-        $secret = $response->getHeader('Reader-Secret');
-
-        if (is_string($secret) === false || $secret === '') {
-            throwServerException('Author.Today did not return the Reader-Secret header');
-        }
-
-        $text = $this->decodeChapter($encoded, $secret, $chapterId);
-        $html = $this->sanitizeChapter($text);
-
-        if ($html === '') {
-            return $this->rememberChapter($cacheKey, ['html' => $this->noticeHtml('Empty'), 'full' => false]);
-        }
-
-        return $this->rememberChapter($cacheKey, ['html' => $html, 'full' => true]);
     }
 
     /**
@@ -596,7 +603,7 @@ final class AuthorTodayBridge extends BridgeAbstract
 
     private function sanitizeChapter(string $html): string
     {
-        $html = (string)preg_replace(pattern: self::COLOR_STYLE_PATTERN, replacement: '', subject: $html);
+        $html = (string) preg_replace(pattern: self::COLOR_STYLE_PATTERN, replacement: '', subject: $html);
 
         $fragment = parseHtmlFragment($html);
 
@@ -604,24 +611,18 @@ final class AuthorTodayBridge extends BridgeAbstract
             return break_annoying_html_tags($html);
         }
 
-        $wrapper = $fragment->querySelector('#rss-bridge-temp-wrapper');
+        $wrapper = $fragment->querySelector('body')?->firstElementChild;
 
         if ($wrapper === null) {
             return break_annoying_html_tags($html);
         }
 
         foreach ($wrapper->querySelectorAll('font') as $font) {
-            $parent = $font->parentNode;
-
-            if ($parent === null) {
-                continue;
-            }
-
             while ($font->firstChild !== null) {
-                $parent->insertBefore($font->firstChild, $font);
+                $font->before($font->firstChild);
             }
 
-            $parent->removeChild($font);
+            $font->remove();
         }
 
         foreach ($wrapper->querySelectorAll('[color]') as $node) {
@@ -637,8 +638,8 @@ final class AuthorTodayBridge extends BridgeAbstract
         }
 
         foreach ($wrapper->querySelectorAll('[style]') as $node) {
-            $style = (string)$node->getAttribute('style');
-            $style = (string)preg_replace(pattern: self::COLOR_STYLE_PATTERN, replacement: '', subject: $style);
+            $style = (string) $node->getAttribute('style');
+            $style = (string) preg_replace(pattern: self::COLOR_STYLE_PATTERN, replacement: '', subject: $style);
             $style = trim(trim($style), ';');
 
             if ($style === '') {
@@ -649,7 +650,7 @@ final class AuthorTodayBridge extends BridgeAbstract
         }
 
         foreach ($wrapper->querySelectorAll('img') as $img) {
-            $src = (string)$img->getAttribute('src');
+            $src = (string) $img->getAttribute('src');
 
             if ($src !== '') {
                 $img->setAttribute('src', $this->absoluteUrl($src));
@@ -667,7 +668,7 @@ final class AuthorTodayBridge extends BridgeAbstract
         }
 
         foreach ($wrapper->querySelectorAll('a[href]') as $link) {
-            $href = (string)$link->getAttribute('href');
+            $href = (string) $link->getAttribute('href');
 
             if ($href !== '' && str_starts_with($href, '#') === false) {
                 $link->setAttribute('href', $this->absoluteUrl($href));
@@ -689,16 +690,16 @@ final class AuthorTodayBridge extends BridgeAbstract
             $block->setAttribute('style', self::CSS['figure']);
 
             while ($center->firstChild !== null) {
-                $block->appendChild($center->firstChild);
+                $block->append($center->firstChild);
             }
 
-            $center->parentNode?->replaceChild($block, $center);
+            $center->replaceWith($block);
         }
 
-        $body = break_annoying_html_tags($wrapper->innerHTML);
+        $bodyHtml = break_annoying_html_tags($wrapper->innerHTML);
         $textStyle = self::CSS['text'];
 
-        return "<div style=\"{$textStyle}\">{$body}</div>";
+        return "<div style=\"{$textStyle}\">{$bodyHtml}</div>";
     }
 
     private function workId(): ?string
@@ -976,5 +977,15 @@ final class AuthorTodayBridge extends BridgeAbstract
         }
 
         return $sizeText;
+    }
+
+    private function remainingSeconds(): float
+    {
+        $deadline = FeedDeadline::deadline();
+        if ($deadline === null) {
+            return 3600.0;
+        }
+
+        return max(0.0, $deadline - microtime(true));
     }
 }

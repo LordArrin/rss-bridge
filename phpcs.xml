@@ -69,7 +69,6 @@
       <property name="forbiddenFunctions" type="array">
         <!-- Aliases and casts: canonical spellings only -->
         <element key="sizeof" value="count"/>
-        <element key="print" value="echo"/>
         <element key="join" value="implode"/>
         <element key="chop" value="rtrim"/>
         <element key="doubleval" value="(float)"/>
@@ -117,7 +116,6 @@
         <element key="var_export" value=""/>
         <element key="debug_print_backtrace" value=""/>
         <element key="phpinfo" value=""/>
-        <element key="eval" value=""/>
         <element key="extract" value=""/>
         <element key="shell_exec" value=""/>
         <element key="exec" value=""/>
