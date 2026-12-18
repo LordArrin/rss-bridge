@@ -14,7 +14,7 @@ use function urljoin;
 
 final class FimfictionBridge extends BridgeAbstract
 {
-    public const NAME = 'Fimfiction Updates';
+    public const NAME = 'Fimfiction';
     public const URI = 'https://www.fimfiction.net/';
     public const DESCRIPTION = 'Returns chapter updates for stories on Fimfiction';
     public const MAINTAINER = 'LordArrin';
