@@ -390,12 +390,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/PHPCompatibility/PHPCompatibility.git",
-                "reference": "58690801e3a173ab21040ce6bc013b889ee82312"
+                "reference": "9638e06f3c186c364f5abc638caedfef5e0e6133"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/PHPCompatibility/PHPCompatibility/zipball/58690801e3a173ab21040ce6bc013b889ee82312",
-                "reference": "58690801e3a173ab21040ce6bc013b889ee82312",
+                "url": "https://api.github.com/repos/PHPCompatibility/PHPCompatibility/zipball/9638e06f3c186c364f5abc638caedfef5e0e6133",
+                "reference": "9638e06f3c186c364f5abc638caedfef5e0e6133",
                 "shasum": ""
             },
             "require": {
@@ -473,7 +473,7 @@
                     "type": "thanks_dev"
                 }
             ],
-            "time": "2026-12-12T05:16:57+00:00"
+            "time": "2026-12-18T15:33:14+00:00"
         },
         {
             "name": "phpcsstandards/phpcsutils",
@@ -1255,16 +1255,16 @@
         },
         {
             "name": "rector/rector",
-            "version": "2.9.6",
+            "version": "2.9.7",
             "source": {
                 "type": "git",
                 "url": "https://github.com/rectorphp/rector.git",
-                "reference": "5e5402839363b6deee8d0ced59f6d6f84ac524f5"
+                "reference": "f6376070f17ac83465b97651d9645b9860dbac0c"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/rectorphp/rector/zipball/5e5402839363b6deee8d0ced59f6d6f84ac524f5",
-                "reference": "5e5402839363b6deee8d0ced59f6d6f84ac524f5",
+                "url": "https://api.github.com/repos/rectorphp/rector/zipball/f6376070f17ac83465b97651d9645b9860dbac0c",
+                "reference": "f6376070f17ac83465b97651d9645b9860dbac0c",
                 "shasum": ""
             },
             "require": {
@@ -1302,7 +1302,7 @@
             ],
             "support": {
                 "issues": "https://github.com/rectorphp/rector/issues",
-                "source": "https://github.com/rectorphp/rector/tree/2.9.6"
+                "source": "https://github.com/rectorphp/rector/tree/2.9.7"
             },
             "funding": [
                 {
@@ -1310,7 +1310,7 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-15T12:04:34+00:00"
+            "time": "2026-12-18T15:21:15+00:00"
         },
         {
             "name": "sebastian/cli-parser",
