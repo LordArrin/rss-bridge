@@ -60,7 +60,7 @@ function clearDir(string $dir): void
         return;
     }
     foreach ($entries as $entry) {
-        if ($entry === '.' || $entry === '..' || str_starts_with($entry, '.')) {
+        if ($entry === '.' || $entry === '..' || str_starts_with($entry, '.') === true) {
             continue;
         }
         $path = $dir . '/' . $entry;

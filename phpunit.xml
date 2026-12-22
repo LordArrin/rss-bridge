@@ -28,6 +28,9 @@
             <directory>middlewares</directory>
             <directory>proxies</directory>
             <directory>quirks</directory>
+            <directory>rules</directory>
+            <directory>templates</directory>
+            <directory>tests</directory>
         </include>
     </source>
 </phpunit>

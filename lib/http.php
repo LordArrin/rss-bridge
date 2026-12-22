@@ -58,11 +58,16 @@ final class IpResolver
     /** @var list<string> */
     private array $allowedCidrs;
 
-    /** @var array<string, array{time: int, ips: list<string>}> */
+    /** @var array<string, array{time: int, good: int, ttl: int, ips: list<string>}> */
     private static array $cache = [];
+
+    /** @var array{bin: string, len: int}|null */
+    private static ?array $nat64Prefix = null;
+    private static bool $nat64PrefixLoaded = false;
 
     private const CACHE_TTL = 60;
     private const NEGATIVE_CACHE_TTL = 30;
+    private const STALE_GRACE = 120;
     private const MAX_CACHE_ENTRIES = 512;
 
     /**
@@ -139,6 +144,12 @@ final class IpResolver
     /**
      * Resolves a hostname to its IP addresses through the process-wide DNS cache.
      *
+     * Freshness honours the smallest DNS record TTL, capped at CACHE_TTL so the
+     * rebinding window never grows. On a transient resolver failure the
+     * last-known-good answers are served for up to STALE_GRACE seconds after
+     * the last successful lookup (still SSRF-vetted by the caller at use time);
+     * beyond that the resolver fails closed as before.
+     *
      * @return list<string>
      */
     public function resolve(string $host): array
@@ -151,21 +162,24 @@ final class IpResolver
             return [$host];
         }
 
+        $now = time();
         $cached = self::$cache[$host] ?? null;
-        if ($cached !== null) {
-            $ttl = $cached['ips'] === [] ? self::NEGATIVE_CACHE_TTL : self::CACHE_TTL;
-            if ((time() - $cached['time']) < $ttl) {
-                return $cached['ips'];
-            }
+        if ($cached !== null && ($now - $cached['time']) < $cached['ttl']) {
+            return $cached['ips'];
         }
 
         $ips = [];
+        $minTtl = self::CACHE_TTL;
         $records = @dns_get_record($host, DNS_A | DNS_AAAA);
         if (is_array($records) === true) {
             foreach ($records as $record) {
                 $ip = $record['ip'] ?? ($record['ipv6'] ?? null);
                 if (is_string($ip) === true && filter_var($ip, FILTER_VALIDATE_IP) !== false) {
                     $ips[] = $ip;
+                    $recordTtl = $record['ttl'] ?? null;
+                    if (is_int($recordTtl) === true && $recordTtl > 0) {
+                        $minTtl = min($minTtl, $recordTtl);
+                    }
                 }
             }
         }
@@ -181,13 +195,27 @@ final class IpResolver
         }
 
         $ips = array_values(array_unique($ips));
-        self::$cache[$host] = ['time' => time(), 'ips' => $ips];
+
+        if ($ips === [] && $cached !== null && $cached['ips'] !== [] && ($now - $cached['good']) < self::STALE_GRACE) {
+            // Transient failure: keep serving the vetted last-known-good IPs,
+            // but re-arm a short window so DNS is retried soon. NXDOMAIN is
+            // indistinguishable from a transient failure here, so a name that
+            // truly disappeared also falls back until the grace expires.
+            $entry = ['time' => $now, 'good' => $cached['good'], 'ttl' => self::NEGATIVE_CACHE_TTL, 'ips' => $cached['ips']];
+            $result = $cached['ips'];
+        } elseif ($ips === []) {
+            $entry = ['time' => $now, 'good' => $cached['good'] ?? 0, 'ttl' => self::NEGATIVE_CACHE_TTL, 'ips' => []];
+            $result = [];
+        } else {
+            $entry = ['time' => $now, 'good' => $now, 'ttl' => max(1, min(self::CACHE_TTL, $minTtl)), 'ips' => $ips];
+            $result = $ips;
+        }
+
+        self::$cache[$host] = $entry;
 
         if (count(self::$cache) > self::MAX_CACHE_ENTRIES) {
-            $now = time();
-            foreach (self::$cache as $name => $entry) {
-                $entryTtl = $entry['ips'] === [] ? self::NEGATIVE_CACHE_TTL : self::CACHE_TTL;
-                if (($now - $entry['time']) >= $entryTtl) {
+            foreach (self::$cache as $name => $e) {
+                if (($now - $e['time']) >= $e['ttl']) {
                     unset(self::$cache[$name]);
                 }
             }
@@ -195,7 +223,7 @@ final class IpResolver
             self::$cache = array_slice(self::$cache, -self::MAX_CACHE_ENTRIES, null, true);
         }
 
-        return $ips;
+        return $result;
     }
 
     /**
@@ -306,7 +334,70 @@ final class IpResolver
         ) {
             return substr($bin, 12);
         }
+        // Optional Network-Specific NAT64 prefix (RFC 6052), e.g. when the
+        // container's NAT64 does not use the well-known 64:ff9b::/96.
+        $nsp = self::nat64Prefix();
+        if ($nsp !== null && substr($bin, 0, intdiv($nsp['len'], 8)) === $nsp['bin']) {
+            return self::extractNat64V4($bin, $nsp['len']);
+        }
         return $bin;
+    }
+
+    /**
+     * Loads HTTP_NAT64_PREFIX once per process. Accepts an IPv6 CIDR whose
+     * length is one of 32/40/48/56/64/96 (RFC 6052). A bare IP, IPv4, or any
+     * other length is ignored, leaving only the well-known prefix active.
+     *
+     * @return array{bin: string, len: int}|null
+     */
+    private static function nat64Prefix(): ?array
+    {
+        if (self::$nat64PrefixLoaded === true) {
+            return self::$nat64Prefix;
+        }
+        self::$nat64PrefixLoaded = true;
+        self::$nat64Prefix = null;
+
+        $value = getenv('HTTP_NAT64_PREFIX');
+        if ($value === false || trim($value) === '') {
+            return null;
+        }
+        $value = trim($value);
+        if (str_contains($value, '/') === false) {
+            return null;
+        }
+        [$base, $bitsStr] = explode('/', $value, 2);
+        if (ctype_digit($bitsStr) === false) {
+            return null;
+        }
+        $bits = (int) $bitsStr;
+        if (in_array($bits, [32, 40, 48, 56, 64, 96], true) === false) {
+            return null;
+        }
+        $bin = inet_pton($base);
+        if ($bin === false || strlen($bin) !== 16) {
+            return null;
+        }
+        self::$nat64Prefix = ['bin' => substr($bin, 0, intdiv($bits, 8)), 'len' => $bits];
+        return self::$nat64Prefix;
+    }
+
+    /**
+     * Extracts the embedded IPv4 from a NAT64 address per RFC 6052 section 2.2.
+     * For prefixes other than /96 the 32 IPv4 bits are split around the
+     * reserved "u" octet (byte 8).
+     */
+    private static function extractNat64V4(string $bin, int $prefixLen): string
+    {
+        $offsets = match ($prefixLen) {
+            32 => [4, 5, 6, 7],
+            40 => [5, 6, 7, 9],
+            48 => [6, 7, 9, 10],
+            56 => [7, 9, 10, 11],
+            64 => [9, 10, 11, 12],
+            default => [12, 13, 14, 15], // 96
+        };
+        return $bin[$offsets[0]] . $bin[$offsets[1]] . $bin[$offsets[2]] . $bin[$offsets[3]];
     }
 
     /**
@@ -463,6 +554,42 @@ final class CurlHttpClient implements HttpClient
 
         $parsed = filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
         return $parsed ?? true;
+    }
+
+    /**
+     * Maps HTTP_IP_RESOLVE (auto|v4|v6, also 4/6/ipv4/ipv6/whatever) to a
+     * CURLOPT_IPRESOLVE value. Returns null for auto/unset/unknown so curl's
+     * default (Happy Eyeballs across both families) is kept.
+     */
+    private static function ipResolveFromEnvironment(): ?int
+    {
+        $value = getenv('HTTP_IP_RESOLVE');
+        if ($value === false) {
+            return null;
+        }
+        $value = strtolower(trim($value));
+        return match ($value) {
+            'v4', '4', 'ipv4' => CURL_IPRESOLVE_V4,
+            'v6', '6', 'ipv6' => CURL_IPRESOLVE_V6,
+            default => null,
+        };
+    }
+
+    /**
+     * Reads HTTP_HAPPY_EYEBALLS_MS (milliseconds) clamped to [0, 5000].
+     * Returns null when unset/empty/non-numeric so curl's default (200 ms) is
+     * kept. 0 removes the head-start delay (parallel connect attempt).
+     */
+    private static function happyEyeballsFromEnvironment(): ?int
+    {
+        $value = getenv('HTTP_HAPPY_EYEBALLS_MS');
+        if ($value === false || trim($value) === '') {
+            return null;
+        }
+        if (is_numeric($value) === false) {
+            return null;
+        }
+        return clamp((int) $value, 0, 5000);
     }
 
     /**
@@ -1110,6 +1237,23 @@ final class CurlHttpClient implements HttpClient
             $curlOptions[CURLOPT_RESOLVE] = $resolveEntries;
         }
 
+        // (A) Optional egress address-family preference and Happy Eyeballs
+        // tuning. Caller-supplied curl options always win; unset/invalid env
+        // keeps the curl defaults. With a forced family curl itself ignores
+        // pinned addresses of the other family.
+        if (array_key_exists(CURLOPT_IPRESOLVE, $curlOptions) === false) {
+            $ipResolve = self::ipResolveFromEnvironment();
+            if ($ipResolve !== null) {
+                $curlOptions[CURLOPT_IPRESOLVE] = $ipResolve;
+            }
+        }
+        if (array_key_exists(CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS, $curlOptions) === false) {
+            $happyEyeballsMs = self::happyEyeballsFromEnvironment();
+            if ($happyEyeballsMs !== null) {
+                $curlOptions[CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS] = $happyEyeballsMs;
+            }
+        }
+
         /** @var array<string, list<string>> $responseHeaders */
         $responseHeaders = [];
         $headerCallback = function ($ch, $rawHeader) use (&$responseHeaders): int {
@@ -1156,6 +1300,23 @@ final class CurlHttpClient implements HttpClient
         }
         // Force transparent decoding so the write callback sees decoded bytes.
         $curlOptions[CURLOPT_ENCODING] = '';
+
+        // (B) Belt-and-suspenders SSRF invariant: even if DNS changed between
+        // vetting and connect (rebinding), or a code path skipped pinning, never
+        // send a single byte to a blocked IP. Fires after the connection is
+        // established, before the request, for every transfer. Direct requests
+        // only: with a proxy the primary IP is the proxy's own (internal by
+        // design). Installed after the caller-merge so it cannot be overridden.
+        $ssrfEnabled = ($config['ssrf_check'] ?? self::isSsrfCheckEnabled()) === true;
+        $viaProxy = self::scalarToString($curlOptions[CURLOPT_PROXY] ?? '') !== '';
+        if ($ssrfEnabled === true && $viaProxy === false && defined('CURLOPT_PREREQFUNCTION') === true) {
+            $curlOptions[CURLOPT_PREREQFUNCTION] = static function ($ch, string $connPrimaryIp): int {
+                if (IpResolver::fromEnvironment()->isBlocked($connPrimaryIp) === true) {
+                    return CURL_PREREQFUNC_ABORT;
+                }
+                return CURL_PREREQFUNC_OK;
+            };
+        }
 
         $maxAttempts = 1 + $retryCount;
         $lastError = '';

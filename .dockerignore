@@ -1,6 +1,7 @@
 .git
 .gitattributes
 .github
+.phpunit.cache
 cache/*
 docker-compose.yml
 Dockerfile

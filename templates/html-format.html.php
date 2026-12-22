@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 /**
  * @var string $title
  * @var string $uri
@@ -24,7 +26,7 @@
     <link rel="apple-touch-icon" href="static/apple-touch-icon.png">
     <link rel="manifest" href="static/site.webmanifest">
 
-    <?php foreach ($formats as $format): ?>
+    <?php foreach ($formats as $format) : ?>
         <link
             href="<?= e($format['url']) ?>"
             title="<?= e($format['name']) ?>"
@@ -56,7 +58,7 @@
                 &larr; back to rss-bridge
             </a>
 
-            <?php foreach ($formats as $format): ?>
+            <?php foreach ($formats as $format) : ?>
                 <a href="<?= e($format['url']) ?>" class="button rss-feed">
                     <?= e($format['name']) ?>
                 </a>
@@ -64,7 +66,7 @@
 
         </div>
 
-        <?php foreach ($items as $item): ?>
+        <?php foreach ($items as $item) : ?>
             <section class="feeditem">
                 <h2>
                     <a class="itemtitle" href="<?= e($item['url']) ?>" target="_blank" rel="noopener noreferrer">
@@ -73,7 +75,7 @@
                 </h2>
 
                 <div class="item-meta">
-                    <?php if (isset($item['timestamp'])): ?>
+                    <?php if (isset($item['timestamp']) === true) : ?>
                         <p>
                             <time datetime="<?= e($item['datetime'] ?? date('c', $item['timestamp'])) ?>">
                                 <?= e($item['date'] ?? date('Y-m-d H:i:s P', $item['timestamp'])) ?>
@@ -81,7 +83,7 @@
                         </p>
                     <?php endif; ?>
 
-                    <?php if (isset($item['author']) && $item['author'] !== ''): ?>
+                    <?php if (isset($item['author']) === true && $item['author'] !== '') : ?>
                         <p class="author">by: <?= e($item['author']) ?></p>
                     <?php endif; ?>
                 </div>
@@ -91,11 +93,11 @@
                     <?= break_annoying_html_tags($item['content'], true) ?>
                 </div>
 
-                <?php if (isset($item['enclosures']) && $item['enclosures'] !== []): ?>
+                <?php if (isset($item['enclosures']) === true && $item['enclosures'] !== []) : ?>
                     <div class="item-attachments">
                         <p>Attachments:</p>
                         <ul>
-                            <?php foreach ($item['enclosures'] as $enclosure): ?>
+                            <?php foreach ($item['enclosures'] as $enclosure) : ?>
                                 <?php $lastSlash = strrpos($enclosure, '/'); ?>
                                 <li class="enclosure">
                                     <a href="<?= e($enclosure) ?>" rel="noopener noreferrer nofollow" target="_blank">
@@ -107,11 +109,11 @@
                     </div>
                 <?php endif; ?>
 
-                <?php if (isset($item['categories']) && $item['categories'] !== []): ?>
+                <?php if (isset($item['categories']) === true && $item['categories'] !== []) : ?>
                     <div class="item-categories">
                         <p>Categories:</p>
                         <ul>
-                            <?php foreach ($item['categories'] as $category): ?>
+                            <?php foreach ($item['categories'] as $category) : ?>
                                 <li class="category"><?= e($category) ?></li>
                             <?php endforeach; ?>
                         </ul>

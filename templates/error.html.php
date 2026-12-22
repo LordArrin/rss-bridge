@@ -1,4 +1,7 @@
 <?php
+
+declare(strict_types=1);
+
 /**
  * This template is for rendering error messages (not exceptions)
  *
@@ -7,7 +10,7 @@
  */
 ?>
 
-<?php if (isset($title)): ?>
+<?php if (isset($title) === true) : ?>
     <h1>
         <?= e($title) ?>
     </h1>

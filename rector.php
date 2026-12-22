@@ -74,6 +74,8 @@ return RectorConfig::configure()
         __DIR__ . '/proxies',
         __DIR__ . '/quirks',
         __DIR__ . '/rules',
+        __DIR__ . '/templates',
+        __DIR__ . '/tests',
         __DIR__ . '/index.php',
         __DIR__ . '/bin/bench-cache',
         __DIR__ . '/bin/cache-bridge-metadata',

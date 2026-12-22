@@ -15,12 +15,14 @@
   <file>./caches</file>
   <file>./config</file>
   <file>./formats</file>
+  <file>./index.php</file>
   <file>./lib</file>
   <file>./middlewares</file>
   <file>./proxies</file>
   <file>./quirks</file>
   <file>./rules</file>
-  <file>./index.php</file>
+  <file>./templates</file>
+  <file>./tests</file>
 
   <!-- Explicitly include bin scripts -->
   <file>./bin/bench-cache</file>

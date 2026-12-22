@@ -22,6 +22,8 @@ parameters:
         - proxies
         - quirks
         - rules
+        - templates
+        - tests
         - index.php
 
     excludePaths:

@@ -149,6 +149,28 @@ function responseFreshUntil(Response $response): ?int
 }
 
 /**
+ * Waits briefly for another worker to populate a fresh upstream cache entry.
+ * Mirrors ProxyAbstract::waitForFresh(): poll up to 2 s, return the fresh
+ * Response as soon as it appears, or null on timeout (caller then fetches itself).
+ */
+function upstreamFlightWait(CacheInterface $cache, string $cacheKey): ?Response
+{
+    $waited = 0;
+    while ($waited < 2000) {
+        usleep(100000);
+        $waited += 100;
+        $candidate = $cache->get($cacheKey);
+        if (($candidate instanceof Response) === true) {
+            $freshUntil = responseFreshUntil($candidate);
+            if ($freshUntil !== null && $freshUntil > time()) {
+                return $candidate;
+            }
+        }
+    }
+    return null;
+}
+
+/**
  * Fetch data from an http url, with a shared upstream response cache.
  *
  * Storage lifetime and freshness lifetime are separate concerns: a 200/304
@@ -299,105 +321,126 @@ function getContents(
         $config['max_filesize'] = (int)$maxFileSize * 2 ** 20;
     }
 
-    $response = $httpClient->request($url, $config);
-
-    if ($response->getCode() === 304 && $cachedResponse === null) {
-        foreach (['if-none-match', 'if-modified-since'] as $staleValidator) {
-            unset($httpHeadersNormalized[$staleValidator]);
+    // Single-flight: collapse concurrent cache-miss fetches of the same URL
+    // into one upstream request. The winner fetches; losers wait briefly for
+    // the fresh cache entry and fall back to fetching themselves on timeout
+    // (same semantics as ProxyAbstract). The lock is always released in finally.
+    $lockAcquired = false;
+    $lockTtl = max(120, $timeoutValue + 30);
+    if ($cache->acquireLock($cacheKey, $lockTtl) === true) {
+        $lockAcquired = true;
+    } else {
+        $waitedResponse = upstreamFlightWait($cache, $cacheKey);
+        if ($waitedResponse !== null) {
+            return $returnFull === true ? $waitedResponse : $waitedResponse->getBody();
         }
-        $config['headers'] = $httpHeadersNormalized;
+    }
+
+    try {
         $response = $httpClient->request($url, $config);
-    }
 
-    switch ($response->getCode()) {
-        case 200:
-        case 201:
-        case 202:
-            // curl transparently decodes the body (CURLOPT_ENCODING), so the
-            // upstream Content-Encoding/Content-Length no longer describe the
-            // stored representation. Strip them so cached and revalidated
-            // responses stay truthful (the 304 merge below does the same).
-            $response = $response
-            ->withoutHeader('content-encoding')
-            ->withoutHeader('content-length');
-
-            // Defense-in-depth: the HTTP client's write callback already
-            // aborted oversize transfers, but if a future change bypasses
-            // that check, refuse to cache a huge blob and surface a clear
-            // error instead of polluting the cache.
-            $decodedLimit = $config['max_filesize'] ?? null;
-            if ($decodedLimit !== null && strlen($response->getBody()) > $decodedLimit) {
-                throw new \HttpException(sprintf(
-                    'Decoded response body for %s (%d bytes) exceeds HTTP_MAX_FILESIZE (%d MiB)',
-                    $url,
-                    strlen($response->getBody()),
-                    intdiv($decodedLimit, 2 ** 20)
-                ));
+        if ($response->getCode() === 304 && $cachedResponse === null) {
+            foreach (['if-none-match', 'if-modified-since'] as $staleValidator) {
+                unset($httpHeadersNormalized[$staleValidator]);
             }
+            $config['headers'] = $httpHeadersNormalized;
+            $response = $httpClient->request($url, $config);
+        }
 
-            $cacheControl = $response->getHeader('cache-control');
-            $directives = [];
-            if (is_string($cacheControl) === true && $cacheControl !== '') {
-                $directives = array_map(trim(...), explode(',', strtolower($cacheControl)));
-            }
-            if (in_array('no-store', $directives, true) === true || in_array('private', $directives, true) === true) {
-                $cache->delete($cacheKey);
+        switch ($response->getCode()) {
+            case 200:
+            case 201:
+            case 202:
+                // curl transparently decodes the body (CURLOPT_ENCODING), so the
+                // upstream Content-Encoding/Content-Length no longer describe the
+                // stored representation. Strip them so cached and revalidated
+                // responses stay truthful (the 304 merge below does the same).
+                $response = $response
+                ->withoutHeader('content-encoding')
+                ->withoutHeader('content-length');
+
+                // Defense-in-depth: the HTTP client's write callback already
+                // aborted oversize transfers, but if a future change bypasses
+                // that check, refuse to cache a huge blob and surface a clear
+                // error instead of polluting the cache.
+                $decodedLimit = $config['max_filesize'] ?? null;
+                if ($decodedLimit !== null && strlen($response->getBody()) > $decodedLimit) {
+                    throw new \HttpException(sprintf(
+                        'Decoded response body for %s (%d bytes) exceeds HTTP_MAX_FILESIZE (%d MiB)',
+                        $url,
+                        strlen($response->getBody()),
+                        intdiv($decodedLimit, 2 ** 20)
+                    ));
+                }
+
+                $cacheControl = $response->getHeader('cache-control');
+                $directives = [];
+                if (is_string($cacheControl) === true && $cacheControl !== '') {
+                    $directives = array_map(trim(...), explode(',', strtolower($cacheControl)));
+                }
+                if (in_array('no-store', $directives, true) === true || in_array('private', $directives, true) === true) {
+                    $cache->delete($cacheKey);
+                    break;
+                }
+                $cache->set($cacheKey, $response, 86400);
                 break;
-            }
-            $cache->set($cacheKey, $response, 86400);
-            break;
-        case 301:
-        case 302:
-        case 303:
-        case 307:
-        case 308:
-            break;
-        case 304:
-            if ($cachedResponse === null) {
-                throw new \HttpException(sprintf(
-                    '%s returned 304 Not Modified but no stored response is available to revalidate',
-                    $url
-                ), 502);
-            }
+            case 301:
+            case 302:
+            case 303:
+            case 307:
+            case 308:
+                break;
+            case 304:
+                if ($cachedResponse === null) {
+                    throw new \HttpException(sprintf(
+                        '%s returned 304 Not Modified but no stored response is available to revalidate',
+                        $url
+                    ), 502);
+                }
 
-            $cacheControl = $response->getHeader('cache-control');
-            $directives = [];
-            if (is_string($cacheControl) === true && $cacheControl !== '') {
-                $directives = array_map(trim(...), explode(',', strtolower($cacheControl)));
-            }
+                $cacheControl = $response->getHeader('cache-control');
+                $directives = [];
+                if (is_string($cacheControl) === true && $cacheControl !== '') {
+                    $directives = array_map(trim(...), explode(',', strtolower($cacheControl)));
+                }
 
-            $mergedHeaders = $cachedResponse->getHeaders();
-            foreach ($response->getHeaders() as $name => $values) {
-                $mergedHeaders[$name] = $values;
-            }
-            unset($mergedHeaders['content-length'], $mergedHeaders['content-encoding']);
+                $mergedHeaders = $cachedResponse->getHeaders();
+                foreach ($response->getHeaders() as $name => $values) {
+                    $mergedHeaders[$name] = $values;
+                }
+                unset($mergedHeaders['content-length'], $mergedHeaders['content-encoding']);
 
-            if (isset($mergedHeaders['date']) === false) {
-                $mergedHeaders['date'] = [gmdate('D, d M Y H:i:s \G\M\T')];
-            }
+                if (isset($mergedHeaders['date']) === false) {
+                    $mergedHeaders['date'] = [gmdate('D, d M Y H:i:s \G\M\T')];
+                }
 
-            $merged = new Response(
-                $cachedResponse->getBody(),
-                200,
-                $mergedHeaders
-            );
+                $merged = new Response(
+                    $cachedResponse->getBody(),
+                    200,
+                    $mergedHeaders
+                );
 
-            if (in_array('no-store', $directives, true) === true || in_array('private', $directives, true) === true) {
-                $cache->delete($cacheKey);
-            } else {
-                $cache->set($cacheKey, $merged, 86400);
-            }
-            $response = $merged;
-            break;
-        default:
-            $e = \HttpException::fromResponse($response, $url);
-            throw $e;
+                if (in_array('no-store', $directives, true) === true || in_array('private', $directives, true) === true) {
+                    $cache->delete($cacheKey);
+                } else {
+                    $cache->set($cacheKey, $merged, 86400);
+                }
+                $response = $merged;
+                break;
+            default:
+                $e = \HttpException::fromResponse($response, $url);
+                throw $e;
+        }
+
+        if ($returnFull === true) {
+            return $response;
+        }
+        return $response->getBody();
+    } finally {
+        if ($lockAcquired === true) {
+            $cache->releaseLock($cacheKey);
+        }
     }
-
-    if ($returnFull === true) {
-        return $response;
-    }
-    return $response->getBody();
 }
 
 function parseHtmlDocument(string $html, ?string $encoding = null): \Dom\HTMLDocument
