@@ -24,7 +24,7 @@ final class LocalHost
     private static ?int $domainPort = null;
     private static bool $domainLoaded = false;
 
-    private const LOCAL_ADDRESS = 'http://127.0.0.1:80';
+    private const LOCAL_ADDRESS = 'http://localhost:80';
     private const LOCAL_TIMEOUT_CAP = 30;
 
     /**
@@ -188,18 +188,18 @@ final class LocalHost
         }
     }
 
-/**
- * Rewrites URL to hit localhost, preserving path, query, and Host header.
- * Bypasses DNS resolution and TLS certificate verification.
- *
- * Self-requests are capped (LOCAL_TIMEOUT_CAP, no retries) and carry a
- * recursion-guard header: a request that is itself a local sub-request may
- * not spawn another one, so a saturated FPM pool degrades gracefully instead
- * of deadlocking workers waiting on each other.
- *
- * @param array<string, string>|list<string> $httpHeaders
- * @param array<int, mixed> $curlOptions
- */
+    /**
+     * Rewrites URL to hit localhost, preserving path, query, and Host header.
+     * Bypasses DNS resolution and TLS certificate verification.
+     *
+     * Self-requests are capped (LOCAL_TIMEOUT_CAP, no retries) and carry a
+     * recursion-guard header: a request that is itself a local sub-request may
+     * not spawn another one, so a saturated FPM pool degrades gracefully instead
+     * of deadlocking workers waiting on each other.
+     *
+     * @param array<string, string>|list<string> $httpHeaders
+     * @param array<int, mixed> $curlOptions
+     */
     private static function fetchLocal(
         string $url,
         array $httpHeaders,
@@ -261,11 +261,16 @@ final class LocalHost
         $headers['X-RssBridge-Local-Depth'] = (string) ($depth + 1);
 
         $config = [
-        'timeout'      => $timeoutValue,
-        'retries'      => 0,
-        'curl_options' => $curlOptions + [CURLOPT_ENCODING => ''],
-        'headers'      => $headers,
-        'ssrf_check'   => false,
+            'timeout'      => $timeoutValue,
+            'retries'      => 0,
+            'curl_options' => $curlOptions + [
+                CURLOPT_ENCODING => '',
+                // Pin both loopbacks so IPv4-only, dual-stack and IPv6-only
+                // containers all work (curl falls back via Happy Eyeballs).
+                CURLOPT_RESOLVE => ['localhost:80:127.0.0.1,[::1]'],
+            ],
+            'headers'      => $headers,
+            'ssrf_check'   => false,
         ];
 
         return $httpClient->request($localUrl, $config);

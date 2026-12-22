@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RSSBridge\Proxies;
 
 use RSSBridge\Http\FeedDeadline;
+use RSSBridge\Http\CurlHttpClient;
 
 final class FlareSolverrProxy extends ProxyAbstract
 {
@@ -554,6 +555,11 @@ final class FlareSolverrProxy extends ProxyAbstract
                 throwServerException('Binary fetch: empty URL');
             }
             curl_setopt($ch, CURLOPT_URL, $currentUrl);
+            if ($this->allowPrivateTargets === false) {
+                // Full SSRF vetting + DNS pinning per hop (direct connection):
+                // blocks private literals, rebinding and unresolvable hosts.
+                curl_setopt($ch, CURLOPT_RESOLVE, CurlHttpClient::ssrfResolveEntries($currentUrl));
+            }
             curl_setopt($ch, CURLOPT_TIMEOUT, $this->clampSecondsToDeadline($this->timeout));
 
             $hopHeaders = self::mergedCookieHeaders($options['headers'] ?? [], $allCookies, $currentUrl);

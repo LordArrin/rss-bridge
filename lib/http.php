@@ -231,22 +231,40 @@ final class IpResolver
 
     /**
      * Checks if an IP matches a CIDR range.
+     *
+     * The address is compared in its native family first, so IPv6 CIDRs
+     * (::1/128, fc00::/7, user allowlists) keep matching IPv4-embedded forms
+     * like ::1 or ::ffff:1.2.3.4. Only then is an embedded IPv4 extracted
+     * (mapped / compatible / NAT64 / 6to4) and checked against IPv4 CIDRs,
+     * so v4 rules still catch ::ffff:127.0.0.1 and 64:ff9b::7f00:1.
      */
     public static function matches(string $ip, string $cidr): bool
     {
         $parts = explode('/', $cidr, 2);
-        $block = $parts[0];
-        $bitsStr = $parts[1] ?? null;
-
         $ipBin = inet_pton($ip);
-        $blockBin = inet_pton($block);
+        $blockBin = inet_pton($parts[0]);
         if ($ipBin === false || $blockBin === false) {
             return false;
         }
-        $bits = $bitsStr === null ? strlen($blockBin) * 8 : (int)$bitsStr;
+        $bits = isset($parts[1]) === true ? (int) $parts[1] : strlen($blockBin) * 8;
 
-        $ipBin = self::unwrapEmbeddedV4($ipBin);
+        if (self::matchesBinary($ipBin, $blockBin, $bits) === true) {
+            return true;
+        }
 
+        $embedded = self::unwrapEmbeddedV4($ipBin);
+        if ($embedded !== $ipBin && strlen($blockBin) === 4) {
+            return self::matchesBinary($embedded, $blockBin, $bits);
+        }
+
+        return false;
+    }
+
+    /**
+     * Prefix comparison of two same-family binary addresses.
+     */
+    private static function matchesBinary(string $ipBin, string $blockBin, int $bits): bool
+    {
         if (strlen($ipBin) !== strlen($blockBin)) {
             return false;
         }
@@ -267,12 +285,18 @@ final class IpResolver
     }
 
     /**
-     * Unwraps IPv4-embedded IPv6 (mapped, compatible, NAT64) to IPv4.
+     * Unwraps IPv4-embedded IPv6 (mapped, compatible, NAT64, 6to4) to IPv4.
      */
     private static function unwrapEmbeddedV4(string $bin): string
     {
         if (strlen($bin) !== 16) {
             return $bin;
+        }
+        // 6to4 (2002::/16): the embedded IPv4 sits in bytes 2..5. Native IPv6
+        // rules are checked first in matches(), so only embedded-private
+        // forms get blocked here.
+        if (str_starts_with($bin, "\x20\x02") === true) {
+            return substr($bin, 2, 4);
         }
         $prefix = substr($bin, 0, 12);
         if (
@@ -479,11 +503,24 @@ final class CurlHttpClient implements HttpClient
     }
 
     /**
+     * SSRF-vets a URL and returns CURLOPT_RESOLVE pinning entries (empty for
+     * IP literals, proxy mode, or HTTP_SSRF_CHECK=false). Throws \HttpException
+     * when the target is blocked. Shared with the raw-cURL proxy fetchers so
+     * every outbound request enforces the same policy.
+     *
+     * @return list<string>
+     */
+    public static function ssrfResolveEntries(string $url, bool $viaProxy = false): array
+    {
+        return self::buildResolveEntries($url, self::isSsrfCheckEnabled(), $viaProxy);
+    }
+
+    /**
      * Builds the CURLOPT_RESOLVE entries that pin a hostname to its DNS-cached, SSRF-vetted IP addresses.
      *
      * @return list<string> Zero or more CURLOPT_RESOLVE entry strings.
      */
-    private function buildResolveEntries(string $url, bool $ssrfCheck, bool $viaProxy = false): array
+    private static function buildResolveEntries(string $url, bool $ssrfCheck, bool $viaProxy = false): array
     {
         if ($ssrfCheck === false) {
             return [];
@@ -866,7 +903,7 @@ final class CurlHttpClient implements HttpClient
 
         $callerOptions = self::normalizeCurlOptions($config['curl_options'] ?? []);
         $viaProxy = self::scalarToString($callerOptions[CURLOPT_PROXY] ?? '') !== '';
-        $resolveEntries = $this->buildResolveEntries($url, $ssrfCheck === true, $viaProxy);
+        $resolveEntries = self::buildResolveEntries($url, $ssrfCheck === true, $viaProxy);
 
         $optOutRequested = self::isOptOut($callerOptions);
         $savedEnv = null;

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RSSBridge\Proxies;
 
 use RSSBridge\Http\FeedDeadline;
+use RSSBridge\Http\CurlHttpClient;
 
 final class TrawlProxy extends ProxyAbstract
 {
@@ -627,6 +628,11 @@ final class TrawlProxy extends ProxyAbstract
                 throwServerException('Forward proxy: empty URL');
             }
             curl_setopt($ch, CURLOPT_URL, $currentUrl);
+            if ($this->allowPrivateTargets === false) {
+                // Reduced SSRF vetting: the MITM forward proxy resolves DNS
+                // remotely, so only literal-IP / internal-hostname checks apply.
+                CurlHttpClient::ssrfResolveEntries($currentUrl, true);
+            }
             curl_setopt($ch, CURLOPT_TIMEOUT, $this->clampSecondsToDeadline($this->timeout));
 
             $hopHeaders = self::mergedCookieHeaders($options['headers'] ?? [], $options['cookies'] ?? [], $currentUrl);

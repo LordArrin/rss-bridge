@@ -6,6 +6,7 @@ namespace RSSBridge\Proxies;
 
 use RSSBridge\Caches\CacheInterface;
 use RSSBridge\Http\FeedDeadline;
+use RSSBridge\Http\CurlHttpClient;
 
 final class TgWSProxy extends ProxyAbstract
 {
@@ -444,6 +445,11 @@ final class TgWSProxy extends ProxyAbstract
     {
         $url = $this->normalizeUrl($url);
 
+        // Reduced SSRF vetting (SOCKS5h resolves on the proxy side): blocks
+        // private IP literals and internal/single-label hostnames. Runs before
+        // the retry loop so a blocked target is never retried or fell back.
+        CurlHttpClient::ssrfResolveEntries($url, true);
+
         try {
             $this->assertPort443($url);
         } catch (\RuntimeException $e) {
@@ -698,6 +704,9 @@ final class TgWSProxy extends ProxyAbstract
      */
     private function doFetchBinaryInternal(string $url, array $options): array
     {
+        // Reduced SSRF vetting; see fetchHtml(). Throws before any attempt.
+        CurlHttpClient::ssrfResolveEntries($url, true);
+
         $connectTimeout = self::toInt($this->config['connect_timeout'] ?? 5, 5);
         $maxRetries = self::toInt($this->config['retries'] ?? 2, 2);
         $budget = clamp(self::toInt($this->config['budget_seconds'] ?? self::MAX_BUDGET_SECONDS, self::MAX_BUDGET_SECONDS), 1, self::MAX_BUDGET_SECONDS);
