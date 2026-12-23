@@ -11,6 +11,8 @@ use function break_annoying_html_tags;
 use function e;
 use function is_safe_uri;
 use function matches_keyword_rules;
+use function media_embed_parse_size;
+use function media_embed_url_to_data_uri;
 use function render_ascii_poll;
 use function sanitize_dom_element_attributes;
 use function strip_invisible_unicode;
@@ -35,6 +37,10 @@ final class PawchiveBridge extends BridgeAbstract
     private const int THUMBNAILS_NEGATIVE_TTL = 300;
     private const int THUMBNAIL_PROBE_TIMEOUT_MS = 5000;
     private const int THUMBNAIL_PROBE_MAX_SIZE = 2097152;
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const int EMBED_CACHE_TTL = 604800;
+    private const string EMBED_MAX_SIZE = '2m';
 
     public const PARAMETERS = ['' => [
         'service' => [
@@ -59,12 +65,23 @@ final class PawchiveBridge extends BridgeAbstract
         'proxy' => [
             'name' => 'Proxy profile',
             'type' => 'list',
-            'defaultValue' => '',
             'values' => [
-                'Direct (no proxy)' => '',
+                'Direct (no proxy)' => self::DEFAULT_PROXY_PROFILE,
                 'Cloudflare WARP' => 'cf',
             ],
-            'title' => 'Route API requests and thumbnail checks through a server-side profile. Configure PROXY_PROFILE_CF_PROXY_URL first; "No proxy" uses the built-in HTTP client',
+            'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+            'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+        ],
+        'embed_images' => [
+            'name' => 'Embed images',
+            'type' => 'list',
+            'values' => [
+                'Auto (follow proxy)' => 'auto',
+                'Always embed' => 'on',
+                'Never embed' => 'off',
+            ],
+            'defaultValue' => 'auto',
+            'title' => 'Download images server-side and embed them as data URIs, so readers need no direct access to Pawchive media. Auto enables this whenever a proxy profile is selected',
         ],
         'hide_videos' => [
             'name' => 'Hide videos & attachments',
@@ -717,7 +734,34 @@ TXT,
     {
         $profile = (string) $this->getInput('proxy');
 
-        return $profile === 'cf' ? $profile : '';
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function shouldEmbedImages(): bool
+    {
+        $mode = (string) $this->getInput('embed_images');
+
+        return match ($mode) {
+            'on' => true,
+            'off' => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
+    }
+
+    private function embedImage(string $url): string
+    {
+        $profile = $this->getProfile();
+
+        return media_embed_url_to_data_uri(
+            $url,
+            $this->cache,
+            self::EMBED_CACHE_TTL,
+            media_embed_parse_size(self::EMBED_MAX_SIZE),
+            $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
+            $this->logger,
+            1,
+            ['timeout' => self::PROXY_TIMEOUT_MS]
+        );
     }
 
     /**
@@ -737,8 +781,12 @@ TXT,
         $profile = $this->getProfile();
 
         try {
-            if ($profile !== '') {
-                $body = getProtectedContents($url, $profile, ['headers' => $headers]);
+            if ($profile !== self::DEFAULT_PROXY_PROFILE) {
+                $body = getProtectedContents($url, $profile, [
+                    'headers' => $headers,
+                    'timeout' => self::PROXY_TIMEOUT_MS,
+                    'cache_ttl' => self::CACHE_TIMEOUT,
+                ]);
             } else {
                 $curlOptions = [
                     CURLOPT_FOLLOWLOCATION => false,
@@ -805,12 +853,16 @@ TXT,
     }
 
     /**
+     * Availability probe for the hotlink mode only: when embedding is on, the
+     * per-file fallback in imageSource() replaces it (media_embed_url_to_data_uri
+     * returns the original URL on failure and keeps its own negative cache).
+     *
      * @param list<array<string, mixed>> $files
      */
     private function thumbnailsAvailable(array $files): bool
     {
         $profile = $this->getProfile();
-        $cacheKey = self::CACHE_KEY_THUMBNAILS_AVAILABLE . '_' . $this->thumbnailBase() . ($profile !== '' ? '_' . $profile : '');
+        $cacheKey = self::CACHE_KEY_THUMBNAILS_AVAILABLE . '_' . $this->thumbnailBase() . '_' . $profile;
 
         $cached = $this->loadCacheValue($cacheKey);
         if (is_bool($cached) === true) {
@@ -828,7 +880,7 @@ TXT,
 
             $thumbnailUrl = $this->getThumbnailUrl((string) $file['path']);
 
-            if ($profile !== '') {
+            if ($profile !== self::DEFAULT_PROXY_PROFILE) {
                 $binary = getProtectedBinary($thumbnailUrl, $profile, [
                     'timeout' => self::THUMBNAIL_PROBE_TIMEOUT_MS,
                     'max_size' => self::THUMBNAIL_PROBE_MAX_SIZE,
@@ -873,7 +925,8 @@ TXT,
         $contentHtml = '';
         $downloadLinks = [];
         $containerStyle = self::CSS['file-container'];
-        $useThumbnails = $this->thumbnailsAvailable($files);
+        $embed = $this->shouldEmbedImages();
+        $useThumbnails = $embed === true || $this->thumbnailsAvailable($files) === true;
 
         foreach ($files as $file) {
             $fileName = trim((string) ($file['name'] ?? basename((string) $file['path'])));
@@ -887,10 +940,9 @@ TXT,
             $isVideo = $this->isVideo($fileName);
 
             if ($isImage === true) {
-                if ($useThumbnails === true) {
-                    $contentHtml .= sprintf('<div style="%s">%s</div>', $containerStyle, $this->renderImage($this->getThumbnailUrl((string) $file['path']), $fileName));
-                } elseif ($hideAttachments === false) {
-                    $contentHtml .= sprintf('<div style="%s">%s</div>', $containerStyle, $this->renderImage($fullUrl, $fileName));
+                $src = $this->imageSource((string) $file['path'], $fullUrl, $useThumbnails, $embed, $hideAttachments);
+                if ($src !== null) {
+                    $contentHtml .= sprintf('<div style="%s">%s</div>', $containerStyle, $this->renderImage($src, $fileName));
                 }
 
                 if ($hideAttachments === false) {
@@ -915,6 +967,32 @@ TXT,
         }
 
         return ['html' => $contentHtml, 'links' => $downloadLinks];
+    }
+
+    /**
+     * Thumbnail first, full image as fallback. In embed mode a failed thumbnail
+     * fetch (the helper returns the original URL) falls through to embedding the
+     * full image, so no separate availability probe is needed.
+     */
+    private function imageSource(string $path, string $fullUrl, bool $useThumbnails, bool $embed, bool $hideAttachments): ?string
+    {
+        if ($useThumbnails === true) {
+            $thumbnailUrl = $this->getThumbnailUrl($path);
+            if ($embed === false) {
+                return $thumbnailUrl;
+            }
+
+            $embedded = $this->embedImage($thumbnailUrl);
+            if ($embedded !== $thumbnailUrl) {
+                return $embedded;
+            }
+        }
+
+        if ($hideAttachments === true) {
+            return null;
+        }
+
+        return $embed === true ? $this->embedImage($fullUrl) : $fullUrl;
     }
 
     /**

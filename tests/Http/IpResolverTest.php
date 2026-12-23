@@ -62,7 +62,7 @@ final class IpResolverTest extends TestCase
     #[DataProvider('matchesProvider')]
     public function testMatches(string $ip, string $cidr, bool $expected): void
     {
-        $this->assertSame($expected, IpResolver::matches($ip, $cidr));
+        self::assertSame($expected, IpResolver::matches($ip, $cidr));
     }
 
     /**
@@ -95,13 +95,13 @@ final class IpResolverTest extends TestCase
         [$base, $len] = explode('/', $prefix);
         $address = self::buildNat64($base, (int) $len, $v4);
 
-        $this->assertSame($expected, IpResolver::matches($address, $cidr));
+        self::assertSame($expected, IpResolver::matches($address, $cidr));
     }
 
     public function testNspInactiveWithoutEnv(): void
     {
-        $this->assertFalse(IpResolver::matches('2001:db8:64::7f00:1', '127.0.0.0/8'));
-        $this->assertTrue(IpResolver::matches('64:ff9b::7f00:1', '127.0.0.0/8'));
+        self::assertFalse(IpResolver::matches('2001:db8:64::7f00:1', '127.0.0.0/8'));
+        self::assertTrue(IpResolver::matches('64:ff9b::7f00:1', '127.0.0.0/8'));
     }
 
     public function testInvalidNspPrefixIgnored(): void
@@ -110,23 +110,23 @@ final class IpResolverTest extends TestCase
         $this->resetNat64Cache();
         // /64 is a valid RFC 6052 length; the embedded loopback must unwrap.
         $address = self::buildNat64('2001:db8::', 64, '127.0.0.1');
-        $this->assertTrue(IpResolver::matches($address, '127.0.0.0/8'));
+        self::assertTrue(IpResolver::matches($address, '127.0.0.0/8'));
 
         putenv('HTTP_NAT64_PREFIX=2001:db8::/50');
         $this->resetNat64Cache();
         // /50 is not an RFC 6052 length -> ignored, no unwrap.
-        $this->assertFalse(IpResolver::matches('2001:db8:0:0:0:7f00:1:0', '127.0.0.0/8'));
+        self::assertFalse(IpResolver::matches('2001:db8:0:0:0:7f00:1:0', '127.0.0.0/8'));
     }
 
     public function testDefaultBlocklist(): void
     {
         $resolver = new IpResolver();
-        $this->assertTrue($resolver->isBlocked('127.0.0.1'));
-        $this->assertTrue($resolver->isBlocked('10.0.0.1'));
-        $this->assertTrue($resolver->isBlocked('::1'));
-        $this->assertTrue($resolver->isBlocked('fd00::1'));
-        $this->assertFalse($resolver->isBlocked('8.8.8.8'));
-        $this->assertFalse($resolver->isBlocked('2606:4700:4700::1111'));
+        self::assertTrue($resolver->isBlocked('127.0.0.1'));
+        self::assertTrue($resolver->isBlocked('10.0.0.1'));
+        self::assertTrue($resolver->isBlocked('::1'));
+        self::assertTrue($resolver->isBlocked('fd00::1'));
+        self::assertFalse($resolver->isBlocked('8.8.8.8'));
+        self::assertFalse($resolver->isBlocked('2606:4700:4700::1111'));
     }
 
     public function testWhitelistOverridesBlocklist(): void
@@ -134,12 +134,12 @@ final class IpResolverTest extends TestCase
         // The original bug: ::1 could never be whitelisted because the address
         // was unconditionally unwrapped to 4 bytes before the v6 CIDR compare.
         $v6 = new IpResolver(null, '::1');
-        $this->assertFalse($v6->isBlocked('::1'));
-        $this->assertTrue($v6->isBlocked('::2'));
+        self::assertFalse($v6->isBlocked('::1'));
+        self::assertTrue($v6->isBlocked('::2'));
 
         $v4 = new IpResolver(null, '127.0.0.1');
-        $this->assertFalse($v4->isBlocked('127.0.0.1'));
-        $this->assertTrue($v4->isBlocked('127.0.0.2'));
+        self::assertFalse($v4->isBlocked('127.0.0.1'));
+        self::assertTrue($v4->isBlocked('127.0.0.2'));
     }
 
     private static function buildNat64(string $base, int $len, string $v4): string

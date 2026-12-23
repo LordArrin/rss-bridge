@@ -609,18 +609,18 @@ final class SearchFloorBridge extends BridgeAbstract
     {
         $posts = [];
 
-        foreach ($dom->querySelectorAll('div.list-group a.list-group-item') as $card) {
-            $href = $card->getAttribute('href') ?? '';
+        foreach ($dom->querySelectorAll('article.shared-post-card') as $card) {
+            $linkNode = $card->querySelector('a.shared-post-title');
+            if ($linkNode === null) {
+                continue;
+            }
+
+            $href = $linkNode->getAttribute('href') ?? '';
             if (preg_match('#/shared/item/(\d+)#', $href, $match) !== 1) {
                 continue;
             }
 
-            $titleNode = $card->querySelector('.fw-semibold');
-            if ($titleNode === null) {
-                continue;
-            }
-
-            $title = strip_invisible_unicode(trim($titleNode->textContent ?? ''));
+            $title = strip_invisible_unicode(trim($linkNode->textContent ?? ''));
             if ($title === '') {
                 continue;
             }
@@ -631,7 +631,7 @@ final class SearchFloorBridge extends BridgeAbstract
             $dateNode = $card->querySelector('.date[data-date]');
             $date = $dateNode !== null ? $this->parseSiteDate($dateNode->getAttribute('data-date') ?? '') : null;
 
-            $sourceNode = $card->querySelector('.badge');
+            $sourceNode = $card->querySelector('.badge:not(.shared-format-badge)');
             $source = $sourceNode !== null ? trim($sourceNode->textContent ?? '') : '';
             $tags = $source !== '' ? [$source] : [];
 
@@ -650,14 +650,19 @@ final class SearchFloorBridge extends BridgeAbstract
 
     private function getNextBoostyPage(\Dom\HTMLDocument $dom, int $currentPage): ?int
     {
-        $link = $dom->querySelector('a[href*="page="]');
-        $href = $link?->getAttribute('href') ?? '';
-        if (preg_match('/[?&]page=(\d+)/', $href, $match) !== 1) {
-            return null;
+        foreach ($dom->querySelectorAll('a[href*="page="]') as $link) {
+            $href = $link->getAttribute('href') ?? '';
+            if (preg_match('/[?&]page=(\d+)/', $href, $match) !== 1) {
+                continue;
+            }
+
+            $next = (int) $match[1];
+            if ($next > $currentPage) {
+                return $next;
+            }
         }
 
-        $next = (int) $match[1];
-        return $next > $currentPage ? $next : null;
+        return null;
     }
 
     private function fetchBoostyPageFragment(string $baseUri, int $page): ?\Dom\HTMLDocument

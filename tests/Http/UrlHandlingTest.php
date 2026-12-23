@@ -57,9 +57,9 @@ final class UrlHandlingTest extends TestCase
     {
         $result = self::invokePrivate('parseHttpUrl', [$url]);
         if ($expected === null) {
-            $this->assertNull($result);
+            self::assertNull($result);
         } else {
-            $this->assertSame($expected, $result);
+            self::assertSame($expected, $result);
         }
     }
 
@@ -81,7 +81,7 @@ final class UrlHandlingTest extends TestCase
     #[DataProvider('buildUrlProvider')]
     public function testBuildUrl(string $scheme, string $host, int $port, string $path, string $expected): void
     {
-        $this->assertSame($expected, self::invokePrivate('buildUrl', [$scheme, $host, $port, $path]));
+        self::assertSame($expected, self::invokePrivate('buildUrl', [$scheme, $host, $port, $path]));
     }
 
     /**
@@ -108,8 +108,8 @@ final class UrlHandlingTest extends TestCase
     public function testResolveReference(string $baseUrl, string $reference, string $expected): void
     {
         $base = self::invokePrivate('parseHttpUrl', [$baseUrl]);
-        $this->assertIsArray($base);
-        $this->assertSame($expected, self::invokePrivate('resolveReference', [$base, $reference]));
+        self::assertIsArray($base);
+        self::assertSame($expected, self::invokePrivate('resolveReference', [$base, $reference]));
     }
 
     /**
@@ -131,7 +131,7 @@ final class UrlHandlingTest extends TestCase
     #[DataProvider('removeDotSegmentsProvider')]
     public function testRemoveDotSegments(string $path, string $expected): void
     {
-        $this->assertSame($expected, self::invokePrivate('removeDotSegments', [$path]));
+        self::assertSame($expected, self::invokePrivate('removeDotSegments', [$path]));
     }
 
     /**
@@ -153,7 +153,7 @@ final class UrlHandlingTest extends TestCase
     #[DataProvider('registrableDomainProvider')]
     public function testRegistrableDomain(string $host, ?string $expected): void
     {
-        $this->assertSame($expected, self::invokePrivate('registrableDomain', [$host]));
+        self::assertSame($expected, self::invokePrivate('registrableDomain', [$host]));
     }
 
     /**
@@ -174,6 +174,6 @@ final class UrlHandlingTest extends TestCase
     #[DataProvider('sameEffectiveDomainProvider')]
     public function testIsSameEffectiveDomain(string $a, string $b, bool $expected): void
     {
-        $this->assertSame($expected, self::invokePrivate('isSameEffectiveDomain', [$a, $b]));
+        self::assertSame($expected, self::invokePrivate('isSameEffectiveDomain', [$a, $b]));
     }
 }

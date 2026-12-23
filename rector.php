@@ -38,6 +38,7 @@ use Rector\TypeDeclaration\Rector\Class_\TypedPropertyFromDocblockSetUpDefinedRe
 use Rector\TypeDeclaration\Rector\Property\TypedPropertyFromAssignsRector;
 use Rector\TypeDeclaration\Rector\Property\TypedPropertyFromStrictConstructorRector;
 use Rector\TypeDeclaration\Rector\Property\TypedPropertyFromStrictSetUpRector;
+use Rector\PHPUnit\CodeQuality\Rector\Class_\PreferPHPUnitThisCallRector;
 
 $extendablePaths = [
     __DIR__ . '/lib',
@@ -120,6 +121,7 @@ return RectorConfig::configure()
             RemoveAlwaysTrueIfConditionRector::class,
             ReduceAlwaysFalseIfOrRector::class,
             RemoveRedundantTypeCheckRector::class,
+            PreferPHPUnitThisCallRector::class,
             StringClassNameToClassConstantRector::class => [
                 __DIR__ . '/rules',
             ],

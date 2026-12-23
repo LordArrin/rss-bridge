@@ -41,7 +41,7 @@ final class CurlHttpClientTest extends TestCase
     {
         putenv('HTTP_IP_RESOLVE=' . $env);
         $method = new \ReflectionMethod(CurlHttpClient::class, 'ipResolveFromEnvironment');
-        $this->assertSame($expected, $method->invoke(null));
+        self::assertSame($expected, $method->invoke(null));
     }
 
     public function testSsrfBlocksPrivateLiteral(): void
@@ -58,7 +58,7 @@ final class CurlHttpClientTest extends TestCase
 
     public function testSsrfAllowsPublicLiteral(): void
     {
-        $this->assertSame([], CurlHttpClient::ssrfResolveEntries('http://93.184.216.34/'));
+        self::assertSame([], CurlHttpClient::ssrfResolveEntries('http://93.184.216.34/'));
     }
 
     public function testSsrfViaProxyBlocksInternalTld(): void
@@ -70,6 +70,6 @@ final class CurlHttpClientTest extends TestCase
     public function testSsrfViaProxyAllowsPublicName(): void
     {
         // viaProxy performs only literal/TLD checks, no DNS resolution.
-        $this->assertSame([], CurlHttpClient::ssrfResolveEntries('https://example.com/', true));
+        self::assertSame([], CurlHttpClient::ssrfResolveEntries('https://example.com/', true));
     }
 }

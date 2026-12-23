@@ -84,14 +84,14 @@
     },
     "require-dev": {
         "phpcompatibility/php-compatibility": "^10.0.0@dev",
-        "phpcsstandards/phpcsutils": "^1.2.3",
-        "phpstan/extension-installer": "^1.4.3",
-        "phpstan/phpstan": "^2.3.7",
-        "phpstan/phpstan-deprecation-rules": "^2.0.5",
-        "phpstan/phpstan-strict-rules": "^2.1.1",
-        "phpunit/phpunit": "^13.4.8",
-        "rector/rector": "^2.9.4",
-        "squizlabs/php_codesniffer": "^4.0.4"
+        "phpcsstandards/phpcsutils": "^1",
+        "phpstan/extension-installer": "^1",
+        "phpstan/phpstan": "^2",
+        "phpstan/phpstan-deprecation-rules": "^2",
+        "phpstan/phpstan-strict-rules": "^2",
+        "phpunit/phpunit": "^13",
+        "rector/rector": "^2",
+        "squizlabs/php_codesniffer": "^4"
     },
     "scripts": {
         "test": "phpunit",

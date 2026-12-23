@@ -1,5 +1,6 @@
 /vendor/*
 composer.phar
+.phpunit.cache
 
 # Certificates and passwords
 *.pem
