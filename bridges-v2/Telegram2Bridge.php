@@ -24,7 +24,7 @@ final class Telegram2Bridge extends BridgeAbstract
     public const MAINTAINER = 'LordArrin';
     public const CACHE_TIMEOUT = 1200;
 
-    private const string DEFAULT_PROXY_PROFILE = 'tgws';
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
 
     /**
      * Telegram CDN objects are immutable, so embedded media is cached far
@@ -46,24 +46,19 @@ final class Telegram2Bridge extends BridgeAbstract
             'required' => false,
             'defaultValue' => 10,
         ],
-        'use_proxy' => [
-            'name' => 'Use proxy',
-            'type' => 'checkbox',
-            'defaultValue' => true,
-            'title' => 'Route requests through the selected proxy profile configured on the server',
-        ],
-        'proxy_profile' => [
+        'proxy' => [
             'name' => 'Proxy profile',
             'type' => 'list',
             'defaultValue' => self::DEFAULT_PROXY_PROFILE,
             'values' => [
+                'Direct (no proxy)' => 'direct',
                 'TgWS' => 'tgws',
                 'Cloudflare WARP' => 'cf',
             ],
-            'title' => 'Used when "Use proxy" is enabled. Configure PROXY_PROFILE_TGWS_SOCKS_URL or PROXY_PROFILE_CF_PROXY_URL on the server first',
+            'title' => 'Server-side profile used for page and media requests. Configure PROXY_PROFILE_TGWS_SOCKS_URL or PROXY_PROFILE_CF_PROXY_URL first',
         ],
-        'embed_media' => [
-            'name' => 'Embed media',
+        'embed_images' => [
+            'name' => 'Embed images',
             'type' => 'list',
             'values' => [
                 'Auto (follow proxy)' => 'auto',
@@ -72,7 +67,8 @@ final class Telegram2Bridge extends BridgeAbstract
             ],
             'defaultValue' => 'auto',
             'title' => <<<'TXT'
-Download media and embed it as data URIs, so clients need no access to Telegram CDN
+Download media and embed it as data URIs, so clients need no access to Telegram CDN.
+Auto enables this whenever a proxy profile is selected
 TXT,
         ],
         'skip_unsupported' => [
@@ -194,6 +190,7 @@ CSS,
         'VIDEO_THUMB'            => 'i.tgme_widget_message_video_thumb',
         'VIDEO_PREVIEW_THUMB'    => 'i.link_preview_video_thumb',
         'ROUNDVIDEO_THUMB'       => 'i.tgme_widget_message_roundvideo_thumb',
+        'VIDEO_WRAP_VIDEO'       => 'div.tgme_widget_message_video_wrap video',
         'VIDEO_DURATION_TIME'    => 'time.tgme_widget_message_video_duration',
         'VIDEO_DURATION_SPAN'    => 'span.tgme_widget_message_video_duration',
         'VIDEO_DURATION_FALLBACK' => 'time.message_video_duration',
@@ -268,9 +265,9 @@ CSS,
 
     private function getProfile(): string
     {
-        $profile = (string) $this->getInput('proxy_profile');
+        $profile = (string) $this->getInput('proxy');
 
-        return in_array($profile, ['tgws', 'cf'], true) === true ? $profile : self::DEFAULT_PROXY_PROFILE;
+        return in_array($profile, ['direct', 'tgws', 'cf'], true) === true ? $profile : self::DEFAULT_PROXY_PROFILE;
     }
 
     public function collectData(): void
@@ -436,19 +433,14 @@ CSS,
 
     private function fetchPage(string $url): ?\Dom\HTMLDocument
     {
-        if ((bool) $this->getInput('use_proxy') === true) {
-            $profile = $this->getProfile();
-            try {
-                return parseHtmlDocument(getProtectedContents($url, $profile, ['cache_ttl' => self::CACHE_TIMEOUT]));
-            } catch (\Throwable $e) {
-                $this->logger?->warning(sprintf('Proxy profile "%s" failed for %s: %s, falling back to direct', $profile, $url, $e->getMessage()));
-            }
-        }
+        $profile = $this->getProfile();
 
         try {
-            return parseHtmlDocument(getContents($url));
+            $html = $profile === self::DEFAULT_PROXY_PROFILE ? getContents($url) : getProtectedContents($url, $profile, ['cache_ttl' => self::CACHE_TIMEOUT]);
+
+            return $html === '' ? null : parseHtmlDocument($html);
         } catch (\Throwable $e) {
-            $this->logger?->warning(sprintf('Direct page fetch failed for %s: %s', $url, $e->getMessage()));
+            $this->logger?->warning(sprintf('Failed to fetch Telegram page %s via %s: %s', $url, $profile, $e->getMessage()));
             return null;
         }
     }
@@ -477,11 +469,15 @@ CSS,
             $item['timestamp'] = $timestamp;
         }
 
+        // Embed AFTER sanitize: is_safe_uri() rejects data:video/audio, so a
+        // data-URI injected before break_annoying_html_tags() would be stripped.
+        // Media is fetched only from trusted TG_HOSTS via media_embed, and
+        // <video>/<img> data URIs do not execute scripts.
         $item['content'] = $item['content']
         |> $this->removeViewInTelegram(...)
         |> $this->normalizeText(...)
-        |> $this->embedMediaInHtml(...)
-        |> $this->sanitizeContent(...);
+        |> $this->sanitizeContent(...)
+        |> $this->embedMediaInHtml(...);
 
         if ((bool) $this->getInput('hide_hashtags') === true && $contentResult['hashtags'] !== []) {
             $item['categories'] = $contentResult['hashtags'];
@@ -528,7 +524,7 @@ CSS,
     private function processContent(\Dom\Element $messageDiv, array $context): array
     {
         foreach ($messageDiv->querySelectorAll(self::SELECTORS['UNSUPPORTED_CONT']) as $fake) {
-            $fake->outerHTML = '';
+            $fake->remove();
         }
 
         $html = '';
@@ -809,8 +805,9 @@ CSS,
             }
         }
 
-        $videoEl = $messageDiv->querySelector('video');
-        $src = $videoEl !== null ? ($videoEl->getAttribute('src') ?? '') : '';
+        // Prefer the clean playable video inside the wrap over the blurred preview.
+        $videoEl = $messageDiv->querySelector(self::SELECTORS['VIDEO_WRAP_VIDEO']) ?? $messageDiv->querySelector('video');
+        $src = $videoEl !== null ? trim($videoEl->getAttribute('src') ?? '') : '';
 
         if ($poster === '' && $src === '' && $postHref === '') {
             return ['html' => '', 'context' => $context];
@@ -830,7 +827,13 @@ CSS,
 
         $html = '';
 
-        if ($poster !== '') {
+        // Embed mode: readers choke on data:video players, so render only the
+        // preview frame as a plain image (embedded as data:image) plus caption.
+        // The live <video> player is used only for hotlinked CDN sources.
+        if ($src !== '' && $this->shouldEmbedMedia() === false) {
+            $posterAttr = $poster !== '' ? sprintf(' poster="%s"', e($poster)) : '';
+            $html .= sprintf('<video controls preload="metadata"%s style="%s" src="%s"></video><br />', $posterAttr, self::CSS['video'], e($src));
+        } elseif ($poster !== '') {
             $html .= sprintf('<a href="%s"><img src="%s" style="%s" /></a><br />', $href, e($poster), self::CSS['video']);
         }
 
@@ -1035,7 +1038,7 @@ CSS,
             if ($text !== '' && $text[0] === '#') {
                 $tags[] = mb_substr($text, 1, encoding: 'UTF-8');
                 if ($remove === true) {
-                    $link->outerHTML = '';
+                    $link->remove();
                 }
             }
         }
@@ -1234,16 +1237,13 @@ CSS,
 
     private function shouldEmbedMedia(): bool
     {
-        $modeInput = $this->getInput('embed_media') ?? self::EMBED_MODE_AUTO;
-        $useProxy = (bool) $this->getInput('use_proxy');
+        $mode = (string) ($this->getInput('embed_images') ?? self::EMBED_MODE_AUTO);
 
-        if ($modeInput === self::EMBED_MODE_ALWAYS) {
-            return true;
-        }
-        if ($modeInput === self::EMBED_MODE_NEVER) {
-            return false;
-        }
-        return $useProxy;
+        return match ($mode) {
+            self::EMBED_MODE_ALWAYS => true,
+            self::EMBED_MODE_NEVER => false,
+            default => $this->getProfile() !== self::DEFAULT_PROXY_PROFILE,
+        };
     }
 
     private function embedMediaInHtml(string $html): string
@@ -1272,14 +1272,14 @@ CSS,
         }
         $maxSize = media_embed_parse_size($embedMaxSize);
 
-        $useProxy = (bool) $this->getInput('use_proxy');
+        $profile = $this->getProfile();
 
         return media_embed_url_to_data_uri(
             url: $url,
             cache: $this->cache,
             cacheTtl: self::MEDIA_CACHE_TTL,
             maxSize: $maxSize,
-            proxyProfile: $useProxy === true ? $this->getProfile() : null,
+            proxyProfile: $profile !== self::DEFAULT_PROXY_PROFILE ? $profile : null,
             logger: $this->logger,
             retries: 1,
             options: ['timeout' => 60000]
