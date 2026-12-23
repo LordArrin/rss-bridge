@@ -19,14 +19,19 @@ final class SteamGroupAnnouncementsBridge extends FeedExpander
             'g' => [
                 'name' => 'Group name',
                 'exampleValue' => 'freegamesfinders',
-                'required' => true
-            ]
-        ]
+                'required' => true,
+            ],
+        ],
     ];
 
     public function collectData(): void
     {
-        $uri = self::URI . 'groups/' . $this->getInput('g') . '/rss';
+        $group = trim((string) $this->getInput('g'));
+        if ($group === '') {
+            throwClientException('Group name is required.');
+        }
+
+        $uri = self::URI . 'groups/' . rawurlencode($group) . '/rss';
         $this->collectExpandableDatas($uri, 10);
     }
 }

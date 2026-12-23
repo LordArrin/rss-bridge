@@ -6,6 +6,8 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function urljoin;
+
 final class CrewbayBridge extends BridgeAbstract
 {
     public const NAME = 'Crewbay';
@@ -171,9 +173,8 @@ final class CrewbayBridge extends BridgeAbstract
                     }
                 } else {
                     $listElements = $htmlDetail->querySelectorAll('.viewer-details .viewer-list');
-                    $listArray = iterator_to_array($listElements);
-                    if ($listArray !== []) {
-                        $lastList = end($listArray);
+                    $lastList = $listElements->item($listElements->length - 1);
+                    if ($lastList instanceof \Dom\Element === true) {
                         $valueSpan = $lastList->querySelector('span.value');
                         if ($valueSpan !== null) {
                             $positions = explode("\r\n", trim($valueSpan->textContent ?? ''));
@@ -223,9 +224,8 @@ final class CrewbayBridge extends BridgeAbstract
             $item['uri'] = $detailHref;
 
             $images = $annonce->querySelectorAll('.avatar img');
-            $imagesArray = iterator_to_array($images);
-            if ($imagesArray !== []) {
-                $lastImage = end($imagesArray);
+            $lastImage = $images->item($images->length - 1);
+            if ($lastImage instanceof \Dom\Element === true) {
                 $imgSrc = $lastImage->getAttribute('src') ?? '';
                 if ($imgSrc !== '') {
                     $item['enclosures'] = [$imgSrc];
@@ -329,22 +329,13 @@ final class CrewbayBridge extends BridgeAbstract
             return;
         }
 
-        $base = rtrim($baseUrl, '/');
-        $elements = $container->querySelectorAll('[src], [href]');
-        foreach ($elements as $el) {
+        foreach ($container->querySelectorAll('[src],[href]') as $el) {
             foreach (['src', 'href'] as $attr) {
                 $value = $el->getAttribute($attr);
-                if ($value === null) {
+                if ($value === null || $value === '' || str_starts_with($value, 'data:') === true) {
                     continue;
                 }
-                if (str_starts_with($value, '/') === true && str_starts_with($value, '//') === false) {
-                    $parsedBase = parse_url($base);
-                    $scheme = $parsedBase['scheme'] ?? 'https';
-                    $host = $parsedBase['host'] ?? '';
-                    if ($host !== '') {
-                        $el->setAttribute($attr, $scheme . '://' . $host . $value);
-                    }
-                }
+                $el->setAttribute($attr, urljoin($baseUrl, $value));
             }
         }
     }
