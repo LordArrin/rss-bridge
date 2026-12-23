@@ -6,6 +6,9 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
+use function urljoin;
+
 final class MediapartBlogsBridge extends BridgeAbstract
 {
     public const NAME = 'Mediapart Blogs';
@@ -40,7 +43,6 @@ final class MediapartBlogsBridge extends BridgeAbstract
     public function collectData(): void
     {
         $slugInput = $this->getInput('slug');
-
         if (is_string($slugInput) === false || $slugInput === '') {
             throwClientException('Blog slug is required');
         }
@@ -49,15 +51,12 @@ final class MediapartBlogsBridge extends BridgeAbstract
         $url = self::URI . '/' . $slug . '/blog';
 
         $htmlString = getContents($url);
-
         if ($htmlString === '') {
             throwServerException('Failed to fetch blog page');
         }
-
         $dom = parseHtmlDocument($htmlString);
 
         $posts = $dom->querySelectorAll('ul.post-list li');
-
         if (count($posts) === 0) {
             throwServerException('No posts found on the blog page');
         }
@@ -67,61 +66,47 @@ final class MediapartBlogsBridge extends BridgeAbstract
             if ($titleLink === null) {
                 continue;
             }
-
-            $title = trim($titleLink->innerHTML);
-            $href = $titleLink->getAttribute('href');
-
-            if ($href === null || $href === '') {
+            $title = trim($titleLink->textContent ?? '');
+            $href = trim($titleLink->getAttribute('href') ?? '');
+            if ($title === '' || $href === '') {
                 continue;
             }
-
-            $uri = self::URI . trim($href);
+            $uri = urljoin(self::URI, $href);
 
             $authorNode = $element->querySelector('.author .subscriber');
-            $author = null;
-            if ($authorNode !== null) {
-                $authorText = trim($authorNode->innerHTML);
-                if ($authorText !== '') {
-                    $author = $authorText;
-                }
-            }
+            $author = $authorNode !== null ? trim($authorNode->textContent ?? '') : '';
 
             $timeNode = $element->querySelector('.author time');
-            $timestamp = time();
-            if ($timeNode !== null) {
-                $datetime = $timeNode->getAttribute('datetime');
-                if ($datetime !== null && $datetime !== '') {
-                    $parsed = strtotime($datetime);
-                    if ($parsed !== false) {
-                        $timestamp = $parsed;
-                    }
+            $timestamp = null;
+            $datetime = $timeNode !== null ? trim($timeNode->getAttribute('datetime') ?? '') : '';
+            if ($datetime !== '') {
+                $parsed = strtotime($datetime);
+                if ($parsed !== false) {
+                    $timestamp = $parsed;
                 }
             }
 
-            $divs = $element->querySelectorAll('div');
-            $divCount = count($divs);
-
-            $content = '';
-            if ($divCount >= 2) {
-                $secondLast = $divs[$divCount - 2]->outerHTML;
-                $last = $divs[$divCount - 1]->outerHTML;
-                $content = $secondLast . $last;
+            // Drop the metadata line (date / author / comments / recommendations)
+            // and the title heading; the remaining markup is the post teaser.
+            foreach ($element->querySelectorAll('.author, h3.title') as $junk) {
+                $junk->remove();
             }
-
+            $content = trim($element->innerHTML);
             if ($content === '') {
-                $content = '<p>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</p>';
+                $content = '<p>' . e($title) . '</p>';
             }
 
             $item = [
                 'title' => $title,
                 'uri' => $uri,
                 'content' => $content,
-                'timestamp' => $timestamp,
-                'uid' => md5($uri),
+                'uid' => $uri,
             ];
-
-            if ($author !== null) {
+            if ($author !== '') {
                 $item['author'] = $author;
+            }
+            if ($timestamp !== null) {
+                $item['timestamp'] = $timestamp;
             }
 
             $this->items[] = $item;

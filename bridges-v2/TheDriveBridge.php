@@ -6,6 +6,10 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\FeedExpander;
 
+use function e;
+use function urljoin;
+use function video_embed_iframe;
+
 final class TheDriveBridge extends FeedExpander
 {
     public const NAME = 'The Drive';
@@ -14,35 +18,61 @@ final class TheDriveBridge extends FeedExpander
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
+    private const string IMAGE_STYLE = 'max-width:100%;height:auto';
+
+    public const PARAMETERS = ['' => [
+        'proxy' => [
+            'name' => 'Proxy profile',
+            'type' => 'list',
+            'values' => [
+                'Direct (no proxy)' => 'direct',
+                'Cloudflare WARP' => 'cf',
+            ],
+            'defaultValue' => 'direct',
+            'title' => 'Server-side profile used for the feed and images. Configure PROXY_PROFILE_CF_PROXY_URL first',
+        ],
+        'embed_images' => [
+            'name' => 'Embed images',
+            'type' => 'list',
+            'values' => [
+                'Auto (follow proxy)' => 'auto',
+                'Always embed' => 'on',
+                'Never embed' => 'off',
+            ],
+            'defaultValue' => 'auto',
+            'title' => 'Download article images server-side and embed them as data URIs. Auto enables this whenever a proxy profile is selected',
+        ],
+    ]];
+
     public function collectData(): void
     {
-        $this->collectExpandableDatas('https://www.thedrive.com/feed', 20);
+        $this->collectExpandableDatas(self::URI . 'feed', 20);
     }
 
     protected function parseItem(array $item): array|false
     {
         $item = parent::parseItem($item);
-
         if (is_array($item) === false) {
             return false;
         }
 
-        $uri = $item['uri'] ?? '';
+        $uri = (string) ($item['uri'] ?? '');
         if (str_contains($uri, 'the-war-zone') === true) {
             return false;
         }
 
-        $content = $item['content'] ?? '';
+        $content = (string) ($item['content'] ?? '');
         $enclosures = $item['enclosures'] ?? [];
-
-        foreach ($enclosures as $attachment) {
-            if (is_string($attachment) === true && $attachment !== '') {
-                $content = '<img src="' . htmlspecialchars($attachment, ENT_QUOTES, 'UTF-8') . '">' . $content;
+        if (is_array($enclosures) === true) {
+            foreach ($enclosures as $attachment) {
+                if (is_string($attachment) === true && $attachment !== '') {
+                    $content = '<img src="' . e($this->maybeEmbedImage($attachment)) . '" style="' . self::IMAGE_STYLE . '">' . $content;
+                }
             }
         }
 
         if ($content !== '') {
-            $content = $this->processContent($content);
+            $content = $this->processContent($content, $uri);
         }
 
         $item['content'] = $content;
@@ -51,78 +81,78 @@ final class TheDriveBridge extends FeedExpander
         return $item;
     }
 
-    private function processContent(string $html): string
+    private function processContent(string $html, string $baseUrl): string
     {
-        $dom = parseHtmlDocument(
-            '<!DOCTYPE html><html><body>' . $html . '</body></html>'
-        );
+        $fragment = parseHtmlFragment($html);
+        if ($fragment === null) {
+            return $html;
+        }
 
-        $this->removeInstagramEmbeds($dom);
-        $this->replaceYoutubeEmbeds($dom);
-        $this->fixGettyImages($dom);
-
-        $body = $dom->querySelector('body');
+        $body = $fragment->querySelector('body');
         if ($body === null) {
             return $html;
         }
 
+        foreach ($body->querySelectorAll('.wp-block-embed-instagram') as $block) {
+            $block->remove();
+        }
+
+        $this->replaceYoutubeEmbeds($body);
+        $this->fixGettyImages($body);
+        $this->embedImages($body, $baseUrl);
+
         return $body->innerHTML;
     }
 
-    private function removeInstagramEmbeds(\Dom\HTMLDocument $dom): void
+    private function replaceYoutubeEmbeds(\Dom\Element $body): void
     {
-        $instagramBlocks = $dom->querySelectorAll('.wp-block-embed-instagram');
-        foreach ($instagramBlocks as $block) {
-            $block->remove();
-        }
-    }
-
-    private function replaceYoutubeEmbeds(\Dom\HTMLDocument $dom): void
-    {
-        $youtubeDivs = $dom->querySelectorAll('div.lazied-youtube-frame');
-
-        foreach ($youtubeDivs as $youtubeDiv) {
-            $videoId = $youtubeDiv->getAttribute('data-video-id');
-
-            if ($videoId === null || $videoId === '') {
+        foreach ($body->querySelectorAll('div.lazied-youtube-frame') as $youtubeDiv) {
+            $videoId = trim($youtubeDiv->getAttribute('data-video-id') ?? '');
+            if ($videoId === '') {
                 continue;
             }
 
-            $iframe = $dom->createElement('iframe');
-            $iframe->setAttribute('width', '560');
-            $iframe->setAttribute('height', '315');
-            $iframe->setAttribute('src', 'https://www.youtube.com/embed/' . $videoId);
-            $iframe->setAttribute('frameborder', '0');
-            $iframe->setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture');
-            $iframe->setAttribute('allowfullscreen', '');
+            $iframeHtml = video_embed_iframe('https://www.youtube.com/watch?v=' . $videoId, ['width' => 560, 'height' => 315]);
+            if ($iframeHtml === '') {
+                continue;
+            }
 
-            $youtubeDiv->replaceWith($iframe);
+            $iframe = parseHtmlFragment($iframeHtml)?->querySelector('iframe');
+            if ($iframe !== null) {
+                $youtubeDiv->replaceWith($iframe);
+            }
         }
     }
 
-    private function fixGettyImages(\Dom\HTMLDocument $dom): void
+    private function fixGettyImages(\Dom\Element $body): void
     {
-        $images = $dom->querySelectorAll('img');
-
-        foreach ($images as $img) {
+        foreach ($body->querySelectorAll('img') as $img) {
             $src = $img->getAttribute('src');
-            $dataSrc = $img->getAttribute('data-src');
-            $dataLazySrc = $img->getAttribute('data-lazy-src');
+            if ($src === null || $src === '') {
+                $dataSrc = $img->getAttribute('data-src');
+                $dataLazySrc = $img->getAttribute('data-lazy-src');
+                if ($dataSrc !== null && $dataSrc !== '') {
+                    $img->setAttribute('src', $dataSrc);
+                } elseif ($dataLazySrc !== null && $dataLazySrc !== '') {
+                    $img->setAttribute('src', $dataLazySrc);
+                }
+            }
+            $img->removeAttribute('data-src');
+            $img->removeAttribute('data-lazy-src');
+        }
+    }
 
-            if (($src === null || $src === '') && $dataSrc !== null && $dataSrc !== '') {
-                $img->setAttribute('src', $dataSrc);
+    private function embedImages(\Dom\Element $body, string $baseUrl): void
+    {
+        foreach ($body->querySelectorAll('img[src]') as $img) {
+            $src = trim($img->getAttribute('src') ?? '');
+            if ($src === '' || str_starts_with($src, 'data:') === true) {
+                continue;
             }
 
-            if (($src === null || $src === '') && $dataLazySrc !== null && $dataLazySrc !== '') {
-                $img->setAttribute('src', $dataLazySrc);
-            }
-
-            $finalSrc = $img->getAttribute('src');
-            if ($finalSrc !== null && $finalSrc !== '') {
-                $img->setAttribute('src', $finalSrc);
-                $img->removeAttribute('data-src');
-                $img->removeAttribute('data-lazy-src');
-            }
+            $img->setAttribute('src', $this->maybeEmbedImage(urljoin($baseUrl, $src)));
+            $img->removeAttribute('srcset');
+            $img->removeAttribute('sizes');
         }
     }
 }
