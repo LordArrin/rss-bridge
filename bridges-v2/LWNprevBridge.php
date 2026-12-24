@@ -309,10 +309,6 @@ EOD;
      */
     private function getItemPrefix(\Dom\Node $cat, array &$cats): string
     {
-        $cat1 = '';
-        $cat2 = '';
-        $cat3 = '';
-
         $catClass = $cat instanceof \Dom\Element ? (string) $cat->getAttribute('class') : '';
 
         if ($catClass === 'Cat3HL') {

@@ -1171,8 +1171,6 @@ final class CurlHttpClient implements HttpClient
             CURLOPT_HEADER              => false,
             CURLOPT_HTTPHEADER          => $httpHeaders,
             CURLOPT_RETURNTRANSFER      => true,
-            CURLOPT_FOLLOWLOCATION      => false,
-            CURLOPT_MAXREDIRS           => 0,
             CURLOPT_TIMEOUT             => $timeoutSeconds,
             CURLOPT_CONNECTTIMEOUT      => $connectTimeout,
             CURLOPT_NOSIGNAL            => true,
@@ -1183,7 +1181,7 @@ final class CurlHttpClient implements HttpClient
             CURLOPT_REDIR_PROTOCOLS_STR => 'http,https',
         ];
 
-        $configuredUa = $config['useragent'] ?? null;
+        $configuredUa = $config['useragent'];
         if (
             (is_string($configuredUa) === true && $configuredUa !== '')
             && ($impersonate === null || $optOutRequested === true)
@@ -1230,6 +1228,7 @@ final class CurlHttpClient implements HttpClient
             $curlOptions[$option] = $value;
         }
 
+        // Redirects are followed manually below; caller options must not re-enable them.
         $curlOptions[CURLOPT_FOLLOWLOCATION] = false;
         $curlOptions[CURLOPT_MAXREDIRS] = 0;
 

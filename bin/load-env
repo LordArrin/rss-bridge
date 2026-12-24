@@ -1144,7 +1144,6 @@ function normalizeEnv(array &$env, array $rules): array
         }
 
         $type = $rule['type'];
-        $parsed = null;
 
         if ($type === 'memory') {
             $parsed = parseMemorySize($original);

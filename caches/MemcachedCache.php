@@ -170,7 +170,7 @@ final class MemcachedCache extends AbstractCache
             return ['fresh' => null, 'stale' => null];
         }
 
-        $value = $item['value'] ?? null;
+        $value = $item['value'];
 
         if (is_array($value) === true && isset($value['__chunks']) === true) {
             $chunksList = $value['__chunks'];

@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
+use RSSBridge\Utils\Json;
+
+use function break_annoying_html_tags;
+use function e;
 
 final class WirecutterDealsBridge extends BridgeAbstract
 {
@@ -38,7 +42,12 @@ final class WirecutterDealsBridge extends BridgeAbstract
             throwServerException('Empty __NEXT_DATA__ content');
         }
 
-        $data = json_decode($jsonText, false);
+        try {
+            $data = Json::decode($jsonText, false);
+        } catch (\JsonException $e) {
+            throwServerException('Failed to parse __NEXT_DATA__ JSON: ' . $e->getMessage());
+        }
+
         if (is_object($data) === false) {
             throwServerException('Failed to parse __NEXT_DATA__ JSON');
         }
@@ -72,13 +81,19 @@ final class WirecutterDealsBridge extends BridgeAbstract
             $item['content'] = $this->generateContent($deal);
 
             if (isset($deal->categories) === true && is_array($deal->categories) === true) {
-                $item['categories'] = array_map('strval', $deal->categories);
+                $item['categories'] = [];
+                foreach ($deal->categories as $category) {
+                    $item['categories'][] = (string) $category;
+                }
             }
 
             if (is_numeric($dealDate) === true) {
                 $item['timestamp'] = (int)$dealDate;
             } elseif (is_string($dealDate) === true && $dealDate !== '') {
-                $item['timestamp'] = $dealDate;
+                $parsed = strtotime($dealDate);
+                if ($parsed !== false) {
+                    $item['timestamp'] = $parsed;
+                }
             }
 
             $this->items[] = $item;
@@ -184,7 +199,12 @@ final class WirecutterDealsBridge extends BridgeAbstract
 
         $structuredContentJson = $deal->structuredContent ?? null;
         if ($structuredContentJson !== null && $structuredContentJson !== '') {
-            $structuredContent = json_decode((string)$structuredContentJson, true);
+            try {
+                $structuredContent = Json::decode((string)$structuredContentJson);
+            } catch (\JsonException) {
+                $structuredContent = null;
+            }
+
             if (is_array($structuredContent) === true) {
                 $content .= '<p>&nbsp;</p>';
                 foreach ($structuredContent as $node) {
@@ -206,6 +226,6 @@ final class WirecutterDealsBridge extends BridgeAbstract
             }
         }
 
-        return $content;
+        return break_annoying_html_tags($content);
     }
 }

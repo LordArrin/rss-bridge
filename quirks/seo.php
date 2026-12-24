@@ -113,7 +113,6 @@ function html_find_seo_metadata(string|\Dom\HTMLDocument $html): array
             if ($elements->length > 0) {
                 $element = $elements->item(0);
                 if ($element !== null) {
-                    $field_value = '';
                     if ($field === 'canonical') {
                         $field_value = $element->getAttribute('href') ?? '';
                     } elseif ($field === 'time') {
@@ -281,12 +280,11 @@ function html_find_seo_metadata(string|\Dom\HTMLDocument $html): array
                                 if ($json_navigate_ok === false) {
                                     continue;
                                 }
-                                $field = $field[0] ?? null;
+                                $field = $field[0];
                             }
 
                             if (
-                                (is_string($field) === true || is_int($field) === true)
-                                && is_array($json_root) === true
+                                is_array($json_root) === true
                                 && array_key_exists($field, $json_root) === true
                             ) {
                                 $field_value = $json_root[$field];

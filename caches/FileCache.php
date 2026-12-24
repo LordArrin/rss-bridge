@@ -43,7 +43,7 @@ final class FileCache extends AbstractCache
 
         $config = array_merge($default, $config);
 
-        $pathRaw = $config['path'] ?? null;
+        $pathRaw = $config['path'];
         if (is_string($pathRaw) === false || $pathRaw === '') {
             throw new \Exception('The FileCache needs a path value');
         }

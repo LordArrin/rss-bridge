@@ -60,6 +60,9 @@ parameters:
 
     ignoreErrors: []
 
+includes:
+    - vendor/phpstan/phpstan/conf/bleedingEdge.neon
+
 rules:
     - RSSBridge\PHPStan\Rules\DomTagNameComparisonRule
     - RSSBridge\PHPStan\Rules\ForbidLanguageConstructsRule

@@ -128,15 +128,6 @@ return RectorConfig::configure()
             UseClassKeywordForClassNameResolutionRector::class => [
                 __DIR__ . '/rules',
             ],
-            FunctionFirstClassCallableRector::class => [
-                __DIR__ . '/bridges-v2/WirecutterDealsBridge.php',
-            ],
-            RemoveUnusedVariableAssignRector::class => [
-                __DIR__ . '/bridges-v2/GettrBridge.php',
-            ],
-            RemoveUnusedPrivateMethodParameterRector::class => [
-                __DIR__ . '/bridges-v2/GettrBridge.php',
-            ],
             StrictArrayParamDimFetchRector::class => [
                 __DIR__ . '/lib/dependencies.php',
             ],

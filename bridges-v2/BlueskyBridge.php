@@ -177,7 +177,6 @@ final class BlueskyBridge extends BridgeAbstract
         $didMatch = preg_match('/did:plc:[a-z2-7]{24}/', $userId);
         $exclude = ['alt', 'arpa', 'example', 'internal', 'invalid', 'local', 'localhost', 'onion'];
 
-        $did = '';
         if ($handleMatch === 1 && isset($handleRes[1]) === true && in_array($handleRes[1], $exclude, true) === false) {
             $did = $this->resolveHandle($userId);
         } elseif ($didMatch === 1) {

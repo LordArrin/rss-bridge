@@ -289,13 +289,10 @@ final class TrawlProxy extends ProxyAbstract
         }
 
         $body = $buffer;
-        $result = null;
 
         try {
             $decoded = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
-            if (is_array($decoded) === true) {
-                $result = $decoded;
-            }
+            $result = is_array($decoded) === true ? $decoded : null;
         } catch (\JsonException) {
             $result = null;
         }

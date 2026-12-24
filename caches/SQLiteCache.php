@@ -57,7 +57,7 @@ final class SQLiteCache extends AbstractCache
 
         $config = array_merge($default, $config);
 
-        $fileRaw = $config['file'] ?? null;
+        $fileRaw = $config['file'];
         if (is_string($fileRaw) === false || $fileRaw === '') {
             throw new \Exception('SQLiteCache needs a file path');
         }

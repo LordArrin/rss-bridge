@@ -618,13 +618,12 @@ final class TgWSProxy extends ProxyAbstract
         $cache = $this->cache;
         $cacheKey = '';
         $lockAcquired = false;
-
-        /** @var array{fresh: mixed, stale: mixed} $cached */
-        $cached = ['fresh' => null, 'stale' => null];
+        $staleRaw = null;
 
         if ($useCache === true && $cache instanceof CacheInterface) {
             $cacheKey = $this->buildCacheKey('binary_' . $url, $options);
             $cached = $cache->getWithStale($cacheKey);
+            $staleRaw = $cached['stale'];
 
             $fresh = $this->normalizeBinaryPayload($cached['fresh']);
             if ($fresh !== null) {
@@ -654,16 +653,14 @@ final class TgWSProxy extends ProxyAbstract
 
             return $payload;
         } catch (\Throwable $e) {
-            if ($useCache === true && $cache instanceof CacheInterface) {
-                $stale = $this->normalizeBinaryPayload($cached['stale']);
-                if ($stale !== null) {
-                    $this->log('warning', sprintf(
-                        'Returning stale binary cache for %s due to proxy error: %s',
-                        $url,
-                        $e->getMessage()
-                    ));
-                    return $stale;
-                }
+            $stale = $this->normalizeBinaryPayload($staleRaw);
+            if ($stale !== null) {
+                $this->log('warning', sprintf(
+                    'Returning stale binary cache for %s due to proxy error: %s',
+                    $url,
+                    $e->getMessage()
+                ));
+                return $stale;
             }
 
             throw $e;

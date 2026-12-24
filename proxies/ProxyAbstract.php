@@ -357,12 +357,11 @@ abstract class ProxyAbstract implements ProxyInterface
             $cacheKey = $this->buildCacheKey($url, $options);
         }
         $lockAcquired = false;
-
-        /** @var array{fresh: mixed, stale: mixed} $cached */
-        $cached = ['fresh' => null, 'stale' => null];
+        $stale = null;
 
         if ($useCache === true && $cache instanceof CacheInterface) {
             $cached = $cache->getWithStale($cacheKey);
+            $stale = $cached['stale'];
 
             if (is_string($cached['fresh']) === true && $cached['fresh'] !== '') {
                 $this->log('debug', sprintf('Cache hit (fresh) for %s', $url));
@@ -396,18 +395,13 @@ abstract class ProxyAbstract implements ProxyInterface
 
             return $html;
         } catch (\Throwable $e) {
-            if (
-                $useCache === true
-                && $cache instanceof CacheInterface
-                && is_string($cached['stale']) === true
-                && $cached['stale'] !== ''
-            ) {
+            if (is_string($stale) === true && $stale !== '') {
                 $this->log('warning', sprintf(
                     'Returning stale cache for %s due to proxy error: %s',
                     $url,
                     $e->getMessage()
                 ));
-                return $cached['stale'];
+                return $stale;
             }
 
             throw $e;
@@ -433,12 +427,11 @@ abstract class ProxyAbstract implements ProxyInterface
             $cacheKey = $this->buildCacheKey('binary_' . $url, $options);
         }
         $lockAcquired = false;
-
-        /** @var array{fresh: mixed, stale: mixed} $cached */
-        $cached = ['fresh' => null, 'stale' => null];
+        $staleRaw = null;
 
         if ($useCache === true && $cache instanceof CacheInterface) {
             $cached = $cache->getWithStale($cacheKey);
+            $staleRaw = $cached['stale'];
 
             $fresh = $this->normalizeBinaryPayload($cached['fresh']);
             if ($fresh !== null) {
@@ -469,16 +462,14 @@ abstract class ProxyAbstract implements ProxyInterface
 
             return $payload;
         } catch (\Throwable $e) {
-            if ($useCache === true && $cache instanceof CacheInterface) {
-                $stale = $this->normalizeBinaryPayload($cached['stale']);
-                if ($stale !== null) {
-                    $this->log('warning', sprintf(
-                        'Returning stale binary cache for %s due to proxy error: %s',
-                        $url,
-                        $e->getMessage()
-                    ));
-                    return $stale;
-                }
+            $stale = $this->normalizeBinaryPayload($staleRaw);
+            if ($stale !== null) {
+                $this->log('warning', sprintf(
+                    'Returning stale binary cache for %s due to proxy error: %s',
+                    $url,
+                    $e->getMessage()
+                ));
+                return $stale;
             }
 
             throw $e;

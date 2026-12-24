@@ -6,6 +6,8 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
+use function e;
+
 final class GettrBridge extends BridgeAbstract
 {
     public const NAME = 'Gettr.com';
@@ -13,6 +15,8 @@ final class GettrBridge extends BridgeAbstract
     public const DESCRIPTION = 'Fetches the latest posts from a GETTR user';
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 900;
+
+    private const string META_STYLE = 'margin:8px 0 0 0;color:#888;font-size:0.85em';
 
     public const PARAMETERS = [
         [
@@ -28,6 +32,12 @@ final class GettrBridge extends BridgeAbstract
                 'title' => 'Maximum number of items to return (maximum 20)',
                 'defaultValue' => 5,
                 'required' => true,
+            ],
+            'show_metadata' => [
+                'name' => 'Show post metadata',
+                'type' => 'checkbox',
+                'defaultValue' => false,
+                'title' => 'Append replies, likes, reposts, language and visibility to each post',
             ],
         ]
     ];
@@ -172,7 +182,9 @@ final class GettrBridge extends BridgeAbstract
             $content .= '</video>';
         }
 
-        $this->processMetadata($post);
+        if ((bool) $this->getInput('show_metadata') === true) {
+            $content .= $this->renderMetadata($post);
+        }
 
         return $content;
     }
@@ -182,12 +194,22 @@ final class GettrBridge extends BridgeAbstract
         return 'https://gettr.com/favicon.ico';
     }
 
-    private function processMetadata(object $post): void
+    private function renderMetadata(object $post): string
     {
-        $textLanguage = (string) ($post->txt_lang ?? 'en');
+        $language = (string) ($post->txt_lang ?? 'en');
         $replies = (int) ($post->cm ?? 0);
         $likes = (int) ($post->lkbpst ?? 0);
         $reposts = (int) ($post->shbpst ?? 0);
         $visibility = (string) ($post->vis ?? 'p');
+
+        $parts = [
+            'Replies: ' . number_format($replies),
+            'Likes: ' . number_format($likes),
+            'Reposts: ' . number_format($reposts),
+            'Language: ' . $language,
+            'Visibility: ' . ($visibility === 'p' ? 'public' : $visibility),
+        ];
+
+        return '<p style="' . self::META_STYLE . '">' . e(implode(' · ', $parts)) . '</p>';
     }
 }

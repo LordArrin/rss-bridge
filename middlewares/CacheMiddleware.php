@@ -81,17 +81,16 @@ final class CacheMiddleware implements Middleware
         $bypassCache = $customTimeoutEnabled === true && self::toInt($request->get('_cache_timeout', -1), -1) === 0;
 
         $lockAcquired = false;
-        $staleResponse = null;
 
         if ($bypassCache === false) {
             $entry = $this->cache->getWithStale($cacheKey);
-            $freshResponse = $entry['fresh'] ?? null;
+            $freshResponse = $entry['fresh'];
 
             if ($freshResponse instanceof Response) {
                 return $this->serveCached($request, $freshResponse);
             }
 
-            $staleCandidate = $entry['stale'] ?? null;
+            $staleCandidate = $entry['stale'];
             $staleResponse = $staleCandidate instanceof Response ? $staleCandidate : null;
 
             $backoff = $this->readBackoff($cacheKey);
@@ -270,7 +269,7 @@ final class CacheMiddleware implements Middleware
             usleep(self::COLD_POLL_MS * 1000);
             $waited += self::COLD_POLL_MS;
             $entry = $this->cache->getWithStale($cacheKey);
-            $fresh = $entry['fresh'] ?? null;
+            $fresh = $entry['fresh'];
             if ($fresh instanceof Response) {
                 return $fresh;
             }

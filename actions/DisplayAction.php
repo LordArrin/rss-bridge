@@ -178,7 +178,6 @@ final class DisplayAction implements ActionInterface
     private function createResponse(Request $request, BridgeAbstract $bridge, FormatInterface $formatObj, int $ttl): Response
     {
         $items = [];
-        $feed = [];
         $dataKey = $request->getDataCacheKey();
         $payload = null;
         $stalePayload = null;
@@ -187,8 +186,8 @@ final class DisplayAction implements ActionInterface
 
         if ($ttl > 0) {
             $entry = $this->cache->getWithStale($dataKey);
-            $payload = $this->normalizeDataPayload($entry['fresh'] ?? null);
-            $stalePayload = $this->normalizeDataPayload($entry['stale'] ?? null);
+            $payload = $this->normalizeDataPayload($entry['fresh']);
+            $stalePayload = $this->normalizeDataPayload($entry['stale']);
 
             if ($payload === null) {
                 if ($this->cache->acquireLock($dataKey, self::dataLockTtl()) === true) {
@@ -412,7 +411,7 @@ final class DisplayAction implements ActionInterface
             $waited += self::DATA_POLL_MS;
 
             $entry = $this->cache->getWithStale($dataKey);
-            $payload = $this->normalizeDataPayload($entry['fresh'] ?? null);
+            $payload = $this->normalizeDataPayload($entry['fresh']);
             if ($payload !== null) {
                 return ['payload' => $payload, 'lock' => false];
             }
@@ -497,13 +496,13 @@ final class DisplayAction implements ActionInterface
         if (is_string($stored) === true && $stored !== '') {
             try {
                 $decoded = Json::decode($stored);
-
-                if (is_array($decoded) === true && isset($decoded['count']) === true && is_int($decoded['count']) === true) {
-                    $report = $decoded;
-                    $count = $decoded['count'];
-                }
             } catch (\JsonException) {
-                $report = null;
+                $decoded = null;
+            }
+
+            if (is_array($decoded) === true && isset($decoded['count']) === true && is_int($decoded['count']) === true) {
+                $report = $decoded;
+                $count = $decoded['count'];
             }
         }
 

@@ -50,22 +50,22 @@ final class HaveIBeenPwnedBridge extends BridgeAbstract
 
     private const array BREACH_TYPES = [
         'IsVerified' => [
-            false => 'Unverified breach, may be sourced from elsewhere',
+            0 => 'Unverified breach, may be sourced from elsewhere',
         ],
         'IsFabricated' => [
-            true => 'Fabricated breach, likely not legitimate',
+            1 => 'Fabricated breach, likely not legitimate',
         ],
         'IsSensitive' => [
-            true => 'Sensitive breach, not publicly searchable',
+            1 => 'Sensitive breach, not publicly searchable',
         ],
         'IsRetired' => [
-            true => 'Retired breach, removed from system',
+            1 => 'Retired breach, removed from system',
         ],
         'IsSpamList' => [
-            true => 'Spam list, used for spam marketing',
+            1 => 'Spam list, used for spam marketing',
         ],
         'IsMalware' => [
-            true => 'Malware breach',
+            1 => 'Malware breach',
         ],
     ];
 
@@ -173,8 +173,13 @@ EOD;
 
         foreach (self::BREACH_TYPES as $type => $message) {
             $breachValue = $breach[$type] ?? null;
-            if (is_bool($breachValue) === true && isset($message[$breachValue]) === true) {
-                $content .= $message[$breachValue] . '.<br>';
+            if (is_bool($breachValue) === false) {
+                continue;
+            }
+
+            $key = (int) $breachValue;
+            if (isset($message[$key]) === true) {
+                $content .= $message[$key] . '.<br>';
             }
         }
 

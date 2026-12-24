@@ -105,7 +105,6 @@ final class SkyArteBridge extends BridgeAbstract
 
         $event = [
             'title' => (string) ($card['title']['typography']['text'] ?? '(untitled)'),
-            'content' => '',
             'categories' => [],
             'enclosures' => [],
         ];

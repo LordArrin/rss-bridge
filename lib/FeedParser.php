@@ -82,7 +82,6 @@ final class FeedParser
             $titleNode = $root->querySelector('title');
             $feed['title'] = $titleNode !== null ? $this->getNodeText($titleNode) : '';
 
-            $feed['uri'] = '';
             foreach ($root->querySelectorAll('link') as $link) {
                 $rel = $this->getNodeAttr($link, 'rel');
                 if ($rel === 'alternate' || $rel === null || $rel === '') {
