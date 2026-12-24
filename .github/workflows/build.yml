@@ -155,6 +155,7 @@ jobs:
       - name: Sign manifests (keyless, GitHub OIDC, OCI referrers)
         env:
           DATE: ${{ needs.prepare.outputs.date }}
+          COSIGN_EXPERIMENTAL: '1'
         run: |
           set -eu
           IMG="${REGISTRY}/${IMAGE_NAME}"
@@ -196,6 +197,7 @@ jobs:
       - name: Sync images to Docker Hub and sign
         env:
           DATE: ${{ needs.prepare.outputs.date }}
+          COSIGN_EXPERIMENTAL: '1'
         run: |
           set -eu
           IMG="${IMAGE_NAME}"
