@@ -9,17 +9,26 @@ use RSSBridge\Utils\Json;
 
 use function e;
 use function extractFromDelimiters;
+use function strip_invisible_unicode;
+use function urljoin;
 
-final class AppleAppStoreBridge extends BridgeAbstract
+final class AppleUpdatesBridge extends BridgeAbstract
 {
-    public const NAME = 'Apple App Store';
-    public const URI = 'https://apps.apple.com/';
-    public const DESCRIPTION = 'Returns version updates for a specific application';
+    public const NAME = 'Apple Updates';
+    public const URI = 'https://www.apple.com/';
+    public const DESCRIPTION = 'Apple security releases and App Store application version updates';
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
+    private const string SECURITY_PAGE_URL = 'https://support.apple.com/%s/100100';
+    private const string DEFAULT_LOCALE = 'en-us';
+    private const string DEFAULT_PROXY_PROFILE = 'direct';
+    private const int PROXY_TIMEOUT_MS = 120000;
+    private const int DEFAULT_LIMIT = 20;
+    private const int MAX_LIMIT = 400;
+
     private const string SERVER_DATA_TAG = '<script type="application/json" id="serialized-server-data">';
-    private const string APCU_KEY_PREFIX = 'AppleAppStoreBridge_months_';
+    private const string APCU_KEY_PREFIX = 'AppleUpdatesBridge_months_';
     private const int MONTH_MAP_TTL = 2592000;
     private const int YEAR_GRACE_S = 172800;
 
@@ -66,7 +75,55 @@ final class AppleAppStoreBridge extends BridgeAbstract
     ];
 
     public const PARAMETERS = [
-        '' => [
+        'Security Releases' => [
+            'locale' => [
+                'name' => 'Language',
+                'type' => 'list',
+                'values' => [
+                    'Arabic' => 'ar-sa',
+                    'Chinese (Simplified)' => 'zh-cn',
+                    'Chinese (Traditional)' => 'zh-tw',
+                    'Chinese (Hong Kong)' => 'zh-hk',
+                    'Croatian' => 'hr-hr',
+                    'Czech' => 'cs-cz',
+                    'Danish' => 'da-dk',
+                    'Dutch' => 'nl-nl',
+                    'English' => 'en-us',
+                    'Finnish' => 'fi-fi',
+                    'French' => 'fr-fr',
+                    'French (Canada)' => 'fr-ca',
+                    'German' => 'de-de',
+                    'Greek' => 'el-gr',
+                    'Hebrew' => 'he-il',
+                    'Hungarian' => 'hu-hu',
+                    'Indonesian' => 'id-id',
+                    'Italian' => 'it-it',
+                    'Japanese' => 'ja-jp',
+                    'Korean' => 'ko-kr',
+                    'Norwegian' => 'no-no',
+                    'Polish' => 'pl-pl',
+                    'Portuguese (Brazil)' => 'pt-br',
+                    'Portuguese (Portugal)' => 'pt-pt',
+                    'Romanian' => 'ro-ro',
+                    'Russian' => 'ru-ru',
+                    'Slovak' => 'sk-sk',
+                    'Spanish' => 'es-es',
+                    'Swedish' => 'sv-se',
+                    'Thai' => 'th-th',
+                    'Turkish' => 'tr-tr',
+                    'Ukrainian' => 'uk-ua',
+                ],
+                'defaultValue' => self::DEFAULT_LOCALE,
+                'title' => 'Language of the release names, device lists and dates',
+            ],
+            'limit' => [
+                'name' => 'Limit',
+                'type' => 'number',
+                'defaultValue' => self::DEFAULT_LIMIT,
+                'title' => 'Maximum number of releases to return (newest first)',
+            ],
+        ],
+        'App Store' => [
             'id' => [
                 'name' => 'Application ID',
                 'type' => 'text',
@@ -147,21 +204,204 @@ final class AppleAppStoreBridge extends BridgeAbstract
                 'defaultValue' => 'US',
             ],
         ],
+        'global' => [
+            'proxy' => [
+                'name' => 'Proxy profile',
+                'type' => 'list',
+                'values' => [
+                    'Direct (no proxy)' => 'direct',
+                    'Cloudflare WARP' => 'cf',
+                ],
+                'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+                'title' => 'Server-side profile used for every request. Configure PROXY_PROFILE_CF_PROXY_URL first',
+            ],
+        ],
     ];
 
     private ?string $appName = null;
     private ?string $authorName = null;
     private string $htmlUrl = '';
-    private string $locale = 'en_US';
+    private string $appLocale = 'en_US';
     private mixed $lookupData = null;
     private bool $lookupDone = false;
 
     public function getName(): string
     {
-        return $this->appName ?? parent::getName();
+        if ($this->queriedContext === 'App Store') {
+            return $this->appName ?? self::NAME;
+        }
+
+        return 'Apple Security Releases';
+    }
+
+    public function getURI(): string
+    {
+        if ($this->queriedContext === 'App Store') {
+            return $this->makeHtmlUrl();
+        }
+
+        return sprintf(self::SECURITY_PAGE_URL, $this->getLocale());
     }
 
     public function collectData(): void
+    {
+        if ($this->queriedContext === 'App Store') {
+            $this->collectAppStore();
+            return;
+        }
+
+        $this->collectSecurityReleases();
+    }
+
+    private function collectSecurityReleases(): void
+    {
+        $locale = $this->getLocale();
+        $limit = clamp((int) ($this->getInput('limit') ?? self::DEFAULT_LIMIT), 1, self::MAX_LIMIT);
+        $url = sprintf(self::SECURITY_PAGE_URL, $locale);
+
+        $dom = $this->fetchDom($url);
+        $table = $dom->querySelector('table');
+        if ($table === null) {
+            throwServerException('Could not find the security releases table. The page layout may have changed.');
+        }
+
+        $count = 0;
+        foreach ($table->querySelectorAll('tr') as $row) {
+            if ($count >= $limit) {
+                break;
+            }
+
+            $anchor = $row->querySelector('td a');
+            if ($anchor === null) {
+                continue;
+            }
+
+            $name = strip_invisible_unicode(trim($anchor->textContent ?? ''));
+            $href = trim($anchor->getAttribute('href') ?? '');
+            if ($name === '' || $href === '') {
+                continue;
+            }
+
+            $cells = $row->querySelectorAll('td');
+            if ($cells->length < 3) {
+                continue;
+            }
+
+            $availableFor = strip_invisible_unicode(trim($cells->item(1)->textContent ?? ''));
+            $dateText = trim($cells->item(2)->textContent ?? '');
+
+            $uri = urljoin($url, $href);
+            $timestamp = $this->parseReleaseDate($dateText, $locale);
+            $uid = preg_match('#/(\d+)/?$#', $uri, $match) === 1 ? $match[1] : $uri;
+
+            $item = [
+                'title' => $name,
+                'uri' => $uri,
+                'uid' => $uid,
+                'content' => '<p>' . e($availableFor !== '' ? $availableFor : $name) . '</p>',
+            ];
+            if ($timestamp !== null) {
+                $item['timestamp'] = $timestamp;
+            }
+
+            $this->items[] = $item;
+            $count++;
+        }
+
+        if ($this->items === []) {
+            throwServerException('No security releases found. The page layout may have changed.');
+        }
+    }
+
+    private function getLocale(): string
+    {
+        $locale = strtolower(trim((string) $this->getInput('locale')));
+
+        return preg_match('/^[a-z]{2}-[a-z]{2}$/', $locale) === 1 ? $locale : self::DEFAULT_LOCALE;
+    }
+
+    private function getProfile(): string
+    {
+        $profile = (string) $this->getInput('proxy');
+
+        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+    }
+
+    private function fetchDom(string $url): \Dom\HTMLDocument
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getSimpleHTMLDOM($url);
+        }
+
+        return getProtectedSimpleHTMLDOM($url, $profile, ['timeout' => self::PROXY_TIMEOUT_MS]);
+    }
+
+    private function fetchContents(string $url): string
+    {
+        $profile = $this->getProfile();
+        if ($profile === self::DEFAULT_PROXY_PROFILE) {
+            return getContents($url);
+        }
+
+        return getProtectedContents($url, $profile, ['timeout' => self::PROXY_TIMEOUT_MS]);
+    }
+
+    private function parseReleaseDate(string $text, string $locale): ?int
+    {
+        $text = trim(preg_replace('/[\s\x{00A0}\x{202F}\x{2009}]+/u', ' ', $text) ?? $text);
+        if ($text === '') {
+            return null;
+        }
+
+        $cjk = $this->cjkTimestamp($text);
+        if ($cjk !== null) {
+            return $cjk;
+        }
+
+        $map = $this->monthNames(str_replace('-', '_', $locale));
+        if (is_array($map) === false) {
+            return null;
+        }
+
+        $haystack = $this->normalizeMonthText($text);
+        $month = 0;
+        foreach ($map as $name => $number) {
+            if (is_string($name) === true && is_int($number) === true && str_contains($haystack, $name) === true) {
+                $month = $number;
+                break;
+            }
+        }
+        if ($month === 0) {
+            return null;
+        }
+
+        $numbers = [];
+        if (preg_match_all('/\d+/u', $text, $matches) !== false) {
+            $numbers = $matches[0];
+        }
+
+        $day = 0;
+        $year = 0;
+        foreach ($numbers as $number) {
+            $value = (int) $number;
+            if ($year === 0 && strlen($number) === 4) {
+                $year = $value;
+                continue;
+            }
+            if ($day === 0 && $value >= 1 && $value <= 31) {
+                $day = $value;
+            }
+        }
+
+        if ($day === 0) {
+            return null;
+        }
+
+        return $this->datedTimestamp($year, $month, $day);
+    }
+
+    private function collectAppStore(): void
     {
         $data = $this->getAppData();
         $this->extractAppDetails($data);
@@ -197,7 +437,7 @@ final class AppleAppStoreBridge extends BridgeAbstract
             $url = sprintf('https://itunes.apple.com/lookup?id=%s&country=%s', urlencode($id), urlencode($country));
 
             try {
-                $this->lookupData = Json::decode(getContents($url));
+                $this->lookupData = Json::decode($this->fetchContents($url));
             } catch (\Throwable $e) {
                 $this->logger?->info(sprintf('Apple App Store lookup for id %s failed: %s', $id, $e->getMessage()));
             }
@@ -252,10 +492,10 @@ final class AppleAppStoreBridge extends BridgeAbstract
 
     private function getAppData(): mixed
     {
-        $content = getContents($this->appUrl());
+        $content = $this->fetchContents($this->appUrl());
 
         if (preg_match('/<html[^>]*\blang="([^"]+)"/i', $content, $langMatch) === 1) {
-            $this->locale = str_replace('-', '_', $langMatch[1]);
+            $this->appLocale = str_replace('-', '_', $langMatch[1]);
         }
 
         $raw = extractFromDelimiters($content, self::SERVER_DATA_TAG, '</script>');
@@ -479,7 +719,7 @@ final class AppleAppStoreBridge extends BridgeAbstract
 
     private function monthFromText(string $text): ?int
     {
-        $map = $this->monthNames();
+        $map = $this->monthNames($this->appLocale);
         if (is_array($map) === false) {
             return null;
         }
@@ -495,23 +735,23 @@ final class AppleAppStoreBridge extends BridgeAbstract
         return null;
     }
 
-    private function monthNames(): mixed
+    private function monthNames(string $locale): mixed
     {
-        $cacheKey = self::APCU_KEY_PREFIX . $this->locale;
+        $cacheKey = self::APCU_KEY_PREFIX . $locale;
         $cached = apcu_fetch($cacheKey, $success);
         if ($success === true && is_array($cached) === true && $cached !== []) {
             return $cached;
         }
 
         $map = [];
-        $locales = [$this->locale, 'en_US'];
+        $locales = [$locale, 'en_US'];
         $patterns = ['d MMMM', 'd MMM', 'd LLLL', 'd LLL'];
         $utc = new \DateTimeZone('UTC');
 
-        foreach ($locales as $locale) {
+        foreach ($locales as $loc) {
             foreach ($patterns as $pattern) {
                 try {
-                    $formatter = new \IntlDateFormatter($locale, \IntlDateFormatter::NONE, \IntlDateFormatter::NONE, $utc, \IntlDateFormatter::GREGORIAN, $pattern);
+                    $formatter = new \IntlDateFormatter($loc, \IntlDateFormatter::NONE, \IntlDateFormatter::NONE, $utc, \IntlDateFormatter::GREGORIAN, $pattern);
 
                     for ($month = 1; $month <= 12; $month++) {
                         $date = \DateTimeImmutable::createFromFormat('!Y-n-j', '2026-' . $month . '-15', $utc);
@@ -532,7 +772,7 @@ final class AppleAppStoreBridge extends BridgeAbstract
                         $map[$name] = $month;
                     }
                 } catch (\Throwable $e) {
-                    $this->logger?->info(sprintf('Apple App Store month names for %s unavailable: %s', $locale, $e->getMessage()));
+                    $this->logger?->info(sprintf('Apple month names for %s unavailable: %s', $loc, $e->getMessage()));
                 }
             }
         }
