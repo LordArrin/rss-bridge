@@ -63,10 +63,6 @@ final class RuStoreBridge extends BridgeAbstract
 
         $versions = $this->parseJsonLd($html);
         if ($versions === []) {
-            $versions = $this->parseNextJsPayload($html);
-        }
-
-        if ($versions === []) {
             throwServerException('No version data found.');
         }
 
@@ -215,6 +211,16 @@ final class RuStoreBridge extends BridgeAbstract
                 if (is_array($element) === false) {
                     continue;
                 }
+
+                // New layout wraps UpdateAction in a ListItem:
+                // {"@type":"ListItem","position":N,"item":{"@type":"UpdateAction",...}}
+                if (($element['@type'] ?? null) === 'ListItem') {
+                    $element = $element['item'] ?? null;
+                    if (is_array($element) === false) {
+                        continue;
+                    }
+                }
+
                 if (($element['@type'] ?? null) !== 'UpdateAction') {
                     continue;
                 }
@@ -234,98 +240,6 @@ final class RuStoreBridge extends BridgeAbstract
             }
         }
         return $versions;
-    }
-
-    /**
-     * @return list<array{versionName: string, whatsNew: string, date: string}>
-     */
-    private function parseNextJsPayload(string $html): array
-    {
-        $marker = '"versions":[';
-        $pos = strpos($html, $marker);
-        if ($pos === false) {
-            $pos = strpos($html, '"versions" : [');
-        }
-        if ($pos === false) {
-            return [];
-        }
-
-        $arrayStart = $pos + strlen($marker);
-        $arrayEnd = $this->findMatchingBracket($html, $arrayStart - 1, '[', ']');
-        if ($arrayEnd === false) {
-            return [];
-        }
-
-        $json = '[' . substr($html, $arrayStart, $arrayEnd - $arrayStart) . ']';
-        if (json_validate($json) === false) {
-            return [];
-        }
-
-        try {
-            $data = json_decode($json, associative: true, flags: JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return [];
-        }
-
-        if (is_array($data) === false) {
-            return [];
-        }
-
-        $versions = [];
-        foreach ($data as $v) {
-            if (is_array($v) === false) {
-                continue;
-            }
-            if (isset($v['versionName']) === false) {
-                continue;
-            }
-            $versions[] = [
-                'versionName' => (string) $v['versionName'],
-                'whatsNew' => (string) ($v['whatsNew'] ?? ''),
-                'date' => (string) ($v['appVerUpdatedAt'] ?? ''),
-            ];
-        }
-        return $versions;
-    }
-
-    private function findMatchingBracket(string $str, int $openPos, string $openChar, string $closeChar): int|false
-    {
-        $depth = 0;
-        $inString = false;
-        $escape = false;
-
-        for ($i = $openPos, $len = strlen($str); $i < $len; $i++) {
-            $c = $str[$i];
-
-            if ($escape === true) {
-                $escape = false;
-                continue;
-            }
-
-            if ($c === '\\') {
-                $escape = true;
-                continue;
-            }
-
-            if ($c === '"') {
-                $inString = ($inString === false);
-                continue;
-            }
-
-            if ($inString === true) {
-                continue;
-            }
-
-            if ($c === $openChar) {
-                $depth++;
-            } elseif ($c === $closeChar) {
-                $depth--;
-                if ($depth === 0) {
-                    return $i;
-                }
-            }
-        }
-        return false;
     }
 
     private function formatChangelog(string $text): string
@@ -456,7 +370,8 @@ final class RuStoreBridge extends BridgeAbstract
             'uri' => self::BASE_URL . urlencode($this->package) . self::VERSIONS_PATH . '#v' . urlencode($version['versionName']),
             'title' => $version['versionName'],
             'content' => $this->formatChangelog($version['whatsNew']),
-            'uid' => sprintf('rustore-%s-%s', $this->package, $version['versionName']),
+            // versionName alone can repeat (the site lists two 11.0 releases); the date keeps uid unique.
+            'uid' => sprintf('rustore-%s-%s-%s', $this->package, $version['versionName'], $version['date']),
             'timestamp' => $timestamp,
         ];
     }
