@@ -113,13 +113,21 @@ final class DirectProxy extends ProxyAbstract
      */
     private function curlOptions(array $options): array
     {
+        $curlOptions = [];
+
         $timeoutMs = self::toInt($options['timeout'] ?? 0, 0);
         if ($timeoutMs > 0) {
             // CURLOPT_TIMEOUT = 0 means "no timeout" in libcurl - a sub-second
             // option must never turn into an unbounded request.
-            return [CURLOPT_TIMEOUT => max(1, intdiv($timeoutMs, 1000))];
+            $curlOptions[CURLOPT_TIMEOUT] = max(1, intdiv($timeoutMs, 1000));
         }
 
-        return [];
+        $postData = $options['post_data'] ?? null;
+        if (is_string($postData) === true && $postData !== '') {
+            $curlOptions[CURLOPT_POST] = true;
+            $curlOptions[CURLOPT_POSTFIELDS] = $postData;
+        }
+
+        return $curlOptions;
     }
 }

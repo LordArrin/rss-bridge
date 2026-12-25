@@ -369,12 +369,20 @@ final class CFProxy extends ProxyAbstract
             $timeout = max(1, min($timeout, (int) floor($remaining)));
         }
 
-        return [
+        $curlOptions = [
             CURLOPT_CONNECTTIMEOUT => $this->connectTimeout,
             CURLOPT_TIMEOUT => $timeout,
             CURLOPT_LOW_SPEED_LIMIT => $this->lowSpeedLimit,
             CURLOPT_LOW_SPEED_TIME => $this->lowSpeedTime,
         ];
+
+        $postData = $options['post_data'] ?? null;
+        if (is_string($postData) === true && $postData !== '') {
+            $curlOptions[CURLOPT_POST] = true;
+            $curlOptions[CURLOPT_POSTFIELDS] = $postData;
+        }
+
+        return $curlOptions;
     }
 
     /**
