@@ -27,7 +27,6 @@ This guide covers bridge development for this fork. It assumes familiarity with 
 | Input access | Wrapper helpers | Direct `(int)`/`(string)`/`(bool)` casts of `getInput()` |
 | Markdown | Embedded Parsedown | `markdownToHtml()` quirks helper |
 | URL joining | Embedded | `urljoin()` (`busybee/urljoin`) |
-| Retries / throttling | Manual `sleep()` loops | HTTP client retries + proxy backoff + cache |
 | Bridge loading | Direct `include` | Sandboxed loading via `SafeBridgeLoader` |
 | Configuration | INI files only | Environment variables (system) + `.bridges` (tokens) |
 
@@ -130,7 +129,6 @@ These are preferences for new and updated code. They keep the codebase consisten
 | `@mb_convert_encoding(...)` / `@anything` | Explicit checks; charset is handled by `getSimpleHTMLDOM()` |
 | `throw new \Exception(...)` / `\RuntimeException` | `throwServerException()` / `throwClientException()` / ... |
 | Empty `catch (\Exception $e) {}` | Handle, log, or rethrow (see "Catch breadth" below) |
-| `sleep()` / `usleep()` retry loops | Rely on HTTP client retries + proxy backoff + cache |
 | `global $container` / `$container['http_client']` | Injected `$this->cache` / `$this->logger`; `getContents()` / `getProtected*()` |
 | `getenv('...')` in bridge code | `CONFIGURATION` + `getOption()`; the framework reads system env |
 | `uniqid()` / `rand()` as `uid` fallback | Stable natural ID (URL, platform ID) |
@@ -1022,7 +1020,6 @@ throw new \HttpException('Not Found', 404);
 Guidelines:
 - Prefer the `throw*Exception()` helpers over generic `\Exception`/`\RuntimeException` so the framework maps the correct client status.
 - Avoid empty `catch` blocks; catch narrowly in the main flow, handle/log/rethrow (see "Catch breadth" above).
-- Do not add `sleep()`/`usleep()` retry loops; the HTTP client and proxies already retry with backoff and stale-while-revalidate.
 
 `getContents()` throws `HttpException::fromResponse()` automatically on non-2xx; Cloudflare pages raise `CloudFlareException`. `Retry-After` is parsed into `HttpException::$retryAfter` and used only to size the server-side backoff window (floored 120 s, capped 3600 s) — never forwarded to the client.
 
@@ -1291,7 +1288,7 @@ Or composer lint, composer lint:fix, composer stan.
 
 ```
 
-Or `composer lint`, `composer lint:fix`, `composer stan`. From inside the Docker container (PHP exposed as `php86`):
+Or `composer lint`, `composer lint:fix`, `composer stan`. From inside the Docker container (PHP exposed as `php`):
 
 ```bash
 docker exec rss-bridge php /app/vendor/bin/phpcs --standard=phpcs.xml bridges-v2/YourBridge.php
@@ -1331,7 +1328,6 @@ git update-index --chmod=-x bridges-v2/YourBridge.php
 4. **Clean malformed HTML** — `parseHtmlDocument()`; `tidy` only for severe cases.
 5. **Batch API requests** — parallel/batch endpoints when available.
 6. **Appropriate TTLs** — static 24-48 h, frequent 15-60 min, real-time 1-5 min.
-7. **No sleep-based throttling** — rely on the HTTP cache, client retries, and proxy backoff.
 
 ## Checklist Before Committing
 

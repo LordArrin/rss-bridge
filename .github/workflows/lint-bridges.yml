@@ -8,6 +8,17 @@ on:
       - 'lib/**'
       - 'quirks/**'
       - 'rules/**'
+      - 'actions/**'
+      - 'formats/**'
+      - 'caches/**'
+      - 'middlewares/**'
+      - 'proxies/**'
+      - 'templates/**'
+      - 'tests/**'
+      - 'bin/**'
+      - '.github/**'
+      - 'index.php'
+      - 'rector.php'
       - 'phpcs.xml'
       - 'phpstan.neon'
       - 'phpcompatibility.xml'
@@ -17,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       check_mode:
-        description: 'Check mode'
+        description: 'phpcbf auto-fix scope (PR only; analysis is always full)'
         required: true
         type: choice
         options:
@@ -111,12 +122,12 @@ jobs:
 
           if [ -z "$FILES" ]; then
             echo "has_files=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No bridge files to check."
+            echo "::notice::No bridge files for phpcbf auto-fix."
           else
             echo "has_files=true" >> "$GITHUB_OUTPUT"
             echo "files=$FILES" >> "$GITHUB_OUTPUT"
             echo ""
-            echo "Files to check:"
+            echo "Bridge files for phpcbf auto-fix:"
             echo "$FILES" | tr ' ' '\n'
           fi
 
@@ -142,25 +153,46 @@ jobs:
           commit_user_email: "github-actions[bot]@users.noreply.github.com"
           commit_options: '--no-verify'
 
-      - name: Run phpcs on bridges-v2 (errors fail, warnings reported)
-        if: steps.changed.outputs.has_files == 'true'
+      - name: Run phpcs on the whole project (errors fail, warnings reported)
         run: |
           ./vendor/bin/phpcs --config-set ignore_warnings_on_exit 1
           ./vendor/bin/phpcs \
-            ${{ steps.changed.outputs.files }} \
             --standard=phpcs.xml \
             --extensions=php \
             --no-cache \
             -p
 
-      - name: Run PHPStan on changed bridges
-        if: steps.changed.outputs.has_files == 'true'
+      - name: Run PHPStan on the whole project
         run: |
-          echo "### Checking bridges-v2 with PHPStan ###"
+          echo "### Checking the whole project with PHPStan (level 8) ###"
           ./vendor/bin/phpstan analyse \
-            ${{ steps.changed.outputs.files }} \
             --no-progress \
             --error-format=github
+
+  rector:
+    name: Rector (dry-run)
+    runs-on: ubuntu-26.04-arm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.6'
+          tools: composer:v2
+          coverage: none
+
+      - name: Install Composer dependencies
+        run: |
+          composer install --no-interaction --no-progress --prefer-dist
+          find vendor/bin -type f -exec chmod +x {} \;
+
+      - name: Run Rector dry-run
+        run: |
+          echo "### Rector $(./vendor/bin/rector --version) ###"
+          ./vendor/bin/rector process --dry-run --no-progress
 
   compat:
     name: PHPCompatibility (8.6+)
@@ -184,7 +216,7 @@ jobs:
 
       - name: Run PHPCompatibility
         run: |
-          ./vendor/bin/phpcs . \
+          ./vendor/bin/phpcs \
             --standard=phpcompatibility.xml \
             --extensions=php \
             --no-cache \

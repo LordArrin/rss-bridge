@@ -4,9 +4,20 @@
          bootstrap="vendor/autoload.php"
          colors="true"
          cacheDirectory=".phpunit.cache"
-         failOnWarning="true"
+         executionOrder="defects"
+         requireCoverageMetadata="false"
+         beStrictAboutOutputDuringTests="true"
+         failOnEmptyTestSuite="true"
          failOnRisky="true"
-         beStrictAboutOutputDuringTests="true">
+         failOnWarning="true"
+         failOnDeprecation="true"
+         failOnNotice="true"
+         failOnPhpunitDeprecation="true"
+         displayDetailsOnTestsThatTriggerDeprecations="true"
+         displayDetailsOnTestsThatTriggerWarnings="true"
+         displayDetailsOnTestsThatTriggerNotices="true"
+         displayDetailsOnTestsThatTriggerErrors="true"
+         displayDetailsOnPhpunitDeprecations="true">
     <testsuites>
         <testsuite name="unit">
             <directory>tests</directory>
@@ -15,6 +26,13 @@
     <source>
         <include>
             <directory>lib</directory>
+            <directory>actions</directory>
+            <directory>bridges-v2</directory>
+            <directory>caches</directory>
+            <directory>formats</directory>
+            <directory>middlewares</directory>
+            <directory>proxies</directory>
+            <directory>quirks</directory>
         </include>
     </source>
 </phpunit>
