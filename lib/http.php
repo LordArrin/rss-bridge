@@ -39,14 +39,16 @@ final class IpResolver
         '192.0.0.0/24',
         '192.0.2.0/24',
         '192.168.0.0/16',
+        '192.88.99.0/24',
         '198.18.0.0/15',
         '198.51.100.0/24',
+        '2001::/32',
         '203.0.113.0/24',
         '224.0.0.0/4',
         '240.0.0.0/4',
+        '64:ff9b:1::/48',
         '::/128',
         '::1/128',
-        '64:ff9b:1::/48',
         'fc00::/7',
         'fe80::/10',
         'ff00::/8',
@@ -1177,8 +1179,6 @@ final class CurlHttpClient implements HttpClient
             // Advertise and transparently decode all supported content encodings.
             // Callers may override via curl_options; this is the safe default.
             CURLOPT_ENCODING            => '',
-            CURLOPT_PROTOCOLS_STR       => 'http,https',
-            CURLOPT_REDIR_PROTOCOLS_STR => 'http,https',
         ];
 
         $configuredUa = $config['useragent'];
@@ -1231,6 +1231,14 @@ final class CurlHttpClient implements HttpClient
         // Redirects are followed manually below; caller options must not re-enable them.
         $curlOptions[CURLOPT_FOLLOWLOCATION] = false;
         $curlOptions[CURLOPT_MAXREDIRS] = 0;
+
+        // Scheme allowlist and target URL are security invariants: a caller option
+        // must not widen protocols or retarget the SSRF-vetted URL (file://, gopher://,
+        // unix sockets such as a mounted docker.sock, ...). PREREQ already guards the
+        // connected IP; this closes the non-connecting / retarget paths.
+        $curlOptions[CURLOPT_PROTOCOLS_STR] = 'http,https';
+        $curlOptions[CURLOPT_REDIR_PROTOCOLS_STR] = 'http,https';
+        unset($curlOptions[CURLOPT_URL], $curlOptions[CURLOPT_UNIX_SOCKET_PATH], $curlOptions[CURLOPT_ABSTRACT_UNIX_SOCKET]);
 
         if ($resolveEntries !== []) {
             $curlOptions[CURLOPT_RESOLVE] = $resolveEntries;

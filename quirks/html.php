@@ -375,8 +375,9 @@ function html_sanitize_children(\Dom\Node $parent, string $context, bool $allowV
  *
  * Removes event handlers, a dangerous-attribute denylist, attributes whose value
  * contains a comment/raw-text breakout sequence, and animated hrefs. URI-bearing
- * attributes are validated through is_safe_uri(); style is run through
- * sanitize_inline_css(). All other attributes (including data-* and aria-*) stay.
+ * attributes are validated through is_safe_uri(); srcset/imagesrcset candidate
+ * lists are filtered per URL and rebuilt; style is run through sanitize_inline_css().
+ * All other attributes (including data-* and aria-*) stay.
  *
  * @param \Dom\Element $element The element whose attributes are sanitized.
  */
@@ -393,6 +394,18 @@ function html_sanitize_attributes(\Dom\Element $element): void
             || ($name === 'attributename' && stripos($value, 'href') !== false)
         ) {
             $remove[] = $attr->name;
+            continue;
+        }
+        // srcset / imagesrcset hold a comma-separated candidate list, not a single
+        // URI. Keep the candidates whose URL is safe, preserve order/descriptors,
+        // and drop the attribute only when nothing safe remains.
+        if ($name === 'srcset' || $name === 'imagesrcset') {
+            $clean = html_sanitize_srcset($value);
+            if ($clean === '') {
+                $remove[] = $attr->name;
+            } else {
+                $element->setAttribute($attr->name, $clean);
+            }
             continue;
         }
         if (in_array($name, HTML_SANITIZE_URI_ATTRIBUTES, true) === true) {
@@ -429,6 +442,70 @@ function html_sanitize_iframe_attributes(\Dom\Element $element): void
     foreach ($remove as $name) {
         $element->removeAttribute($name);
     }
+}
+
+/**
+ * Filter a srcset/imagesrcset candidate list, keeping only candidates whose URL
+ * passes is_safe_uri(), and rebuild the value preserving order and descriptors.
+ * Returns '' when no candidate survives (the caller then removes the attribute).
+ *
+ * Parsing follows the HTML "URL = run of non-whitespace" rule, so commas inside
+ * data: URIs are not mistaken for candidate separators.
+ *
+ * @param string $value The raw srcset attribute value.
+ * @return string The rebuilt value with only safe candidates, or '' if none.
+ */
+function html_sanitize_srcset(string $value): string
+{
+    $kept = [];
+    $len = strlen($value);
+    $i = 0;
+
+    while ($i < $len) {
+        // Skip ASCII whitespace and stray separator commas between candidates.
+        while ($i < $len && (ctype_space($value[$i]) === true || $value[$i] === ',')) {
+            $i++;
+        }
+        if ($i >= $len) {
+            break;
+        }
+
+        // URL: a run of non-whitespace characters (keeps internal data: commas).
+        $start = $i;
+        while ($i < $len && ctype_space($value[$i]) === false) {
+            $i++;
+        }
+        $url = substr($value, $start, $i - $start);
+
+        $descriptor = '';
+        if (str_ends_with($url, ',') === true) {
+            // Bare URL immediately followed by a separator comma: no descriptor.
+            $url = rtrim($url, ',');
+        } else {
+            // Collect descriptor tokens up to the next separator comma.
+            while ($i < $len && $value[$i] !== ',') {
+                if (ctype_space($value[$i]) === true) {
+                    $i++;
+                    continue;
+                }
+                $dstart = $i;
+                while ($i < $len && ctype_space($value[$i]) === false && $value[$i] !== ',') {
+                    $i++;
+                }
+                $token = substr($value, $dstart, $i - $dstart);
+                // Keep a single well-formed descriptor (320w, 1.5x, 100h); drop garbage.
+                if ($descriptor === '' && preg_match('/^[0-9]+(?:\.[0-9]+)?[wxh]$/', $token) === 1) {
+                    $descriptor = $token;
+                }
+            }
+        }
+
+        if ($url !== '' && is_safe_uri($url) === true) {
+            $kept[] = $descriptor === '' ? $url : $url . ' ' . $descriptor;
+        }
+    }
+
+    return implode(', ', $kept);
 }
 
 // =============================================================================

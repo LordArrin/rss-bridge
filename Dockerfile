@@ -27,7 +27,7 @@ ARG MEMCACHED_EXT_VERSION=3.4.0
 ARG COMPOSER_VERSION=2.11.4
 
 # URLs
-ARG BROTLI_URL=https://github.com/wxx9248/ngx_brotli.git
+ARG BROTLI_URL=https://github.com/google/ngx_brotli.git
 ARG HEADERS_MORE_URL=https://github.com/openresty/headers-more-nginx-module.git
 
 # Architecture defaults
@@ -498,8 +498,12 @@ RUN --mount=type=cache,target=/ccache <<'SCRIPT'
 set -eu
 . /tmp/env.sh
 
-wget -O - --tries=3 "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" | tar xzf - -C /tmp
+wget -O /tmp/openssl.tar.gz --tries=3 "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz"
+wget -O /tmp/openssl.tar.gz.sha256 --tries=3 "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz.sha256"
+echo "$(awk '{print $1}' /tmp/openssl.tar.gz.sha256)  /tmp/openssl.tar.gz" | sha256sum -c -
+tar xzf /tmp/openssl.tar.gz -C /tmp
 cd "/tmp/openssl-${OPENSSL_VERSION}"
+
 LDFLAGS="$OPT_LDFLAGS -Wl,-rpath,/usr/local/ssl/lib64 -Wl,-rpath,/usr/local/ssl/lib" ./config \
     --prefix=/usr/local/ssl \
     --openssldir=/usr/local/ssl \
@@ -723,8 +727,7 @@ RUN --mount=type=cache,target=/ccache \
         --with-compat --with-http_auth_request_module --with-http_gunzip_module \
         --with-http_gzip_static_module --with-http_realip_module --with-http_secure_link_module \
         --with-http_slice_module --with-http_ssl_module --with-http_sub_module \
-        --with-http_v2_module --with-http_v3_module --with-stream --with-stream_realip_module \
-        --with-stream_ssl_module --with-stream_ssl_preread_module \
+        --with-http_v2_module --with-http_v3_module \
         --without-http_autoindex_module --without-http_browser_module --without-http_empty_gif_module \
         --without-http_memcached_module --without-http_split_clients_module --without-http_ssi_module \
         --without-http_userid_module --with-file-aio --with-threads \
@@ -1145,7 +1148,10 @@ echo "ext gates: OK"
 find "$EXTDIR" -name '*.so' -exec strip --strip-unneeded {} +
 SCRIPT
 
-RUN wget -O /tmp/composer.phar --tries=3 "https://getcomposer.org/download/${COMPOSER_VERSION}/composer.phar"
+RUN set -eu; \
+    wget -O /tmp/composer.phar --tries=3 "https://getcomposer.org/download/${COMPOSER_VERSION}/composer.phar"; \
+    wget -O /tmp/composer.phar.sha256sum --tries=3 "https://getcomposer.org/download/${COMPOSER_VERSION}/composer.phar.sha256sum"; \
+    echo "$(awk '{print $1}' /tmp/composer.phar.sha256sum)  /tmp/composer.phar" | sha256sum -c -
 
 # =============================================================================
 # Application: vendor is baked here (builder), composer never enters runtime

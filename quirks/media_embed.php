@@ -40,7 +40,6 @@ const MEDIA_EMBED_MIME_TYPES = [
     'gif'  => 'image/gif',
     'webp' => 'image/webp',
     'avif' => 'image/avif',
-    'svg'  => 'image/svg+xml',
     'mp4'  => 'video/mp4',
     'webm' => 'video/webm',
     'mp3'  => 'audio/mpeg',

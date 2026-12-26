@@ -7,7 +7,7 @@ This guide covers bridge development for this fork. It assumes familiarity with 
 1. **Working code comes first.** A correct, tested bridge that uses an older idiom is better than a "modern" rewrite that breaks dates, ordering, or content. Style rules exist to keep new code consistent, not to justify churning code that already works.
 2. **Make minimal, targeted changes.** When updating an existing bridge, change what the task asks for and leave the rest alone. Do not rewrite a working algorithm (date parsing, HTML normalization, retry logic) just to match a convention.
 3. **Three levels of "rules":**
-   - **CI-enforced** — `phpcs` and PHPStan level 8 (plus three custom rules). These fail the build; treat them as hard requirements.
+   - **CI-enforced** — `phpcs` and PHPStan level 8 (plus custom rules). These fail the build; treat them as hard requirements.
    - **House conventions** — strong preferences for new code (see below). Legacy bridges may differ; that is fine.
    - **Judgment calls** — date parsing, HTML cleanup, catch breadth, etc. Choose what is correct for the target site and verify against real data.
 4. **Verify against live data.** Selectors, date formats, and pagination differ from what you expect. Run the bridge in Docker against a real page before committing. `bin/test-bridges` only checks that bridges load, not that they parse correctly.
@@ -16,7 +16,7 @@ This guide covers bridge development for this fork. It assumes familiarity with 
 
 | Feature | Upstream RSS-Bridge | This Fork |
 |---|---|---|
-| PHP version | 7.4+ | 8.6 |
+| PHP version | 8.2 | 8.6 |
 | Strict types | Varies | Required in every file |
 | HTML parser | `simple_html_dom` (embedded) | `\Dom\HTMLDocument` (PHP 8.4+) |
 | HTML cleanup | Manual | `parseHtmlDocument()` helper; `tidy` only for severe cases |
@@ -45,10 +45,11 @@ Every contribution is checked by two tools. Run them from the project root befor
 2. **PHPStan** — static analysis at **level 8**, with `phpstan-strict-rules` and `phpstan-deprecation-rules`.
    - Configuration: [`phpstan.neon`](https://github.com/LordArrin/rss-bridge/blob/master/phpstan.neon)
    - Check: `vendor/bin/phpstan analyse bridges-v2/YourBridge.php`
-   - Three custom rules ship with the fork:
+   - Custom rules ship with the fork:
      - `ForbidOldDomApiRule` — rejects the legacy DOM API (`DOMDocument`, `DOMNode`, `DOMElement`, `DOMXPath`, …) in favor of `\Dom\*`.
      - `Utf8EncodingRule` — rejects files that are not valid UTF-8 (e.g. raw CP1251/CP1252 bytes) and shows the likely single-byte decoding.
      - `DomTagNameComparisonRule` (`dom.tagNameLowercaseComparison`) — flags comparisons of `\Dom\Element::$tagName` against lowercase literals (in HTML, `tagName` is UPPERCASE). Use `localName`. It exempts `FeedExpander` subclasses and files referencing `\Dom\XMLDocument`, and does not track variable indirection — when in doubt, compare `localName`.
+     - `ForbidLanguageConstructsRule` (`php.forbiddenLanguageConstruct`) — rejects the `eval` and `print` language constructs (`print` → `echo`). phpcs cannot detect language constructs, so this is enforced in PHPStan.
 
 Composer shortcuts:
 
@@ -72,22 +73,23 @@ These are the rules that fail the build. Note that many "modern idiom" preferenc
 - One space around `.` concatenation (`Squiz.Strings.ConcatenationSpacing`).
 - Max line length 240; comments are ignored, so long URLs in docblocks are fine (`Generic.Files.LineLength`).
 - A forbidden-function list (`Generic.PHP.ForbiddenFunctions`), mirroring `phpcs.xml`:
-  - Aliases/casts: `sizeof`→`count`, `join`→`implode`, `print`→`echo`, `chop`→`rtrim`, `intval`→`(int)`, `floatval`/`doubleval`→`(float)`, `strval`→`(string)`, `is_null`→`=== null`, `is_double`→`is_float`, `is_long`/`is_integer`→`is_int`.
+  - Aliases/casts: `sizeof`→`count`, `join`→`implode`, `chop`→`rtrim`, `intval`→`(int)`, `floatval`/`doubleval`→`(float)`, `strval`→`(string)`, `is_null`→`=== null`, `is_double`→`is_float`, `is_long`/`is_integer`→`is_int`.
   - Deprecated: `strftime`/`gmstrftime`→`IntlDateFormatter::format`, `utf8_encode`/`utf8_decode`→`mb_convert_encoding`, `spl_object_hash`→`spl_object_id`, `spl_classes`, `strcoll`→`Collator::compare`, `metaphone`, and the `mb_ereg*`/`mb_split`/`mb_regex_*` family→`preg_*`.
   - Legacy helpers: `returnClientError`→`throwClientException`, `returnServerError`→`throwServerException`.
-  - Debug/process: `var_dump`, `print_r`, `var_export`, `debug_print_backtrace`, `phpinfo`, `eval`, `extract`, `shell_exec`, `exec`, `system`, `passthru`, `popen`, `proc_open`, `pcntl_exec`.
+  - Debug/process: `var_dump`, `print_r`, `var_export`, `debug_print_backtrace`, `phpinfo`, `extract`, `shell_exec`, `exec`, `system`, `passthru`, `popen`, `proc_open`, `pcntl_exec`.
+  - `eval` and `print` are language constructs, so phpcs cannot see them — they are rejected by the PHPStan rule `ForbidLanguageConstructsRule` (`print` → `echo`).
 - Assorted hygiene: no BOM, lowercase `true`/`false`/`null` and type keywords, uppercase constants, no duplicate class names, no unconditional `if`, no useless overriding methods, no unnecessary string concatenation, cast/operator/semicolon spacing.
 
 Things like "no `?:`", "`match` over `switch`", "ternaries on one line", and the `?->` guidance are **conventions**, not phpcs rules. PHPStan level 8 catches type errors and dead code; it does not enforce these stylistic preferences either.
 
 ### CI behavior
 
-`.github/workflows/lint-bridges.yml` runs on pull requests touching `bridges-v2/**`, `phpcs.xml`, `phpstan.neon`, `rules/**`, or the workflow itself:
+`.github/workflows/lint-bridges.yml` runs on pull requests touching `bridges-v2/**`, `lib/**`, `quirks/**`, `rules/**`, `phpcs.xml`, `phpstan.neon`, `phpcompatibility.xml`, `composer.json`, `composer.lock`, or the workflow itself:
 
-- `phpcbf` auto-fixes style issues and commits them back to the PR branch.
-- `phpcs` errors fail the build. CI reports warnings at severity 8; locally `composer lint` hides warnings (`--warning-severity=0`), so aim for zero warnings too.
+- `phpcbf` auto-fixes style issues and commits them back to the PR branch (same-repo PRs; fork PRs get a read-only token, so the auto-commit is skipped).
+- `phpcs` errors fail the build; warnings are reported but do not fail. Locally `composer lint` hides warnings (`--warning-severity=0`), so aim for zero warnings too.
 - PHPStan level 8 runs on the changed bridge files.
-- Bridge files should not have the executable bit set: `git update-index --chmod=-x bridges-v2/YourBridge.php`.
+- A separate job runs PHPCompatibility (`phpcompatibility.xml`) across the project, and another rejects executable PHP files in `bridges-v2/`: `git update-index --chmod=-x bridges-v2/YourBridge.php`.
 
 ### Notes for generated code
 
@@ -519,7 +521,7 @@ Responses are cached for up to **24 hours** (86400 seconds) of *storage horizon*
   4. Heuristic: 10% of `(Date − Last-Modified)`, clamped to **[60, 86400]** seconds.
   5. A floor of **60 seconds** when no validator is present.
 - Successful responses are served with `public, max-age=<full TTL>, stale-while-revalidate=max(120, TTL/4)` and an RFC-9111 `Age` header (current-age model, verified against FreshRSS 1.30.4).
-- `no-store` and `private` both forbid storage; `private` additionally deletes any already-stored entry for that key. `no-cache` is stored but revalidated on every use.
+- `no-store` and `private` both forbid storage and delete any already-stored entry for that key. `no-cache` is stored but revalidated on every use.
 - `must-revalidate` while fresh is RFC-compliant. The fork's deliberate divergence is **stale-first serving**: on a transient upstream failure a stale body is served even though `must-revalidate` forbids stale reuse (RFC 9111 §4.2.4).
 - Cached responses are revalidated with `ETag` (`If-None-Match`) and `Last-Modified` (`If-Modified-Since`).
 - The cache key is a hash of **(url, POST body, headers, identity-curl-options)** — specifically `UA`, `Cookie`, `Cookiefile`, `Referer`, `CUSTOMREQUEST`, `POST`, `HTTPHEADER`, and `PROXY`.
@@ -766,6 +768,7 @@ $pollHtml = render_ascii_poll($pollOptions, $totalVoters, 'ascii');
 - `strip_invisible_unicode()` — replaces space-like invisibles with a space, removes zero-width/bidi/control chars, NFC-normalizes.
 - `truncate_html_preserve_tags()` — truncates to visible characters without breaking tags.
 - `render_ascii_poll(array $options, int $totalVoters = 0, string $barStyle = 'ascii')` — ASCII (`[#...]`) or Unicode-block (`█░`) poll bars.
+- `srcset`/`imagesrcset` candidate lists are filtered per URL through `is_safe_uri()`, keeping safe candidates with their order and descriptors.
 
 `html_tag()` only allows these attributes: `type`, `id`, `name`, `value`, `placeholder`, `title`, `pattern`, `class`, `for`, `oncontextmenu`, `data-for`, `formtarget`, `tabindex`, `role`, `aria-label` (string), and `checked`, `required`, `selected` (boolean). Anything else throws. Never pass untrusted input into `oncontextmenu`.
 
@@ -834,7 +837,7 @@ $richText = render_draftjs_to_html($draftJsonString);
 
 ### Video Embeds (`quirks/video_embed.php`)
 
-Single source of truth for video players. The HTML sanitizer only asks `is_allowed_video_embed()`.
+Single source of truth for video players. The HTML sanitizer keeps an `<iframe>` only for a trusted provider (`video_embed_provider()`) with `srcdoc` absent.
 
 | Function | Returns | Purpose |
 |---|---|---|
@@ -862,7 +865,7 @@ if ($player !== '') {
 
 Always check the return value: `video_embed_iframe()` returns `''` and `video_embed_url()` returns `null` for unsupported URLs. Prefer these helpers over hand-rolled YouTube iframe regexes or thumbnail-availability probes (`CURLOPT_RANGE`); for images, `media_embed_url_to_data_uri()` is available.
 
-**Interaction with the HTML preview:** `break_annoying_html_tags($html, true)` keeps `<iframe>` only when `is_allowed_video_embed()` accepts it (exact/subdomain host match, http(s)/protocol-relative scheme, `srcdoc` rejected). Atom/MRSS/JSON never call the sanitizer.
+**Interaction with the HTML preview:** `break_annoying_html_tags($html, true)` keeps `<iframe>` only when `video_embed_provider()` matches the `src` host (exact/subdomain match, http(s)/protocol-relative scheme) and `srcdoc` is absent. (`is_allowed_video_embed()` is an equivalent standalone helper for checking an iframe attribute string.) Atom/MRSS/JSON never call the sanitizer.
 
 **Adding a provider:** add hosts to `VIDEO_EMBED_PROVIDERS`, write `video_embed_<name>_url(): ?string`, add a `match` arm in `video_embed_url()`.
 
@@ -902,6 +905,8 @@ $bytes = media_embed_parse_size('1.5MB');
 ```
 
 `media_embed_url_to_data_uri()` returns the data URI, or the **original URL** as fallback on fetch failure or size overflow. Second parameter is `?CacheInterface`; `media_embed_fetch_binary()` returns `array{body: string, type: string}|null`.
+
+SVG is never inlined as a `data:` URI (it is scriptable): a fetched SVG falls back to the original URL, and `is_safe_uri()` / `FeedItem::setEnclosures()` reject `data:image/svg+xml` downstream.
 
 ## Working with JSON APIs
 
@@ -1069,7 +1074,7 @@ Custom keys beyond the documented set are stored in a `misc` bag and round-trip 
 
 ### Enclosures and data: URIs
 
-`FeedItem::setEnclosures()` accepts a flat list of URL strings. `data:` URIs are accepted **only** for base64 raster images (png/jpeg/gif/webp/avif) under `FeedItem::MAX_DATA_URI_LENGTH`; anything else is silently dropped.
+`FeedItem::setEnclosures()` accepts a flat list of URL strings. `data:` URIs are accepted **only** for base64 raster images (png/jpeg/gif/webp/avif) under `FeedItem::MAX_DATA_URI_LENGTH` (2 MiB of base64 text ≈ 1.5 MiB of binary); anything else is silently dropped.
 
 ## Caching
 
@@ -1273,10 +1278,17 @@ use RSSBridge\VKClient;
 
 ## Running Quality Checks
 
+Run these in a development checkout (`composer install` pulls the dev tools):
+
 ```bash
 vendor/bin/phpcs --standard=phpcs.xml bridges-v2/YourBridge.php
 vendor/bin/phpcbf --standard=phpcs.xml bridges-v2/YourBridge.php
 vendor/bin/phpstan analyse bridges-v2/YourBridge.php
+
+Or composer lint, composer lint:fix, composer stan.
+
+(!) Not available in the runtime container. The image bakes vendor with composer install --no-dev, so phpcs/phpstan are not shipped — docker exec rss-bridge php /app/vendor/bin/phpcs … will fail. Run lint and static analysis in a dev checkout (or the builder stage). The container exposes PHP as php (there is no php86 binary) and is meant for running the app, not linting.
+
 ```
 
 Or `composer lint`, `composer lint:fix`, `composer stan`. From inside the Docker container (PHP exposed as `php86`):
@@ -1341,8 +1353,8 @@ git update-index --chmod=-x bridges-v2/YourBridge.php
 - [ ] Stable `uid` (no `uniqid`/pre-hash); int `timestamp` (no index hacks)
 - [ ] `getContents()` typed correctly; `getProtectedBinary()` null-checked
 - [ ] `loadCacheValue()` mixed narrowed; binary base64-wrapped; `Response` top-level only
-- [ ] No `?:`; `->prop ?? $x` for properties; `?->method() ?? $x` for methods on nullable;
-- [ ] `phpcs` and PHPStan level 8 (all three custom rules) pass
+- [ ] No `?:`; `->prop ?? $x` for properties; `?->method() ?? $x` for methods on nullable
+- [ ] `phpcs` and PHPStan level 8 (all custom rules) pass
 - [ ] Tested with real data in Docker; enabled via `ENABLED_BRIDGES`
 
 ## Full Reference Example
