@@ -142,6 +142,8 @@ return RectorConfig::configure()
         typeDeclarationDocblocks: true,
         privatization: true,
         phpunitCodeQuality: true,
+        phpunitNarrowAsserts: true,
+        phpunitMockToStub: true,
     )
     ->withComposerBased()
     ->withImportNames(importNames: false, importDocBlockNames: false, importShortClasses: false, removeUnusedImports: true);

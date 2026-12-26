@@ -60,6 +60,12 @@ parameters:
 
     ignoreErrors: []
 
+    type_coverage:
+        return: 100
+        param: 97
+        property: 100
+        constant: 95
+
 includes:
     - vendor/phpstan/phpstan/conf/bleedingEdge.neon
 

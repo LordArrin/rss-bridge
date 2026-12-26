@@ -91,7 +91,8 @@
         "phpstan/phpstan-strict-rules": "^2",
         "phpunit/phpunit": "^13",
         "rector/rector": "^2",
-        "squizlabs/php_codesniffer": "^4"
+        "squizlabs/php_codesniffer": "^4",
+        "tomasvotruba/type-coverage": "^2"
     },
     "scripts": {
         "test": "phpunit",
