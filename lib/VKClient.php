@@ -25,66 +25,66 @@ use RSSBridge\Utils\Json;
  */
 final class VKClient
 {
-    public const API_BASE = 'https://api.vk.ru/method/';
-    public const URI = 'https://vk.ru';
-    public const API_VER = 5.199;
-    public const MAX_COUNT = 100;
-    public const MAX_VIDEO_COUNT = 200;
+    public const string API_BASE = 'https://api.vk.ru/method/';
+    public const string URI = 'https://vk.ru';
+    public const float API_VER = 5.199;
+    public const int MAX_COUNT = 100;
+    public const int MAX_VIDEO_COUNT = 200;
 
-    public const API_ERR_UNKNOWN = 1;
-    public const API_ERR_UNKNOWN_METHOD = 3;
-    public const API_ERR_AUTH_FAILED = 5;
-    public const API_ERR_TOO_MANY_REQUESTS = 6;
-    public const API_ERR_FLOOD_CONTROL = 9;
-    public const API_ERR_INTERNAL = 10;
-    public const API_ERR_CAPTCHA = 14;
-    public const API_ERR_ACCESS_DENIED = 15;
-    public const API_ERR_VALIDATION = 17;
-    public const API_ERR_USER_DELETED = 18;
-    public const API_ERR_RATE_LIMIT = 29;
+    public const int API_ERR_UNKNOWN = 1;
+    public const int API_ERR_UNKNOWN_METHOD = 3;
+    public const int API_ERR_AUTH_FAILED = 5;
+    public const int API_ERR_TOO_MANY_REQUESTS = 6;
+    public const int API_ERR_FLOOD_CONTROL = 9;
+    public const int API_ERR_INTERNAL = 10;
+    public const int API_ERR_CAPTCHA = 14;
+    public const int API_ERR_ACCESS_DENIED = 15;
+    public const int API_ERR_VALIDATION = 17;
+    public const int API_ERR_USER_DELETED = 18;
+    public const int API_ERR_RATE_LIMIT = 29;
 
-    private const MAX_RETRIES = 3;
-    private const RETRY_DELAY_US = 500_000;
-    private const MIN_CALL_INTERVAL_US = 350_000;
-    private const CAPTCHA_COOLDOWN = 300;
-    private const VALIDATION_COOLDOWN = 1800;
-    private const OWNER_CACHE_TTL = 86400;
-    private const CALL_COUNTER_MIN_TTL = 120;
-    private const CALL_COUNTER_DAY_TTL = 172800;
+    private const int MAX_RETRIES = 3;
+    private const int RETRY_DELAY_US = 500_000;
+    private const int MIN_CALL_INTERVAL_US = 350_000;
+    private const int CAPTCHA_COOLDOWN = 300;
+    private const int VALIDATION_COOLDOWN = 1800;
+    private const int OWNER_CACHE_TTL = 86400;
+    private const int CALL_COUNTER_MIN_TTL = 120;
+    private const int CALL_COUNTER_DAY_TTL = 172800;
 
-    private const TRANSIENT_ERRORS = [
+    private const array TRANSIENT_ERRORS = [
         self::API_ERR_UNKNOWN,
         self::API_ERR_TOO_MANY_REQUESTS,
         self::API_ERR_FLOOD_CONTROL,
         self::API_ERR_INTERNAL,
     ];
 
-    private const RATE_LIMIT_DELAYS = [
+    private const array RATE_LIMIT_DELAYS = [
         self::API_ERR_TOO_MANY_REQUESTS => 15,
         self::API_ERR_FLOOD_CONTROL => 60,
         self::API_ERR_RATE_LIMIT => 1800,
         601 => 1800,
     ];
 
-    private const AUTH_ERRORS = [5, 16, 27, 28, 1117];
-    private const ACCESS_DENIED_ERRORS = [7, 15, 20, 21, 30, 200, 201, 203, 204, 205, 210, 211, 212, 213, 214, 260];
-    private const USER_GONE_ERRORS = [18, 37, 3610];
-    private const NOT_FOUND_ERRORS = [39, 40];
-    private const METHOD_ERRORS = [3, 23];
-    private const CAPTCHA_ERRORS = [14, 3300];
-    private const VALIDATION_ERRORS = [17, 24, 3301, 3302, 3303, 3304];
+    private const array AUTH_ERRORS = [5, 16, 27, 28, 1117];
+    private const array ACCESS_DENIED_ERRORS = [7, 15, 20, 21, 30, 200, 201, 203, 204, 205, 210, 211, 212, 213, 214, 260];
+    private const array USER_GONE_ERRORS = [18, 37, 3610];
+    private const array NOT_FOUND_ERRORS = [39, 40];
+    private const array METHOD_ERRORS = [3, 23];
+    private const array CAPTCHA_ERRORS = [14, 3300];
+    private const array VALIDATION_ERRORS = [17, 24, 3301, 3302, 3303, 3304];
 
-    private const ERR_OWNER_NOT_FOUND = 'owner_not_found';
-    private const ERR_INVALID_API_RESPONSE = 'invalid_api_response';
-    private const ERR_MISSING_ACCESS_TOKEN = 'missing_access_token';
-    private const ERR_INVALID_JSON = 'invalid_json';
-    private const ERR_API_ERROR = 'api_error';
-    private const ERR_AUTH_FAILED = 'auth_failed';
-    private const ERR_ACCESS_DENIED = 'access_denied';
-    private const ERR_USER_DELETED = 'user_deleted';
-    private const ERR_UNKNOWN_METHOD = 'unknown_method';
+    private const string ERR_OWNER_NOT_FOUND = 'owner_not_found';
+    private const string ERR_INVALID_API_RESPONSE = 'invalid_api_response';
+    private const string ERR_MISSING_ACCESS_TOKEN = 'missing_access_token';
+    private const string ERR_INVALID_JSON = 'invalid_json';
+    private const string ERR_API_ERROR = 'api_error';
+    private const string ERR_AUTH_FAILED = 'auth_failed';
+    private const string ERR_ACCESS_DENIED = 'access_denied';
+    private const string ERR_USER_DELETED = 'user_deleted';
+    private const string ERR_UNKNOWN_METHOD = 'unknown_method';
 
-    private const ERROR_MESSAGES = [
+    private const array ERROR_MESSAGES = [
         self::ERR_OWNER_NOT_FOUND => 'Could not detect owner id. Check the short name.',
         self::ERR_INVALID_API_RESPONSE => 'Invalid API response from',
         self::ERR_MISSING_ACCESS_TOKEN => 'Access token is required. Set access_token in the [VK] section of .bridges.',

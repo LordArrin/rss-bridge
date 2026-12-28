@@ -68,8 +68,8 @@ final class BridgeFactory
      */
     private static array $sandboxCache = [];
 
-    private const SANDBOX_NEGATIVE_TTL = 60;
-    private const SANDBOX_POSITIVE_TTL = 86400;
+    private const int SANDBOX_NEGATIVE_TTL = 60;
+    private const int SANDBOX_POSITIVE_TTL = 86400;
 
     public function __construct(CacheInterface $cache, Logger $logger)
     {

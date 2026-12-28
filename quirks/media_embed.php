@@ -301,7 +301,7 @@ function media_embed_fetch_binary(
             if ($maxSize > 0) {
                 $curlOptions[CURLOPT_MAXFILESIZE] = $maxSize;
                 $curlOptions[CURLOPT_NOPROGRESS] = false;
-                $curlOptions[CURLOPT_XFERINFOFUNCTION] = (fn($ch, $downloadSize, $downloaded, $uploadSize, $uploaded): int => $downloaded > $maxSize ? 1 : 0);
+                $curlOptions[CURLOPT_XFERINFOFUNCTION] = (fn(\CurlHandle $ch, int $downloadSize, int $downloaded, int $uploadSize, int $uploaded): int => $downloaded > $maxSize ? 1 : 0);
             }
 
             $response = getContents($url, [], $curlOptions, true);

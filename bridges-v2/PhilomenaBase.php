@@ -461,7 +461,7 @@ abstract class PhilomenaBase extends BridgeAbstract
 
             $hasTags = isset($post->tags) === true;
             if ($hasTags === true && is_array($post->tags) === true && $post->tags !== []) {
-                $tagList = implode(', ', array_map(static fn ($t): string => (string) $t, $post->tags));
+                $tagList = implode(', ', array_map(static fn (mixed $t): string => (string) $t, $post->tags));
                 $html .= sprintf(
                     '<p><b>Tags:</b> %s</p>',
                     e($tagList)

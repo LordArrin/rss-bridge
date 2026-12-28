@@ -713,6 +713,6 @@ final class BoostyBridge extends BridgeAbstract
             return [];
         }
 
-        return array_values(array_filter($value, static fn($item): bool => is_array($item) === true));
+        return array_values(array_filter($value, static fn(mixed $item): bool => is_array($item) === true));
     }
 }

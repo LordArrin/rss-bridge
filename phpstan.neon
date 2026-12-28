@@ -31,40 +31,25 @@ parameters:
             - vendor/*
             - cache/*
 
-    scanFiles:
-        - lib/contents.php
-        - lib/dependencies.php
-        - lib/exceptions.php
-        - lib/http.php
-        - lib/json.php
-        - lib/logger.php
-        - lib/notifications.php
-        - lib/utils.php
-        - lib/version.php
-        - quirks/extract.php
-        - quirks/filter.php
-        - quirks/html.php
-        - quirks/html_prefix.php
-        - quirks/json_path.php
-        - quirks/media.php
-        - quirks/media_embed.php
-        - quirks/sanitize_image.php
-        - quirks/seo.php
-        - quirks/srcset.php
-        - quirks/template.php
-        - quirks/unicode.php
-        - quirks/video_embed.php
-
     # PHPDoc-derived types are uncertain: redundant instanceof/null guards tolerated.
     treatPhpDocTypesAsCertain: false
 
-    ignoreErrors: []
+    ignoreErrors:
+        -
+            identifier: typeCoverage.constantTypeCoverage
+            paths:
+                - lib/BridgeAbstract.php
+                - formats/FormatAbstract.php
 
     type_coverage:
         return: 100
-        param: 97
+        param: 100
         property: 100
-        constant: 95
+        constant: 100
+
+    type_perfect:
+        narrow_param: true
+        narrow_return: true
 
 includes:
     - vendor/phpstan/phpstan/conf/bleedingEdge.neon

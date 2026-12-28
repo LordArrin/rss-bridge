@@ -22,13 +22,20 @@ use PHPStan\Type\ObjectType;
 use PHPStan\Type\TypeCombinator;
 
 /**
- * Flags comparisons of Dom\Element::$tagName against literals containing lowercase letters.
+ * Flags comparisons of Dom\Element::$tagName or Dom\Element::$nodeName against
+ * literals containing lowercase letters.
  *
- * In PHP 8.4+ \Dom\HTMLDocument, tagName is UPPERCASE ('DIV', 'H2') per the WHATWG DOM spec,
- * so `$el->tagName === 'div'` is always false. Use $node->localName (always lowercase).
+ * In PHP 8.4+ \Dom\HTMLDocument, tagName and nodeName are UPPERCASE ('DIV', 'H2')
+ * per the WHATWG DOM spec, so `$el->tagName === 'div'` is always false.
+ * Use $node->localName (always lowercase).
+ *
+ * nodeName is flagged only when the variable is typed as \Dom\Element (for elements
+ * nodeName === tagName); on broader \Dom\Node it may legitimately be '#text',
+ * '#comment', a doctype name, etc. Literals starting with '#' (special node names)
+ * are always exempt.
  *
  * Covers: ===, ==, !==, !=, in_array() needles, match() arms, switch() cases,
- * and nullsafe fetches (?->tagName).
+ * and nullsafe fetches (?->tagName / ?->nodeName).
  * Does NOT track variable indirection ($t = $el->tagName; $t === 'div') — use the grep pass.
  *
  * XML documents (\Dom\XMLDocument) preserve the original tag case, so lowercase
@@ -86,7 +93,7 @@ final class DomTagNameComparisonRule implements Rule
 
         $file = $scope->getFile();
         if (isset(self::$xmlFiles[$file]) === false) {
-            $contents = @file_get_contents($file);
+            $contents = is_readable($file) === true ? file_get_contents($file) : false;
             self::$xmlFiles[$file] = is_string($contents) === true && str_contains($contents, 'Dom\XMLDocument') === true;
         }
 
@@ -111,7 +118,7 @@ final class DomTagNameComparisonRule implements Rule
             if (
                 $literal instanceof String_
                 && $this->isTagNameFetch($fetch, $scope) === true
-                && $this->hasLowercase($literal->value) === true
+                && $this->isFlaggableLiteral($literal->value) === true
             ) {
                 return [$this->error($literal->value)];
             }
@@ -140,7 +147,7 @@ final class DomTagNameComparisonRule implements Rule
             return [];
         }
         foreach ($haystack->items as $item) {
-            if ($item->value instanceof String_ && $this->hasLowercase($item->value->value) === true) {
+            if ($item->value instanceof String_ && $this->isFlaggableLiteral($item->value->value) === true) {
                 return [$this->error($item->value->value)];
             }
         }
@@ -160,7 +167,7 @@ final class DomTagNameComparisonRule implements Rule
                 continue;
             }
             foreach ($arm->conds as $cond) {
-                if ($cond instanceof String_ && $this->hasLowercase($cond->value) === true) {
+                if ($cond instanceof String_ && $this->isFlaggableLiteral($cond->value) === true) {
                     return [$this->error($cond->value)];
                 }
             }
@@ -177,7 +184,7 @@ final class DomTagNameComparisonRule implements Rule
             return [];
         }
         foreach ($node->cases as $case) {
-            if ($case->cond instanceof String_ && $this->hasLowercase($case->cond->value) === true) {
+            if ($case->cond instanceof String_ && $this->isFlaggableLiteral($case->cond->value) === true) {
                 return [$this->error($case->cond->value)];
             }
         }
@@ -194,17 +201,30 @@ final class DomTagNameComparisonRule implements Rule
 
     private function isDomTagNameFetch(PropertyFetch|NullsafePropertyFetch $node, Scope $scope): bool
     {
-        if ($node->name instanceof Identifier === false || $node->name->toString() !== 'tagName') {
+        if ($node->name instanceof Identifier === false) {
+            return false;
+        }
+        $property = $node->name->toString();
+        if ($property !== 'tagName' && $property !== 'nodeName') {
             return false;
         }
 
         $varType = TypeCombinator::removeNull($scope->getType($node->var));
         $element = new ObjectType('Dom\Element');
-        $domNode = new ObjectType('Dom\Node');
 
+        if ($property === 'nodeName') {
+            return $element->isSuperTypeOf($varType)->yes() === true;
+        }
+
+        $domNode = new ObjectType('Dom\Node');
         return $element->isSuperTypeOf($varType)->yes() === true
             || $domNode->isSuperTypeOf($varType)->yes() === true
             || $varType->isSuperTypeOf($element)->yes() === true;
+    }
+
+    private function isFlaggableLiteral(string $value): bool
+    {
+        return $this->hasLowercase($value) === true && str_starts_with($value, '#') === false;
     }
 
     private function hasLowercase(string $value): bool
@@ -215,12 +235,12 @@ final class DomTagNameComparisonRule implements Rule
     private function error(string $literal): \PHPStan\Rules\IdentifierRuleError
     {
         return RuleErrorBuilder::message(sprintf(
-            'Comparing tagName to "%s" will always fail for HTML documents: in PHP 8.4+ \Dom\HTMLDocument tagName is UPPERCASE ("%s"). Use $node->localName (always lowercase) instead.',
+            'Comparing tagName/nodeName to "%s" will always fail for HTML documents: in PHP 8.4+ \Dom\HTMLDocument tag names are UPPERCASE ("%s"). Use $node->localName (always lowercase) instead.',
             $literal,
             strtoupper($literal)
         ))
             ->identifier('dom.tagNameLowercaseComparison')
-            ->tip('Replace ->tagName with ->localName, or wrap with strtolower(). See https://wiki.php.net/rfc/domdocument_html5_parser')
+            ->tip('Replace ->tagName/->nodeName with ->localName, or wrap with strtolower(). See https://wiki.php.net/rfc/domdocument_html5_parser')
             ->build();
     }
 }

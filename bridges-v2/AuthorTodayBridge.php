@@ -828,7 +828,7 @@ final class AuthorTodayBridge extends BridgeAbstract
         return self::CSS['label'] . ';' . $color;
     }
 
-    private function isInsideFooter(\Dom\Node $node): bool
+    private function isInsideFooter(\Dom\Element $node): bool
     {
         $current = $node;
         for ($i = 0; $i < self::FOOTER_SEARCH_DEPTH && $current !== null; $i++) {

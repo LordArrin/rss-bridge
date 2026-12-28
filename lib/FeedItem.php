@@ -10,14 +10,14 @@ class FeedItem
      * Maximum accepted length of a data: URI enclosure (base64 text).
      * 2 MiB of text is roughly 1.5 MiB of binary payload.
      */
-    private const MAX_DATA_URI_LENGTH = 2097152;
+    private const int MAX_DATA_URI_LENGTH = 2097152;
 
     /**
      * Only base64-encoded raster image data URIs are accepted as enclosures.
      * SVG is excluded (scriptable) and the strict base64 charset check prevents
      * smuggled markup. /D so a trailing newline cannot bypass the anchor.
      */
-    private const DATA_URI_IMAGE_PATTERN = '/^data:image\/(?:png|jpe?g|gif|webp|avif);base64,[A-Za-z0-9+\/]+={0,2}$/D';
+    private const string DATA_URI_IMAGE_PATTERN = '/^data:image\/(?:png|jpe?g|gif|webp|avif);base64,[A-Za-z0-9+\/]+={0,2}$/D';
 
     protected ?string $uri = null;
     protected ?string $title = null;

@@ -320,7 +320,7 @@ final class YoutubeBridge extends BridgeAbstract
             return [];
         }
 
-        return array_values(array_filter($value, static fn($item): bool => is_object($item) === true));
+        return array_values(array_filter($value, static fn(mixed $item): bool => is_object($item) === true));
     }
 
     /**

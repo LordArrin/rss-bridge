@@ -951,14 +951,14 @@ final class TrawlProxy extends ProxyAbstract
         $headers = '';
 
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, false);
-        curl_setopt($ch, CURLOPT_HEADERFUNCTION, static function ($ch, string $header) use (&$buffer, &$headers): int {
+        curl_setopt($ch, CURLOPT_HEADERFUNCTION, static function (\CurlHandle $ch, string $header) use (&$buffer, &$headers): int {
             if (preg_match('#^HTTP/#', $header) === 1) {
                 $buffer = '';
             }
             $headers .= $header;
             return strlen($header);
         });
-        curl_setopt($ch, CURLOPT_WRITEFUNCTION, static function ($ch, string $data) use (&$buffer, &$tripped, $limit): int {
+        curl_setopt($ch, CURLOPT_WRITEFUNCTION, static function (\CurlHandle $ch, string $data) use (&$buffer, &$tripped, $limit): int {
             $buffer .= $data;
             if ($limit !== null && strlen($buffer) > $limit) {
                 $tripped = true;
@@ -970,7 +970,7 @@ final class TrawlProxy extends ProxyAbstract
         if ($limit !== null) {
             curl_setopt($ch, CURLOPT_MAXFILESIZE_LARGE, $limit);
             curl_setopt($ch, CURLOPT_NOPROGRESS, false);
-            curl_setopt($ch, CURLOPT_XFERINFOFUNCTION, static fn($ch, $downloadSize, $downloaded, $uploadSize, $uploaded): int => $downloaded > $limit ? 1 : 0);
+            curl_setopt($ch, CURLOPT_XFERINFOFUNCTION, static fn(\CurlHandle $ch, int $downloadSize, int $downloaded, int $uploadSize, int $uploaded): int => $downloaded > $limit ? 1 : 0);
         }
     }
 

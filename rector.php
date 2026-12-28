@@ -39,17 +39,22 @@ use Rector\TypeDeclaration\Rector\ClassMethod\StrictArrayParamDimFetchRector;
 use Rector\TypeDeclaration\Rector\Property\TypedPropertyFromAssignsRector;
 use Rector\TypeDeclaration\Rector\Property\TypedPropertyFromStrictConstructorRector;
 use Rector\TypeDeclaration\Rector\Property\TypedPropertyFromStrictSetUpRector;
+use RSSBridge\Rector\Rules\CastFuncCallToCastRector;
 
-$extendablePaths = [
-    __DIR__ . '/lib',
-    __DIR__ . '/formats/FormatAbstract.php',
-    __DIR__ . '/bridges-v2/GelbooruBase.php',
-    __DIR__ . '/bridges-v2/HoyoBase.php',
-    __DIR__ . '/bridges-v2/MoebooruBase.php',
-    __DIR__ . '/bridges-v2/NginxBase.php',
-    __DIR__ . '/bridges-v2/PepperBase.php',
-    __DIR__ . '/bridges-v2/PhilomenaBase.php',
-];
+$bridgeBases = glob(__DIR__ . '/bridges-v2/*Base.php');
+if ($bridgeBases === false) {
+    $bridgeBases = [];
+}
+
+$extendablePaths = array_merge(
+    [
+        __DIR__ . '/lib/BridgeAbstract.php',
+        __DIR__ . '/lib/FeedExpander.php',
+        __DIR__ . '/formats/FormatAbstract.php',
+        __DIR__ . '/proxies/ProxyAbstract.php',
+    ],
+    $bridgeBases,
+);
 
 $extendablePropertyRules = [
     TypedPropertyFromAssignsRector::class,
@@ -89,16 +94,13 @@ return RectorConfig::configure()
         __DIR__ . '/bin/test-bridges',
     ])
     ->withPhpSets(php86: true)
+    ->withRules([
+        CastFuncCallToCastRector::class,
+    ])
     ->withTypeGuardedClasses([
         'RSSBridge\BridgeAbstract',
-        'RSSBridge\FeedExpander',
         'RSSBridge\Formats\FormatAbstract',
-        'RSSBridge\Bridges\GelbooruBase',
-        'RSSBridge\Bridges\HoyoBase',
-        'RSSBridge\Bridges\MoebooruBase',
-        'RSSBridge\Bridges\NginxBase',
-        'RSSBridge\Bridges\PepperBase',
-        'RSSBridge\Bridges\PhilomenaBase',
+        'RSSBridge\Proxies\ProxyAbstract',
     ])
     ->withSkip(array_merge(
         [

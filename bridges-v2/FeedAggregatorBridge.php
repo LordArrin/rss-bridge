@@ -171,7 +171,7 @@ final class FeedAggregatorBridge extends BridgeAbstract
         if (is_array($authors) === true) {
             $names = array_column($authors, 'name');
 
-            return implode(', ', array_filter($names, static fn($name): bool => is_string($name) === true && $name !== ''));
+            return implode(', ', array_filter($names, static fn(mixed $name): bool => is_string($name) === true && $name !== ''));
         }
 
         return '';

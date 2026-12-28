@@ -9,7 +9,7 @@ final class Url
     /** @var array<string, string>|null */
     private static ?array $mimeMap = null;
 
-    private const MIME_TYPES = [
+    private const array MIME_TYPES = [
         'jpg'   => 'image/jpeg',
         'jpeg'  => 'image/jpeg',
         'gif'   => 'image/gif',

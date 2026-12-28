@@ -155,12 +155,8 @@ final class MagicTheGatheringBridge extends BridgeAbstract
         return $item;
     }
 
-    private function resolveRelativeLinks(\Dom\Node $node, string $baseUrl): void
+    private function resolveRelativeLinks(\Dom\Element $node, string $baseUrl): void
     {
-        if ($node instanceof \Dom\Element === false && $node instanceof \Dom\HTMLDocument === false) {
-            return;
-        }
-
         $selectors = ['a[href]', 'img[src]', 'link[href]', 'script[src]', 'source[src]', 'video[src]'];
         foreach ($selectors as $selector) {
             foreach ($node->querySelectorAll($selector) as $el) {
@@ -200,12 +196,8 @@ final class MagicTheGatheringBridge extends BridgeAbstract
         return rtrim($base, '/') . '/' . ltrim($relative, '/');
     }
 
-    private function limitImageSize(\Dom\Node $node): void
+    private function limitImageSize(\Dom\Element $node): void
     {
-        if ($node instanceof \Dom\Element === false && $node instanceof \Dom\HTMLDocument === false) {
-            return;
-        }
-
         foreach ($node->querySelectorAll('img') as $img) {
             if ($img instanceof \Dom\Element === true) {
                 $img->removeAttribute('width');

@@ -22,15 +22,15 @@ use RSSBridge\Caches\CacheInterface;
  */
 final class BridgeMetadataCache
 {
-    private const CACHE_PREFIX = 'bridge_metadata_v2';
-    private const DEFAULT_TTL = 2592000;
-    private const BROKEN_RECHECK_TTL = 3600;
-    private const FINGERPRINT_TTL = 5;
-    private const BUILD_LOCK_TTL = 120;
-    private const BUILD_WAIT_MS = 5000;
-    private const BUILD_POLL_MS = 100;
-    private const APCU_METADATA_TTL = 60;
-    private const BUILD_LOCK_SUFFIX = '_build';
+    private const string CACHE_PREFIX = 'bridge_metadata_v2';
+    private const int DEFAULT_TTL = 2592000;
+    private const int BROKEN_RECHECK_TTL = 3600;
+    private const int FINGERPRINT_TTL = 5;
+    private const int BUILD_LOCK_TTL = 120;
+    private const int BUILD_WAIT_MS = 5000;
+    private const int BUILD_POLL_MS = 100;
+    private const int APCU_METADATA_TTL = 60;
+    private const string BUILD_LOCK_SUFFIX = '_build';
 
     private CacheInterface $cache;
 

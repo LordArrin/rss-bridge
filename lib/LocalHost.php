@@ -24,8 +24,8 @@ final class LocalHost
     private static ?int $domainPort = null;
     private static bool $domainLoaded = false;
 
-    private const LOCAL_ADDRESS = 'http://localhost:80';
-    private const LOCAL_TIMEOUT_CAP = 30;
+    private const string LOCAL_ADDRESS = 'http://localhost:80';
+    private const int LOCAL_TIMEOUT_CAP = 30;
 
     /**
      * Fetches raw body of a local bridge display URL.

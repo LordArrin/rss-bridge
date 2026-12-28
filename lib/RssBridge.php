@@ -21,11 +21,9 @@ use RSSBridge\Middlewares\TokenAuthenticationMiddleware;
 
 final class RssBridge
 {
-    private Container $container;
-
-    public function __construct(Container $container)
-    {
-        $this->container = $container;
+    public function __construct(
+        private Container $container,
+    ) {
     }
 
     public function main(Request $request): Response

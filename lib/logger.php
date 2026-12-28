@@ -23,12 +23,12 @@ use RSSBridge\Utils\Url;
 
 interface Logger
 {
-    public const DEBUG = 10;
-    public const INFO = 20;
-    public const WARNING = 30;
-    public const ERROR = 40;
+    public const int DEBUG = 10;
+    public const int INFO = 20;
+    public const int WARNING = 30;
+    public const int ERROR = 40;
 
-    public const LEVEL_NAMES = [
+    public const array LEVEL_NAMES = [
         self::DEBUG => 'DEBUG',
         self::INFO => 'INFO',
         self::WARNING => 'WARNING',
@@ -193,18 +193,13 @@ final class LogFormatter
 
 final class SimpleLogger implements Logger
 {
-    private string $name;
-
-    /** @var list<callable(array<string, mixed>): void> */
-    private array $handlers;
-
     /**
      * @param list<callable(array<string, mixed>): void> $handlers
      */
-    public function __construct(string $name, array $handlers = [])
-    {
-        $this->name = $name;
-        $this->handlers = $handlers;
+    public function __construct(
+        private string $name,
+        private array $handlers = [],
+    ) {
     }
 
     /**
@@ -269,13 +264,10 @@ final class SimpleLogger implements Logger
 
 final class StreamHandler
 {
-    private string $stream;
-    private int $level;
-
-    public function __construct(string $stream, int $level = Logger::DEBUG)
-    {
-        $this->stream = $stream;
-        $this->level = $level;
+    public function __construct(
+        private string $stream,
+        private int $level = Logger::DEBUG,
+    ) {
     }
 
     /**
@@ -317,11 +309,9 @@ final class StreamHandler
 
 final class ErrorLogHandler
 {
-    private int $level;
-
-    public function __construct(int $level = Logger::DEBUG)
-    {
-        $this->level = $level;
+    public function __construct(
+        private int $level = Logger::DEBUG,
+    ) {
     }
 
     /**

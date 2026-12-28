@@ -249,7 +249,7 @@ final class FLZBridge extends BridgeAbstract
         $segments = explode('/', trim($firstPath, '/'));
 
         return self::URI . implode('/', array_map(
-            static fn($segment): string => rawurlencode(mb_strtolower($segment)),
+            static fn(string $segment): string => rawurlencode(mb_strtolower($segment)),
             $segments
         ));
     }

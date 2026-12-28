@@ -17,8 +17,8 @@ use RSSBridge\Logger\Logger;
  */
 final class GithubClient
 {
-    public const BASE = 'https://api.github.com';
-    public const URI = 'https://github.com';
+    public const string BASE = 'https://api.github.com';
+    public const string URI = 'https://github.com';
 
     private CacheInterface $cache;
     private Logger $logger;

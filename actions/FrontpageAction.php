@@ -98,7 +98,7 @@ final class FrontpageAction implements ActionInterface
         string $shortClassName,
         ?string $token
     ): string {
-        $e = (fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
+        $e = (fn(mixed $s): string => htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
 
         $uri = $meta['uri'];
         $name = $meta['name'];

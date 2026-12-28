@@ -283,7 +283,7 @@ final class ForbidOldDomApiRule implements Rule
         if ($type->isObject()->yes() === false) {
             return [];
         }
-        $owner = array_find($type->getObjectClassNames(), fn($className): bool => in_array($this->getShortClassName($className), self::DEPRECATED_PROPERTIES[$propertyName], true) === true);
+        $owner = array_find($type->getObjectClassNames(), fn(string $className): bool => in_array($this->getShortClassName($className), self::DEPRECATED_PROPERTIES[$propertyName], true) === true);
 
         if ($owner === null) {
             return [];

@@ -29,7 +29,7 @@ interface HttpClient
 
 final class IpResolver
 {
-    public const DEFAULT_BLOCKED_CIDRS = [
+    public const array DEFAULT_BLOCKED_CIDRS = [
         '0.0.0.0/8',
         '10.0.0.0/8',
         '100.64.0.0/10',
@@ -67,10 +67,10 @@ final class IpResolver
     private static ?array $nat64Prefix = null;
     private static bool $nat64PrefixLoaded = false;
 
-    private const CACHE_TTL = 60;
-    private const NEGATIVE_CACHE_TTL = 30;
-    private const STALE_GRACE = 120;
-    private const MAX_CACHE_ENTRIES = 512;
+    private const int CACHE_TTL = 60;
+    private const int NEGATIVE_CACHE_TTL = 30;
+    private const int STALE_GRACE = 120;
+    private const int MAX_CACHE_ENTRIES = 512;
 
     /**
      * @param list<string>|string|null $blockedCidrs
@@ -424,9 +424,9 @@ final class IpResolver
 
 final class CurlHttpClient implements HttpClient
 {
-    private const IMPERSONATE_OPT = 10240;
-    private const CURLE_HTTP2 = 16;
-    private const CURLE_HTTP2_STREAM = 92;
+    private const int IMPERSONATE_OPT = 10240;
+    private const int CURLE_HTTP2 = 16;
+    private const int CURLE_HTTP2_STREAM = 92;
     private const array PROXY_BLOCKED_TLDS = ['localhost', 'local', 'localdomain', 'internal', 'intranet', 'private', 'lan', 'home', 'corp', 'test', 'invalid', 'arpa'];
 
     /**
@@ -1263,7 +1263,7 @@ final class CurlHttpClient implements HttpClient
 
         /** @var array<string, list<string>> $responseHeaders */
         $responseHeaders = [];
-        $headerCallback = function ($ch, $rawHeader) use (&$responseHeaders): int {
+        $headerCallback = function (\CurlHandle $ch, string $rawHeader) use (&$responseHeaders): int {
             $len = strlen($rawHeader);
             if ($rawHeader === "\r\n") {
                 return $len;
@@ -1303,7 +1303,7 @@ final class CurlHttpClient implements HttpClient
         if ($maxFilesize !== null) {
             $curlOptions[CURLOPT_MAXFILESIZE] = $maxFilesize;
             $curlOptions[CURLOPT_NOPROGRESS] = false;
-            $curlOptions[CURLOPT_XFERINFOFUNCTION] = (static fn($ch, $downloadSize, $downloaded, $uploadSize, $uploaded): int => $downloaded > $maxFilesize ? 1 : 0);
+            $curlOptions[CURLOPT_XFERINFOFUNCTION] = (static fn(\CurlHandle $ch, int $downloadSize, int $downloaded, int $uploadSize, int $uploaded): int => $downloaded > $maxFilesize ? 1 : 0);
         }
         // Force transparent decoding so the write callback sees decoded bytes.
         $curlOptions[CURLOPT_ENCODING] = '';
@@ -1317,7 +1317,7 @@ final class CurlHttpClient implements HttpClient
         $ssrfEnabled = ($config['ssrf_check'] ?? self::isSsrfCheckEnabled()) === true;
         $viaProxy = self::scalarToString($curlOptions[CURLOPT_PROXY] ?? '') !== '';
         if ($ssrfEnabled === true && $viaProxy === false && defined('CURLOPT_PREREQFUNCTION') === true) {
-            $curlOptions[CURLOPT_PREREQFUNCTION] = static function ($ch, string $connPrimaryIp): int {
+            $curlOptions[CURLOPT_PREREQFUNCTION] = static function (\CurlHandle $ch, string $connPrimaryIp): int {
                 if (IpResolver::fromEnvironment()->isBlocked($connPrimaryIp) === true) {
                     return CURL_PREREQFUNC_ABORT;
                 }
@@ -1664,7 +1664,7 @@ final class Request
 
 final class Response
 {
-    public const STATUS_CODES = [
+    public const array STATUS_CODES = [
         // Informational
         100 => 'Continue',
         101 => 'Switching Protocols',
@@ -1936,8 +1936,8 @@ final class Response
  */
 final class FeedDeadline
 {
-    public const DEFAULT_TERMINATE_TIMEOUT = 90;
-    public const TERMINATE_RESERVE = 5;
+    public const int DEFAULT_TERMINATE_TIMEOUT = 90;
+    public const int TERMINATE_RESERVE = 5;
 
     private static ?float $clientUntil = null;
     private static ?float $hardUntil = null;

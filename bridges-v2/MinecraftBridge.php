@@ -78,7 +78,7 @@ final class MinecraftBridge extends BridgeAbstract
 
             $imageUrl = (string) ($article->image ?? '');
 
-            $normalizedTags = array_filter($tags, fn($value): bool => $value !== 'article-page');
+            $normalizedTags = array_filter($tags, fn(mixed $value): bool => $value !== 'article-page');
             $normalizedTags = array_map($this->normalizeTag(...), $normalizedTags);
             $normalizedTags = array_values($normalizedTags);
 

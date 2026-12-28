@@ -167,7 +167,7 @@ final class CubariProxyBridge extends BridgeAbstract
                 $folder = (string) $element['folder'];
                 $prefix = self::URI . '/media/manga/' . $series . '/chapters/' . $folder . '/' . $group . '/';
                 if (is_array($pages) === true) {
-                    $pages = array_map(fn($page): string => $prefix . $page, $pages);
+                    $pages = array_map(fn(mixed $page): string => $prefix . $page, $pages);
                 }
                 $item['uid'] = $prefix;
             }

@@ -264,7 +264,7 @@ final class AlternativesEconomiquesBlogsBridge extends BridgeAbstract
         }
     }
 
-    private function getInnerHtml(Node $node, HTMLDocument $dom): string
+    private function getInnerHtml(Element $node, HTMLDocument $dom): string
     {
         $innerHTML = '';
         foreach ($node->childNodes as $child) {

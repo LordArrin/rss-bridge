@@ -26,12 +26,12 @@ abstract class AbstractCache implements CacheInterface
      * Cache format version. Bump this when the JSON structure changes
      * to force invalidation of old entries.
      */
-    protected const CACHE_FORMAT_VERSION = 2;
+    protected const int CACHE_FORMAT_VERSION = 2;
 
     /**
      * How long stale data is retained after fresh TTL expires (7 days).
      */
-    protected const DEFAULT_STALE_TTL = 604800;
+    protected const int DEFAULT_STALE_TTL = 604800;
 
     /**
      * Creates a hashed cache key from a string.
