@@ -14,7 +14,7 @@ final class CubariProxyBridge extends BridgeAbstract
 {
     public const NAME = 'Cubari Proxy';
     public const URI = 'https://cubari.moe';
-    public const DESCRIPTION = 'Returns chapters from Cubari.';
+    public const DESCRIPTION = 'Returns chapters from Cubari';
     public const MAINTAINER = 'No maintainer';
     public const CACHE_TIMEOUT = 3600;
 
