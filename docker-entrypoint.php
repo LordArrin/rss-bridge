@@ -5,14 +5,23 @@ declare(strict_types=1);
 
 const S6_ENV_DIR = '/run/s6/container_environment';
 
-function out(string $message): void
+// load-env already applied TZ system-wide; make sure this process uses it too.
+$tzRaw = getenv('TZ');
+if ($tzRaw === false || $tzRaw === '') {
+    $tzRaw = is_readable('/etc/TZ') === true ? trim((string) file_get_contents('/etc/TZ')) : '';
+}
+if ($tzRaw !== '') {
+    @date_default_timezone_set($tzRaw);
+}
+
+function note(string $message): void
 {
-    fwrite(STDOUT, $message . "\n");
+    fwrite(STDERR, '[' . date('Y-m-d H:i:s') . '] ' . rtrim($message, "\n") . "\n");
 }
 
 function fail(string $message): void
 {
-    fwrite(STDERR, 'ERROR: ' . $message . "\n");
+    note('ERROR: ' . $message);
     exit(1);
 }
 
@@ -79,9 +88,9 @@ if (is_file('/config/.bridges') === true) {
     }
     @chgrp('/app/.bridges', 'nginx');
     @chmod('/app/.bridges', 0640);
-    out('Bridges config: imported from /config/.bridges');
+    note('Bridges config: imported from /config/.bridges');
 } else {
-    out('Bridges config: using default (.bridges.default)');
+    note('Bridges config: using default (.bridges.default)');
 }
 
 $bridgeCount = 0;
@@ -109,7 +118,7 @@ if (is_dir('/config/bridges-v2') === true) {
         $bridgeCount++;
     }
 }
-out($bridgeCount === 0 ? 'Bridges code: no custom bridges' : 'Bridges code: imported ' . $bridgeCount . ' custom bridges');
+note($bridgeCount === 0 ? 'Bridges code: no custom bridges' : 'Bridges code: imported ' . $bridgeCount . ' custom bridges');
 
 chownRecursive('/app/cache', 'nginx', 'nginx');
 @chmod('/app/cache/opcache', 0750);
@@ -136,9 +145,7 @@ if ($cacheType === 'file') {
 }
 
 if (is_file('/app/vendor/autoload.php') === false) {
-    fwrite(STDERR, "ERROR: /app/vendor/autoload.php is missing; the image ships a baked vendor directory.\n");
-    fwrite(STDERR, "Rebuild the image instead of mounting over /app without vendor.\n");
-    exit(1);
+    fail('/app/vendor/autoload.php is missing; rebuild the image instead of mounting over /app without vendor');
 }
 
 $memcachedEnv = (static function (): array {
@@ -150,11 +157,11 @@ applyEnv($memcachedEnv);
 $memcachedType = getenv('MEMCACHED_TYPE');
 
 if ($memcachedType === 'none') {
-    out('Cache: backend ' . $cacheType . ' (memcached skipped)');
+    note('Cache: backend ' . $cacheType . ' (memcached skipped)');
 } elseif ($memcachedType === 'external') {
     $host = (string) getenv('MEMCACHED_HOST');
     $port = (int) getenv('MEMCACHED_PORT');
-    out('Cache: external (' . $host . ':' . $port . ')');
+    note('Cache: external (' . $host . ':' . $port . ')');
     for ($i = 1; $i <= 10; $i++) {
         $connection = @fsockopen($host, $port, $errno, $errstr, 1.0);
         if (is_resource($connection) === true) {
@@ -168,7 +175,7 @@ if ($memcachedType === 'none') {
     }
 } else {
     $socket = (string) getenv('MEMCACHED_SOCKET_PATH');
-    out('Cache: internal (' . $socket . ')');
+    note('Cache: internal (' . $socket . ')');
     $dir = dirname($socket);
     if (is_dir($dir) === false) {
         mkdir($dir, 0770, true);

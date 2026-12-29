@@ -48,10 +48,6 @@ final class TrawlProxy extends ProxyAbstract
 
         $caFile = self::toString($this->config['forward_proxy_ca_file'] ?? '');
         $this->configuredCaFile = $caFile !== '' ? $caFile : null;
-
-        if ($this->useForwardProxy === true) {
-            $this->log('info', 'Trawl forward proxy enabled: ' . $this->forwardProxyHost . ':' . $this->forwardProxyPort);
-        }
     }
 
     public function getName(): string

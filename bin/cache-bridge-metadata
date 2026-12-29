@@ -25,6 +25,17 @@ $verbose = in_array('--verbose', $argv ?? [], true) || in_array('-v', $argv ?? [
 $isFresh = $cache->isFresh();
 $currentHash = $cache->getCurrentHash();
 
+// Logs helper
+$tzEarly = getenv('TZ');
+if ($tzEarly !== false && $tzEarly !== '') {
+    @date_default_timezone_set($tzEarly);
+}
+
+function note(string $message): void
+{
+    fwrite(STDERR, '[' . date('Y-m-d H:i:s') . '] ' . $message);
+}
+
 if ($verbose === true) {
     fprintf(STDERR, "Current bridges hash: %s\n", substr($currentHash, 0, 12));
     fprintf(STDERR, "Cache fresh: %s\n", $isFresh === true ? 'yes' : 'no');
@@ -35,12 +46,12 @@ if ($isFresh === true && $force === false) {
     if ($verbose === true) {
         fprintf(STDERR, "Cache is fresh, skipping rebuild (use --force to override)\n");
     } else {
-        echo sprintf("Cache is fresh [hash: %s], skipping\n", substr($currentHash, 0, 8));
+        note(sprintf("Cache is fresh [hash: %s], skipping\n", substr($currentHash, 0, 8)));
     }
     exit(0);
 }
 
-echo "Building bridge metadata cache...\n";
+note("Building bridge metadata cache...\n");
 
 $start = microtime(true);
 
@@ -48,13 +59,13 @@ try {
     $metadata = $cache->rebuild($factory, $loader);
     $elapsed = round((microtime(true) - $start) * 1000, 2);
 
-    echo sprintf("[OK] Cached %d bridges in %sms [hash: %s]\n", count($metadata), $elapsed, substr($currentHash, 0, 8));
+    note(sprintf("[OK] Cached %d bridges in %sms [hash: %s]\n", count($metadata), $elapsed, substr($currentHash, 0, 8)));
 
     $broken = $loader->getBrokenBridges();
     if (count($broken) > 0) {
         echo sprintf("\n[WARN] %d broken bridges:\n", count($broken));
         foreach ($broken as $name => $info) {
-            echo sprintf("  - %s: %s\n", $name, substr($info['message'], 0, 100));
+            note(sprintf("  - %s: %s\n", $name, substr($info['message'], 0, 100)));
         }
     }
 

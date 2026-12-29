@@ -345,6 +345,13 @@ final class ErrorLogHandler
             $context
         );
 
+        // CLI: error_log() would prepend its own "[d-M-Y H:i:s TZ]" prefix,
+        // duplicating the timestamp we already formatted. Write raw instead.
+        if (PHP_SAPI === 'cli') {
+            fwrite(STDERR, $text . "\n");
+            return;
+        }
+
         error_log($text);
     }
 }

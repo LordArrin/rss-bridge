@@ -56,16 +56,6 @@ final class ProxyFactory
 
         $className = self::getClassNameFromProfile($profileName);
 
-        global $container;
-        if (isset($container['logger']) === true) {
-            $container['logger']->info(sprintf(
-                "Loading proxy profile '%s' (%s), config_keys=[%s]",
-                $profileName,
-                $className,
-                implode(', ', array_keys($config))
-            ));
-        }
-
         $proxy = new $className($config);
         if ($proxy instanceof ProxyInterface === false) {
             throw new \RuntimeException("Proxy class '{$className}' does not implement ProxyInterface.");

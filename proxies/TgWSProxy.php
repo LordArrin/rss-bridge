@@ -101,16 +101,6 @@ final class TgWSProxy extends ProxyAbstract
             $this->config['budget_seconds'] = self::MAX_BUDGET_SECONDS;
         }
         $this->config['fallback_direct'] = self::toBool($this->config['fallback_direct'] ?? true, true);
-
-        $this->log('info', sprintf(
-            'TgWSProxy initialized: proxy=%s, connect_timeout=%ds, request_timeout=%ds, retries=%d, budget=%ds, fallback_direct=%s',
-            $this->maskProxyUrl($this->proxyUrl),
-            self::toInt($this->config['connect_timeout'], 5),
-            self::toInt($this->config['request_timeout'], 20),
-            self::toInt($this->config['retries'], 2),
-            self::toInt($this->config['budget_seconds'], self::MAX_BUDGET_SECONDS),
-            $this->config['fallback_direct'] === true ? 'yes' : 'no'
-        ));
     }
 
     public function getName(): string
@@ -162,33 +152,6 @@ final class TgWSProxy extends ProxyAbstract
             return min($deadline, $hardUntil);
         }
         return $deadline;
-    }
-
-    private function maskProxyUrl(?string $url): string
-    {
-        if ($url === null) {
-            return 'null';
-        }
-
-        $parsed = parse_url($url);
-
-        if ($parsed === false) {
-            return '***';
-        }
-
-        $masked = ($parsed['scheme'] ?? 'socks5') . '://';
-
-        if (isset($parsed['user']) === true) {
-            $masked .= '***:***@';
-        }
-
-        $masked .= $parsed['host'] ?? '***';
-
-        if (isset($parsed['port']) === true) {
-            $masked .= ':' . $parsed['port'];
-        }
-
-        return $masked;
     }
 
     private function normalizeUrl(string $url): string

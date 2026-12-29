@@ -107,16 +107,6 @@ final class CFProxy extends ProxyAbstract
         $this->lowSpeedLimit = max(0, self::toInt($this->config['low_speed_limit'] ?? self::DEFAULT_LOW_SPEED_LIMIT, self::DEFAULT_LOW_SPEED_LIMIT));
         $this->lowSpeedTime = max(1, self::toInt($this->config['low_speed_time'] ?? self::DEFAULT_LOW_SPEED_TIME, self::DEFAULT_LOW_SPEED_TIME));
         $this->timeout = $this->requestTimeout;
-
-        $this->log('info', sprintf(
-            'CFProxy initialized: proxy=%s, connect_timeout=%ds, request_timeout=%ds, fallback_direct=%s, low_speed=%dB/%ds',
-            $this->maskProxyUrl($this->proxyUrl),
-            $this->connectTimeout,
-            $this->requestTimeout,
-            $this->fallbackDirect === true ? 'yes' : 'no',
-            $this->lowSpeedLimit,
-            $this->lowSpeedTime
-        ));
     }
 
     public function getName(): string
@@ -444,25 +434,5 @@ final class CFProxy extends ProxyAbstract
         }
 
         return $curlOptions;
-    }
-
-    private function maskProxyUrl(string $url): string
-    {
-        $parsed = parse_url($url);
-        if ($parsed === false || isset($parsed['host']) === false) {
-            return '***';
-        }
-
-        $masked = ($parsed['scheme'] ?? 'socks5h') . '://';
-        if (isset($parsed['user']) === true) {
-            $masked .= '***:***@';
-        }
-
-        $masked .= $parsed['host'];
-        if (isset($parsed['port']) === true) {
-            $masked .= ':' . $parsed['port'];
-        }
-
-        return $masked;
     }
 }

@@ -28,6 +28,20 @@
 declare(strict_types=1);
 
 // ============================================================================
+// Logs helper
+// ============================================================================
+
+$tzEarly = getenv('TZ');
+if ($tzEarly !== false && $tzEarly !== '') {
+    @date_default_timezone_set($tzEarly);
+}
+
+function note(string $message): void
+{
+    fwrite(STDERR, '[' . date('Y-m-d H:i:s') . '] ' . $message);
+}
+
+// ============================================================================
 // Configuration: paths, defaults, mapping rules
 // ============================================================================
 
@@ -1095,7 +1109,7 @@ function applyTimezone(string $tz): bool
         @file_put_contents($tzFile, $tz . "\n");
     }
 
-    fwrite(STDERR, "TZ: applied '" . $tz . "'\n");
+    note("TZ: applied '" . $tz . "'\n");
     return true;
 }
 
@@ -1276,7 +1290,7 @@ function clampFpmPool(array &$env): void
 
     if ($requested > $maxSafe) {
         $env['PHP_FPM_PM_MAX_CHILDREN'] = (string)$maxSafe;
-        fwrite(STDERR, "PHP-FPM: max_children clamped {$requested}->{$maxSafe} (RAM {$containerMb}MB, memory_limit {$limitMb}M)\n");
+        note("PHP-FPM: max_children clamped {$requested}->{$maxSafe} (RAM {$containerMb}MB, memory_limit {$limitMb}M)\n");
     }
 
     $children = (int)$env['PHP_FPM_PM_MAX_CHILDREN'];
@@ -1378,7 +1392,7 @@ function generatePhpFpmConfig(array $env): int
     }
 
     if (atomicWrite(FPM_OUTPUT_FILE, $template) === true) {
-        fwrite(STDERR, "PHP-FPM: generated config with {$count} settings\n");
+        note("PHP-FPM: generated config with {$count} settings\n");
     }
 
     return $count;
@@ -1457,7 +1471,7 @@ function generatePhpIniOverrides(array $env): int
 
     if ($count > 0) {
         if (atomicWrite(PHP_INI_OUTPUT_FILE, implode("\n", $lines) . "\n") === true) {
-            fwrite(STDERR, "PHP: generated config override with {$count} settings\n");
+            note("PHP: generated config override with {$count} settings\n");
         }
     } else {
         safeUnlink(PHP_INI_OUTPUT_FILE);
@@ -1487,19 +1501,23 @@ foreach (array_keys($finalEnv) as $key) {
     }
 }
 
-// 4. Normalize values (validates, canonicalizes, applies container caps)
+// 4. Normalize values (validates, canonicalizes, applies container caps).
+//    No output here: normalizeEnv() only collects warnings.
 $warnings = normalizeEnv($finalEnv, $normalizationRules);
-foreach ($warnings as $w) {
-    fwrite(STDERR, "Env: WARNING {$w}\n");
-}
 
-// 4.5. Size the FPM pool to the container RAM budget (soft memory_limit only)
-clampFpmPool($finalEnv);
-
-// 5. Apply timezone if TZ was successfully normalized
+// 5. Apply timezone BEFORE the first log line so the whole startup shares
+//    one TZ. normalizeEnv() has already canonicalized TZ (IANA name,
+//    Etc/GMT±N or UTC), so applyTimezone() gets a valid value here.
 if (isset($finalEnv['TZ']) === true && $finalEnv['TZ'] !== '') {
     applyTimezone($finalEnv['TZ']);
 }
+
+foreach ($warnings as $w) {
+    note("Env: WARNING {$w}\n");
+}
+
+// 5.5. Size the FPM pool to the container RAM budget (soft memory_limit only)
+clampFpmPool($finalEnv);
 
 // 6. Log statistics
 $defaultCount = count($defaultEnv);
@@ -1514,9 +1532,9 @@ if ($finalCount > 0) {
     if ($osCount > 0) {
         $parts[] = "{$osCount} docker overrides";
     }
-    fwrite(STDERR, "Env: loaded {$finalCount} variables (" . implode(', ', $parts) . ")\n");
+    note("Env: loaded {$finalCount} variables (" . implode(', ', $parts) . ")\n");
 } else {
-    fwrite(STDERR, "Env: no variables loaded\n");
+    note("Env: no variables loaded\n");
 }
 
 // 7. Generate service config files
@@ -1529,7 +1547,7 @@ generatePhpIniOverrides($finalEnv);
 
 // 8. Persist normalized values for s6 services (values are already normalized and safe)
 if (is_dir(S6_ENV_DIR) === false && @mkdir(S6_ENV_DIR, 0755, true) === false && is_dir(S6_ENV_DIR) === false) {
-    fwrite(STDERR, 'ERROR: cannot create env directory: ' . S6_ENV_DIR . "\n");
+    note('ERROR: cannot create env directory: ' . S6_ENV_DIR . "\n");
     exit(1);
 }
 
