@@ -91,8 +91,7 @@ final class FeedParser
                 }
             }
 
-            $iconNode = $root->querySelector('icon');
-            $iconNode ??= $root->querySelector('logo');
+            $iconNode = $root->querySelector('icon') ?? $root->querySelector('logo');
             if ($iconNode !== null) {
                 $feed['icon'] = $this->getNodeText($iconNode);
             }
@@ -287,8 +286,7 @@ final class FeedParser
         $mediaCreditList = $feedItem->getElementsByTagNameNS('http://search.yahoo.com/mrss/', 'credit');
         $mediaCredit = $mediaCreditList->item(0);
 
-        $authorNode = $feedItem->querySelector('author');
-        $authorNode ??= $dcCreator instanceof \Dom\Element ? $dcCreator : null;
+        $authorNode = $feedItem->querySelector('author') ?? ($dcCreator instanceof \Dom\Element ? $dcCreator : null);
         $authorNode ??= $mediaCredit instanceof \Dom\Element ? $mediaCredit : null;
         if ($authorNode instanceof \Dom\Element) {
             $item['author'] = $this->getNodeText($authorNode);

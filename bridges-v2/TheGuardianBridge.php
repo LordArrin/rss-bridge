@@ -63,8 +63,7 @@ final class TheGuardianBridge extends FeedExpander
 
         $content = '';
 
-        $mainFigure = $articlePage->querySelector('div[data-gu-name="media"] figure');
-        $mainFigure ??= $articlePage->querySelector('figure[id]');
+        $mainFigure = $articlePage->querySelector('div[data-gu-name="media"] figure') ?? $articlePage->querySelector('figure[id]');
         if ($mainFigure !== null) {
             $content .= $this->extractImageFromFigure($mainFigure);
         }

@@ -72,11 +72,6 @@ final class TheBellBridge extends BridgeAbstract
         ],
     ]];
 
-    public const array TEST_DETECT_PARAMETERS = [
-        'https://thebell.io/category/exclusive' => ['category' => 'exclusive'],
-        'https://thebell.io/' => [],
-    ];
-
     public function getName(): string
     {
         $category = $this->getInput('category');
@@ -195,26 +190,6 @@ GQL;
                 'categories' => array_merge($categories, $tags),
             ];
         }
-    }
-
-    /**
-     * @return array<string, string>|null
-     */
-    public function detectParameters(mixed $url): ?array
-    {
-        if (is_string($url) === false) {
-            return null;
-        }
-
-        if (preg_match('/^https?:\/\/thebell\.io\/category\/([\w-]+)/i', $url, $m) === 1) {
-            return ['category' => $m[1]];
-        }
-
-        if (preg_match('/^https?:\/\/thebell\.io(\/|$)/i', $url) === 1) {
-            return [];
-        }
-
-        return null;
     }
 
     private function getProfile(): string

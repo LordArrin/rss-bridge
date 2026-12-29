@@ -164,12 +164,7 @@ final class GithubPackagesBridge extends BridgeAbstract
 
     private function client(): GithubClient
     {
-        $cache = $this->cache;
-        $logger = $this->logger;
-        if ($cache === null || $logger === null) {
-            throwServerException('GitHub bridge requires cache and logger services.');
-        }
-        return new GithubClient($cache, $logger);
+        return GithubClient::create($this->cache, $this->logger);
     }
 
     /**

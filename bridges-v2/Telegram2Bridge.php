@@ -394,24 +394,6 @@ CSS,
         return parent::getIcon();
     }
 
-    /**
-     * @return array<string, string>|null
-     */
-    public function detectParameters(string $url): ?array
-    {
-        $re = '/^https?:\/\/(?:(?:t|telegram)\.me\/(?:s\/)?([\w]{5,32})|([\w]{5,32})\.t\.me)\/?$/';
-        if (preg_match($re, $url, $m) !== 1) {
-            return null;
-        }
-
-        $username = $m[1] !== '' ? $m[1] : ($m[2] ?? '');
-        if ($username === '' || in_array(strtolower($username), self::TELEGRAM_SPECIAL_PAGES, true) === true) {
-            return null;
-        }
-
-        return ['username' => $username];
-    }
-
     private function validateUsername(): void
     {
         $username = $this->getNormalizedUsername();
@@ -790,8 +772,7 @@ CSS,
             }
         }
 
-        $player = $messageDiv->querySelector(self::SELECTORS['VIDEO_PLAYER_LINK']);
-        $player ??= $messageDiv->querySelector(self::SELECTORS['VIDEO_PLAYER_DIV']);
+        $player = $messageDiv->querySelector(self::SELECTORS['VIDEO_PLAYER_LINK']) ?? $messageDiv->querySelector(self::SELECTORS['VIDEO_PLAYER_DIV']);
 
         $postHref = '';
         if ($player !== null) {

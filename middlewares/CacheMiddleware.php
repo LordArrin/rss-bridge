@@ -46,6 +46,7 @@ final class CacheMiddleware implements Middleware
     private const int COLD_WAIT_MS = 2000;
     private const int COLD_POLL_MS = 100;
     private const string BACKOFF_KEY_SUFFIX = '|backoff';
+    private const string NEGATIVE_KEY_SUFFIX = '|negative';
     private const int STALE_MIN_MAX_AGE = 60;
     private const int NEGATIVE_CACHE_TTL = 60;
     private const int NEGATIVE_CACHE_JITTER = 120;
@@ -88,6 +89,14 @@ final class CacheMiddleware implements Middleware
 
             if ($freshResponse instanceof Response) {
                 return $this->serveCached($request, $freshResponse);
+            }
+
+            // Negative-cache replay for permanent client errors rendered as a
+            // 200 error representation (ERROR_OUTPUT=feed/none). Stored under a
+            // suffix key so the stale pool only ever holds real feed payloads.
+            $negative = $this->cache->get($cacheKey . self::NEGATIVE_KEY_SUFFIX);
+            if ($negative instanceof Response) {
+                return $this->attachCacheHeaders($negative, 0);
             }
 
             $staleCandidate = $entry['stale'];
@@ -139,6 +148,7 @@ final class CacheMiddleware implements Middleware
             $this->writeBackoff($cacheKey, $failureStatus, $backoffSeconds);
         } elseif ($code === 200 && $request->getAttribute('_bridge_stale_data') !== true && $request->getAttribute('_bridge_error') !== true) {
             $this->clearBackoff($cacheKey);
+            $this->cache->delete($cacheKey . self::NEGATIVE_KEY_SUFFIX);
         }
 
         if ($code === 200) {
@@ -146,6 +156,18 @@ final class CacheMiddleware implements Middleware
                 $this->maybePrune();
                 $maxAge = $backoffSeconds > 0 ? max(self::STALE_MIN_MAX_AGE, $backoffSeconds) : self::STALE_MIN_MAX_AGE;
                 return $this->attachStaleHeaders($response, $maxAge);
+            }
+
+            // Permanent client errors rendered as 200 (ERROR_OUTPUT=feed/none)
+            // bypass the status-code-based negative cache below; mirror it here
+            // so a reader polling a dead URL does not hammer upstream.
+            if (
+                $request->getAttribute('_bridge_error') === true
+                && $request->getAttribute('_bridge_permanent_error') === true
+                && self::isPermanentClientError(self::toInt($request->getAttribute('_bridge_failure_status'), 0)) === true
+            ) {
+                $negativeTtl = self::NEGATIVE_CACHE_TTL + random_int(0, self::NEGATIVE_CACHE_JITTER);
+                $this->cache->set($cacheKey . self::NEGATIVE_KEY_SUFFIX, $response, $negativeTtl);
             }
 
             $maxAge = $request->getAttribute('_bridge_error') === true ? 0 : $this->resolveMaxAge($request, $response);

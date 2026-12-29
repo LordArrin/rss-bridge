@@ -616,8 +616,7 @@ final class WikipediaBridge extends BridgeAbstract
             return '';
         }
 
-        $content = $dom->querySelector('#mw-content-text .mw-parser-output');
-        $content ??= $dom->querySelector('.mw-body-content .mw-parser-output');
+        $content = $dom->querySelector('#mw-content-text .mw-parser-output') ?? $dom->querySelector('.mw-body-content .mw-parser-output');
 
         if ($content === null) {
             $this->logger?->warning('Wikipedia article body not found: ' . $uri);

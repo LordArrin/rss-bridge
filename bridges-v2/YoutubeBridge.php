@@ -344,9 +344,7 @@ final class YoutubeBridge extends BridgeAbstract
             }
             $url = $tab->tabRenderer->endpoint->commandMetadata->webCommandMetadata->url ?? null;
             return is_string($url) === true && $urlSuffix !== '' && str_ends_with($url, $urlSuffix) === true;
-        });
-
-        $chosen ??= $withGrid[0];
+        }) ?? $withGrid[0];
 
         return self::objectList($chosen->tabRenderer->content->richGridRenderer->contents ?? null);
     }

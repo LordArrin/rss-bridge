@@ -20,7 +20,6 @@ use RSSBridge\Logger\Logger;
 final class MemcachedCache extends AbstractCache
 {
     private readonly \Memcached $conn;
-    private readonly string $cachePrefix = 'rssbridge:';
 
     /** @var array<string, string> */
     private array $lockTokens = [];
@@ -35,6 +34,9 @@ final class MemcachedCache extends AbstractCache
     private const int RES_SERVER_ERROR = \Memcached::RES_SERVER_ERROR;
     private const int RES_CONNECTION_FAILURE = \Memcached::RES_CONNECTION_FAILURE;
     private const int RES_HOST_LOOKUP_FAILURE = \Memcached::RES_HOST_LOOKUP_FAILURE;
+
+    // Cache prefix
+    private const string CACHE_PREFIX = 'rssbridge:';
 
     /**
      * Default memcached item ceiling (1 MB). A server started with -I can raise
@@ -434,7 +436,7 @@ final class MemcachedCache extends AbstractCache
         }
 
         foreach ($keys as $key) {
-            if (is_string($key) === true && str_starts_with($key, $this->cachePrefix) === true) {
+            if (is_string($key) === true && str_starts_with($key, self::CACHE_PREFIX) === true) {
                 $this->conn->delete($key);
             }
         }
@@ -562,6 +564,6 @@ final class MemcachedCache extends AbstractCache
 
     protected function createCacheKey(string $key): string
     {
-        return $this->cachePrefix . hash('sha256', $key);
+        return self::CACHE_PREFIX . hash('sha256', $key);
     }
 }

@@ -58,7 +58,6 @@ final class ThreadsBridge extends BridgeAbstract
     ];
 
     private const int THREAD_CODE_LENGTH = 11;
-    private const string USERNAME_REGEX = '/^(https?:\/\/)?(www\.)?threads\.com\/(@)?([^\/?\n]+)/';
     private const int PROXY_TIMEOUT_MS = 120000;
     private const string DEFAULT_PROXY_PROFILE = 'direct';
     private const int EMBED_CACHE_TTL = 604800;
@@ -73,25 +72,6 @@ final class ThreadsBridge extends BridgeAbstract
         }
 
         return parent::getName();
-    }
-
-    /**
-     * @return array{context: string, u: string}|null
-     */
-    public function detectParameters(?string $url): ?array
-    {
-        if ($url === null) {
-            return null;
-        }
-
-        if (preg_match(self::USERNAME_REGEX, $url, $matches) === 1) {
-            return [
-                'context' => 'By username',
-                'u' => urldecode($matches[4]),
-            ];
-        }
-
-        return null;
     }
 
     public function getURI(): string

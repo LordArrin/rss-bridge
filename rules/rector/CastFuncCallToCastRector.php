@@ -16,6 +16,7 @@ use Rector\RuleDoc\RuleDefinition;
 
 final class CastFuncCallToCastRector extends AbstractRector
 {
+    /** @api */
     public function getRuleDefinition(): RuleDefinition
     {
         return new RuleDefinition('Replace intval()/strval()/floatval()/doubleval() calls with native casts', [

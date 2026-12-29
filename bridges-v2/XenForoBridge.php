@@ -6,7 +6,6 @@ namespace RSSBridge\Bridges;
 
 use RSSBridge\BridgeAbstract;
 
-use function e;
 use function media_embed_parse_size;
 use function media_embed_url_to_data_uri;
 use function urljoin;

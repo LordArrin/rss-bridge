@@ -390,8 +390,7 @@ final class LiveTennisApiBridge extends BridgeAbstract
             'content' => self::renderRows($rows),
         ];
 
-        $timestamp = self::parseInstant($startTime);
-        $timestamp ??= self::parseInstant($eventDate);
+        $timestamp = self::parseInstant($startTime) ?? self::parseInstant($eventDate);
         if ($timestamp !== null) {
             $item['timestamp'] = $timestamp;
         }

@@ -36,13 +36,6 @@ interface FormatInterface
     public function setFeed(array $feed): void;
 
     /**
-     * Get the feed metadata.
-     *
-     * @return array<string, mixed>
-     */
-    public function getFeed(): array;
-
-    /**
      * Set the feed items.
      *
      * @param list<FeedItem|array<string, mixed>> $items

@@ -255,32 +255,6 @@ final class FLZBridge extends BridgeAbstract
     }
 
     /**
-     * @return array<string, string>|null
-     */
-    public function detectParameters(string $url): ?array
-    {
-        $host = parse_url($url, PHP_URL_HOST);
-        $path = parse_url($url, PHP_URL_PATH);
-
-        if (in_array($host, ['flz.de', 'www.flz.de'], true) === false || is_string($path) === false) {
-            return null;
-        }
-
-        $segments = explode('/', trim($path, '/'));
-
-        if (count($segments) === 1) {
-            $field = array_search(strtolower($segments[0]), self::SECTIONS, true);
-            return $field !== false ? ['context' => self::CONTEXT, $field => 'on'] : null;
-        }
-
-        if (count($segments) === 2 && $segments[0] === 'orte' && $segments[1] !== '') {
-            return ['context' => self::CONTEXT, 'more_places' => $this->placeFromPath(rawurldecode($segments[1]))];
-        }
-
-        return null;
-    }
-
-    /**
      * @return array<string, string>
      */
     private function getFeeds(): array
@@ -358,11 +332,6 @@ final class FLZBridge extends BridgeAbstract
     private function placePath(string $place): string
     {
         return '/orte/' . str_replace(['/', ' '], ['_slash_', '-'], $place);
-    }
-
-    private function placeFromPath(string $slug): string
-    {
-        return $this->canonicalPlace(str_replace(['_slash_', '-'], ['/', ' '], $slug));
     }
 
     private function fieldLabel(string $field): string

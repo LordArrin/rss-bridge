@@ -7,7 +7,6 @@ namespace RSSBridge;
 use RSSBridge\Caches\CacheInterface;
 use RSSBridge\Configuration;
 use RSSBridge\ParameterValidator;
-use RSSBridge\Http\Response;
 
 abstract class BridgeAbstract
 {
@@ -43,7 +42,6 @@ abstract class BridgeAbstract
 
     protected ?CacheInterface $cache = null;
     protected ?\RSSBridge\Logger\Logger $logger = null;
-    protected ?Response $rawOutput = null;
 
     public function __construct(?CacheInterface $cache = null, ?\RSSBridge\Logger\Logger $logger = null)
     {

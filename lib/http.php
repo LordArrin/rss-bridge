@@ -112,16 +112,16 @@ final class IpResolver
         $this->allowedCidrs = array_values(array_unique($mergedAllowed));
     }
 
-    private static ?IpResolver $environmentResolver = null;
+    private static ?self $environmentResolver = null;
 
-    public static function fromEnvironment(): IpResolver
+    public static function fromEnvironment(): self
     {
-        if (self::$environmentResolver instanceof IpResolver === false) {
+        if (self::$environmentResolver instanceof self === false) {
             $blocked = getenv('HTTP_BLOCKED_IP_RANGES');
             $blocked = $blocked !== false && $blocked !== '' ? $blocked : null;
             $allowed = getenv('HTTP_ALLOWED_IP_RANGES');
             $allowed = $allowed !== false && $allowed !== '' ? $allowed : null;
-            self::$environmentResolver = new IpResolver($blocked, $allowed);
+            self::$environmentResolver = new self($blocked, $allowed);
         }
         return self::$environmentResolver;
     }
@@ -1892,6 +1892,7 @@ final class Response
 
     /**
      * Returns a new Response with a modified body.
+     * @api
      */
     public function withBody(string $body): self
     {

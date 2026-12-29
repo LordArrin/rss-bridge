@@ -25,22 +25,35 @@ use RSSBridge\Utils\Json;
  */
 final class VKClient
 {
+    /** @api */
     public const string API_BASE = 'https://api.vk.ru/method/';
+    /** @api */
     public const string URI = 'https://vk.ru';
     public const float API_VER = 5.199;
     public const int MAX_COUNT = 100;
     public const int MAX_VIDEO_COUNT = 200;
 
+    /** @api */
     public const int API_ERR_UNKNOWN = 1;
+    /** @api */
     public const int API_ERR_UNKNOWN_METHOD = 3;
+    /** @api */
     public const int API_ERR_AUTH_FAILED = 5;
+    /** @api */
     public const int API_ERR_TOO_MANY_REQUESTS = 6;
+    /** @api */
     public const int API_ERR_FLOOD_CONTROL = 9;
+    /** @api */
     public const int API_ERR_INTERNAL = 10;
+    /** @api */
     public const int API_ERR_CAPTCHA = 14;
+    /** @api */
     public const int API_ERR_ACCESS_DENIED = 15;
+    /** @api */
     public const int API_ERR_VALIDATION = 17;
+    /** @api */
     public const int API_ERR_USER_DELETED = 18;
+    /** @api */
     public const int API_ERR_RATE_LIMIT = 29;
 
     private const int MAX_RETRIES = 3;

@@ -82,7 +82,7 @@ class HttpException extends \Exception
      * Creates an HttpException from an HTTP response.
      * Automatically detects Cloudflare protection and returns CloudFlareException.
      */
-    public static function fromResponse(Response $response, string $url): HttpException
+    public static function fromResponse(Response $response, string $url): self
     {
         $message = sprintf(
             '%s resulted in %s %s',
@@ -93,7 +93,7 @@ class HttpException extends \Exception
         if (CloudFlareException::isCloudFlareResponse($response) === true) {
             return new CloudFlareException($message, $response->getCode(), $response);
         }
-        return new HttpException(trim($message), $response->getCode(), $response);
+        return new self(trim($message), $response->getCode(), $response);
     }
 }
 

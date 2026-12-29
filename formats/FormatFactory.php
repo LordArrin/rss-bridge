@@ -103,16 +103,6 @@ final class FormatFactory
     }
 
     /**
-     * Get list of all available format names.
-     *
-     * @return string[]
-     */
-    public function getFormatNames(): array
-    {
-        return $this->formatNames;
-    }
-
-    /**
      * Normalize a format name to its canonical form.
      *
      * Strips 'Format' suffix and '.php' extension, then

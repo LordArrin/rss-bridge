@@ -33,11 +33,6 @@ final class Url
         'txt'   => 'text/plain',
     ];
 
-    public static function getCurrentUrl(): string
-    {
-        return self::getBaseUrl() . self::serverValue('REQUEST_URI', '/');
-    }
-
     public static function getCanonicalUrl(): string
     {
         $params = $_GET;

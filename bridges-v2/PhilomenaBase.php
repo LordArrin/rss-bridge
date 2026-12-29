@@ -124,52 +124,6 @@ abstract class PhilomenaBase extends BridgeAbstract
         return $params;
     }
 
-    /**
-     * @return array<string, string>|null
-     */
-    public function detectParameters(string $url): ?array
-    {
-        if (static::class === self::class) {
-            return null;
-        }
-
-        $host = parse_url(static::URI, PHP_URL_HOST);
-        if (is_string($host) === false) {
-            return null;
-        }
-
-        $escapedHost = preg_quote($host, '/');
-        $params = [];
-
-        $regex = '/^(https?:\/\/)?(www\.)?' . $escapedHost . '\/search(?:\?.*)?/';
-        if (preg_match($regex, $url) === 1) {
-            $parsedUrl = parse_url($url);
-            if (isset($parsedUrl['query']) === true) {
-                parse_str($parsedUrl['query'], $queryParams);
-                if (isset($queryParams['q']) === true && is_string($queryParams['q']) === true) {
-                    $params['q'] = $queryParams['q'];
-                }
-                if (isset($queryParams['sf']) === true && is_string($queryParams['sf']) === true) {
-                    $params['sf'] = $queryParams['sf'];
-                }
-                if (isset($queryParams['sd']) === true && is_string($queryParams['sd']) === true) {
-                    $params['sd'] = $queryParams['sd'];
-                }
-                return $params;
-            }
-        }
-
-        $regex = '/^(https?:\/\/)?(www\.)?' . $escapedHost . '\/tags\/([^\/&?\n]+)/';
-        if (preg_match($regex, $url, $matches) === 1) {
-            if (isset($matches[3]) === true) {
-                $params['q'] = str_replace('-colon-', ':', urldecode($matches[3]));
-                return $params;
-            }
-        }
-
-        return null;
-    }
-
     private function getNormalizedQuery(): string
     {
         $q = trim((string) ($this->getInput('q') ?? ''));

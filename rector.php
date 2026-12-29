@@ -16,7 +16,7 @@ use Rector\DeadCode\Rector\BinaryOp\RemoveRedundantTypeCheckRector;
 use Rector\DeadCode\Rector\ClassMethod\RemoveEmptyClassMethodRector;
 use Rector\DeadCode\Rector\ClassMethod\RemoveUnusedConstructorParamRector;
 use Rector\DeadCode\Rector\ClassMethod\RemoveUnusedPrivateMethodRector;
-use Rector\DeadCode\Rector\ClassMethod\RemoveUnusedPublicMethodParameterRector;
+use Rector\DeadCode\Rector\Concat\RemoveConcatAutocastRector;
 use Rector\DeadCode\Rector\FunctionLike\NarrowWideUnionReturnTypeRector;
 use Rector\DeadCode\Rector\If_\ReduceAlwaysFalseIfOrRector;
 use Rector\DeadCode\Rector\If_\RemoveAlwaysTrueIfConditionRector;
@@ -115,7 +115,6 @@ return RectorConfig::configure()
             ReadOnlyClassRector::class,
             ReadOnlyAnonymousClassRector::class,
             RemoveUnusedPrivateMethodRector::class,
-            RemoveUnusedPublicMethodParameterRector::class,
             RemoveUnusedConstructorParamRector::class,
             RemoveEmptyClassMethodRector::class,
             RemoveDeadInstanceOfRector::class,
@@ -128,6 +127,7 @@ return RectorConfig::configure()
             SimplifyDeMorganBinaryRector::class,
             NegatedAndsToPositiveOrsRector::class,
             CleanupUnneededNullsafeOperatorRector::class,
+            RemoveConcatAutocastRector::class,
             StringClassNameToClassConstantRector::class => [
                 __DIR__ . '/rules',
             ],

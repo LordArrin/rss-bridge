@@ -44,8 +44,6 @@ final class ThePirateBayBridge extends BridgeAbstract
         ],
     ]];
 
-    public const string STATIC_SERVER = 'https://torrindex.net';
-
     public const array CATEGORIES = [
         '1' => 'Audio',
         '2' => 'Video',

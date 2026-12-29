@@ -270,6 +270,12 @@ final class DisplayAction implements ActionInterface
                 $backoff = clamp($retryAfter ?? self::BACKOFF_FLOOR, self::BACKOFF_FLOOR, 3600);
                 $request->withAttribute('_bridge_backoff', $backoff);
                 $request->withAttribute('_bridge_failure_status', $statusCode);
+            } else {
+                // Permanent client errors get no backoff marker. Publish the
+                // status so CacheMiddleware can negative-cache the rendered 200
+                // error representation (ERROR_OUTPUT=feed/none) as well.
+                $request->withAttribute('_bridge_permanent_error', true);
+                $request->withAttribute('_bridge_failure_status', $statusCode);
             }
 
             if ($stalePayload !== null && $isPermanentClient === false) {
@@ -539,17 +545,11 @@ final class DisplayAction implements ActionInterface
 
         $phpVer = phpversion();
 
-        $queryParams = [];
-
+        // Redact secret-like parameters (token, api_key, password, ...) with the
+        // same helper the error page uses, so clicking "Report issue" never
+        // publishes credentials to GitHub.
         $queryStringRaw = $_SERVER['QUERY_STRING'] ?? '';
-
-        if (is_string($queryStringRaw) === true && $queryStringRaw !== '') {
-            parse_str($queryStringRaw, $queryParams);
-        }
-
-        unset($queryParams['token'], $queryParams['_'], $queryParams['_error_time']);
-
-        $queryString = http_build_query($queryParams);
+        $queryString = is_string($queryStringRaw) === true ? Url::sanitizeQueryString($queryStringRaw) : '';
 
         $query = [
             'title' => $bridge->getName() . ' failed with: ' . $e->getMessage(),

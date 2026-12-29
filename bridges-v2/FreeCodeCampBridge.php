@@ -56,8 +56,7 @@ final class FreeCodeCampBridge extends FeedExpander
         }
 
         // Extract author BEFORE removing author-related blocks
-        $authorElement = $dom->querySelector('.post-full-author-header');
-        $authorElement ??= $dom->querySelector('.author-card');
+        $authorElement = $dom->querySelector('.post-full-author-header') ?? $dom->querySelector('.author-card');
 
         if ($authorElement !== null) {
             $authorText = trim($authorElement->textContent ?? '');
@@ -92,8 +91,7 @@ final class FreeCodeCampBridge extends FeedExpander
         }
 
         // Extract article content
-        $articleContent = $dom->querySelector('.post-full-content');
-        $articleContent ??= $dom->querySelector('.post-content');
+        $articleContent = $dom->querySelector('.post-full-content') ?? $dom->querySelector('.post-content');
 
         if ($articleContent !== null) {
             $contentHtml = $dom->saveHtml($articleContent);

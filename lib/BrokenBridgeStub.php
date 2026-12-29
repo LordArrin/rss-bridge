@@ -33,15 +33,6 @@ class BrokenBridgeStub extends BridgeAbstract
     }
 
     /**
-     * Marks this instance as a broken stub so that callers can detect it
-     * without relying on instanceof checks.
-     */
-    public function isBrokenStub(): bool
-    {
-        return true;
-    }
-
-    /**
      * Always throws an exception: broken stubs cannot collect data.
      *
      * @throws \Exception

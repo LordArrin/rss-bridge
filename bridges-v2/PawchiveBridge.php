@@ -273,23 +273,6 @@ TXT,
         return $this->author ?? parent::getName();
     }
 
-    /**
-     * @return array<string, string>|null
-     */
-    public function detectParameters(mixed $url): ?array
-    {
-        if (is_string($url) === false) {
-            return null;
-        }
-
-        $re = '~^https?://(?:www\.)?' . preg_quote(self::API_HOST, '~') . '/(fanbox|patreon)/user/(\d+)(?:/post/\d+)?/?$~i';
-        if (preg_match($re, $url, $m) !== 1) {
-            return null;
-        }
-
-        return ['service' => strtolower($m[1]), 'user' => $m[2]];
-    }
-
     public function collectData(): void
     {
         $service = (string) $this->getInput('service');

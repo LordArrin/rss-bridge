@@ -7,6 +7,8 @@ namespace RSSBridge\Bridges;
 use RSSBridge\BridgeAbstract;
 use RSSBridge\GithubClient;
 
+use function break_annoying_html_tags;
+
 final class GitHubPullRequestBridge extends BridgeAbstract
 {
     public const NAME = 'GitHub Pull Request';
@@ -46,8 +48,6 @@ final class GitHubPullRequestBridge extends BridgeAbstract
         ],
     ];
 
-    private const string ALLOWED_TAGS = '<a><p><br><strong><em><code><pre><blockquote><ul><ol><li><table><thead><tbody><tr><th><td><img><h1><h2><h3><h4><h5><h6><hr><del><details><summary>';
-
     public function getName(): string
     {
         $owner = (string) $this->getInput('u');
@@ -66,7 +66,7 @@ final class GitHubPullRequestBridge extends BridgeAbstract
         $repo = $this->getInput('p');
 
         if ($owner !== null && $repo !== null && (string) $owner !== '' && (string) $repo !== '') {
-            return self::URI . $owner . '/' . $repo . '/pulls';
+            return self::URI . rawurlencode($owner) . '/' . rawurlencode($repo) . '/pulls';
         }
 
         return parent::getURI();
@@ -183,95 +183,6 @@ final class GitHubPullRequestBridge extends BridgeAbstract
 
     private function renderMarkdown(string $markdown, string $owner, string $repo): string
     {
-        if ($markdown === '') {
-            return '';
-        }
-
-        // Convert @mentions to profile links
-        $result = preg_replace(
-            '/(?<!\w)@([a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,38})(?!\w)/',
-            '[@$1](https://github.com/$1)',
-            $markdown
-        );
-        $markdown = $result ?? $markdown;
-
-        // Convert #issue references to links
-        $repoUrl = sprintf('%s%s/%s/issues', self::URI, rawurlencode($owner), rawurlencode($repo));
-        $result = preg_replace(
-            '/(?<!\w)#(\d+)(?!\w)/',
-            '[#$1](' . $repoUrl . '/$1)',
-            $markdown
-        );
-        $markdown = $result ?? $markdown;
-
-        // Remove emoji shortcodes (must start with letter/symbol, not digit)
-        // Prevents stripping time-like sequences such as 05:02:49
-        $result = preg_replace('/:[a-zA-Z_+\-][a-zA-Z0-9_+\-]*:/', '', $markdown);
-        $markdown = $result ?? $markdown;
-
-        $parsedown = new \Parsedown();
-        $parsedown->setSafeMode(false);
-        $parsedown->setMarkupEscaped(false);
-
-        $html = $parsedown->text($markdown);
-        $html = $this->styleTables($html);
-        $html = $this->linkifyBareUrls($html);
-
-        return strip_tags($html, self::ALLOWED_TAGS);
-    }
-
-    private function styleTables(string $html): string
-    {
-        $replacements = [
-            '<table>' => '<table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;border:1px solid #d0d7de;margin:12px 0">',
-            '<th>'    => '<th style="padding:8px 14px;border:1px solid #d0d7de;text-align:left;font-weight:bold">',
-            '<td>'    => '<td style="padding:8px 14px;border:1px solid #d0d7de">',
-        ];
-
-        return str_replace(array_keys($replacements), array_values($replacements), $html);
-    }
-
-    /**
-     * Converts bare URLs in HTML text to clickable <a> tags.
-     * Skips URLs already wrapped in existing <a>...</a> blocks.
-     * Works reliably even inside <code>, <pre>, and table cells.
-     */
-    private function linkifyBareUrls(string $html): string
-    {
-        // Split HTML into tags and text segments
-        $parts = preg_split('#(<[^>]+>)#', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
-        if ($parts === false) {
-            return $html;
-        }
-
-        $inAnchor = false;
-        $result = '';
-
-        foreach ($parts as $part) {
-            // If it's an HTML tag, track anchor state
-            if (str_starts_with($part, '<') === true) {
-                $result .= $part;
-                if (preg_match('#^<(/?)a[\s>]#i', $part, $m) === 1) {
-                    $inAnchor = $m[1] === '';
-                }
-                continue;
-            }
-
-            // Skip linkification inside existing <a>...</a> blocks
-            if ($inAnchor === true) {
-                $result .= $part;
-                continue;
-            }
-
-            // Linkify bare URLs in this text segment
-            $linked = preg_replace(
-                '#(https?://[^\s<>"\']+)#i',
-                '<a href="$1" target="_blank" rel="noopener">$1</a>',
-                $part
-            );
-            $result .= $linked ?? $part;
-        }
-
-        return $result;
+        return break_annoying_html_tags(GithubClient::renderGitHubMarkdown($markdown, $owner, $repo));
     }
 }

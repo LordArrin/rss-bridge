@@ -57,25 +57,6 @@ final class LocalHost
     }
 
     /**
-     * Fetches a local bridge display URL and parses it as HTML.
-     *
-     * @param array<string, string>|list<string> $httpHeaders
-     * @param array<int, mixed> $curlOptions
-     */
-    public static function getSimpleHTMLDOM(
-        string $url,
-        array $httpHeaders = [],
-        array $curlOptions = []
-    ): \Dom\HTMLDocument {
-        $html = self::getContents($url, $httpHeaders, $curlOptions);
-        if ($html === '') {
-            throwClientException(sprintf('LocalHost: empty response from %s', $url));
-        }
-
-        return parseHtmlDocument($html);
-    }
-
-    /**
      * Validates that the URL points to this instance's DOMAIN and is a
      * legitimate bridge display request. Throws ClientException on failure.
      */

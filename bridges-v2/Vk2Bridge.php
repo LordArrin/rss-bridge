@@ -32,14 +32,6 @@ final class Vk2Bridge extends BridgeAbstract
     private const string HASHTAG_PATTERN = '/(?<![\w&=\/#])#([\p{L}\p{N}_]+)(?:@[\p{L}\p{N}_.]+)?/u';
     private const string RESTRICTED_TITLE_PATTERN = '/^(?:видео недоступно|видео удалено|video unavailable|video is unavailable|video deleted)$/u';
     private const string VIDEO_PLACEHOLDER_PATH = '/images/video/thumbs/';
-    private const string URL_REGEX = '/^https?:\/\/(?:www\.|m\.)?vk\.ru\/([a-zA-Z0-9_.]+)\/?$/i';
-
-    private const array SYSTEM_PAGES = [
-        'video', 'audio', 'photos', 'messages', 'feed', 'friends', 'groups', 'settings',
-        'login', 'reg', 'restore', 'im', 'mail', 'news', 'search', 'apps', 'games',
-        'gifts', 'support', 'write', 'wall', 'board', 'albums', 'docs', 'topics',
-        'public', 'event', 'market', 'contacts', 'about', 'reviews', 'edit',
-    ];
 
     public const PARAMETERS = [
         [
@@ -88,21 +80,6 @@ final class Vk2Bridge extends BridgeAbstract
     public function getIcon(): string
     {
         return $this->iconUrl ?? parent::getIcon();
-    }
-
-    /**
-     * @return array<string, string>|null
-     */
-    public function detectParameters(mixed $url): ?array
-    {
-        if (is_string($url) === false || preg_match(self::URL_REGEX, $url, $m) === 0 || isset($m[1]) === false) {
-            return null;
-        }
-        $name = strtolower($m[1]);
-        if (in_array($name, self::SYSTEM_PAGES, true) === true) {
-            return null;
-        }
-        return ['u' => $m[1]];
     }
 
     public function collectData(): void
@@ -595,9 +572,7 @@ final class Vk2Bridge extends BridgeAbstract
         }
 
         $originalLine = trim($lines[$meaningfulIndex]);
-        $cleanLine = preg_replace('/\[([^\]|]+)\|([^\]]+)\]/u', '$2', $originalLine);
-
-        $cleanLine ??= $originalLine;
+        $cleanLine = preg_replace('/\[([^\]|]+)\|([^\]]+)\]/u', '$2', $originalLine) ?? $originalLine;
 
         if (trim($cleanLine) === '') {
             return ['', $text];
@@ -1419,8 +1394,7 @@ final class Vk2Bridge extends BridgeAbstract
 
         $dom = parseHtmlDocument($html);
 
-        $articleBlock = $dom->querySelector('[id^="article_view_"]');
-        $articleBlock ??= $dom->querySelector('.article_content');
+        $articleBlock = $dom->querySelector('[id^="article_view_"]') ?? $dom->querySelector('.article_content');
         $articleBlock ??= $dom->querySelector('.article__content');
         $articleBlock ??= $dom->querySelector('[class*="article"]');
         $articleBlock ??= $dom->querySelector('article');

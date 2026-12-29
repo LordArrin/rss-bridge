@@ -6,7 +6,6 @@ namespace RSSBridge\Bridges;
 
 use Dom\HTMLDocument;
 use Dom\Element;
-use Dom\Node;
 use RSSBridge\BridgeAbstract;
 
 use function media_embed_parse_size;

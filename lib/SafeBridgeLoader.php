@@ -104,14 +104,6 @@ class SafeBridgeLoader
         $this->brokenBridges[$bridgeName] = $errorInfo;
     }
 
-    /**
-     * Clears the list of broken bridges.
-     */
-    public function resetBrokenBridges(): void
-    {
-        $this->brokenBridges = [];
-    }
-
 /**
  * Creates a safe stub for a broken bridge.
  *

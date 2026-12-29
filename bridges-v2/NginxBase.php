@@ -291,8 +291,7 @@ abstract class NginxBase extends BridgeAbstract
         }
 
         $dom = parseHtmlDocument($html);
-        $newsTable = $dom->querySelector('table.news');
-        $newsTable ??= $dom->querySelector('table');
+        $newsTable = $dom->querySelector('table.news') ?? $dom->querySelector('table');
 
         if ($newsTable === null) {
             throwServerException('News table not found');

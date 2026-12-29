@@ -328,8 +328,7 @@ final class EuronewsBridge extends BridgeAbstract
             }
         }
 
-        $articleContent = $dom->querySelector('.js-article-content.c-article-content');
-        $articleContent ??= $dom->querySelector('.js-article-content');
+        $articleContent = $dom->querySelector('.js-article-content.c-article-content') ?? $dom->querySelector('.js-article-content');
         $articleContent ??= $dom->querySelector('.c-article-content');
         $articleContent ??= $dom->querySelector('[class*="article-content"]');
 

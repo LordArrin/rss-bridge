@@ -33,22 +33,12 @@ final class GithubClient
         $this->token = is_string($globalToken) === true && $globalToken !== '' ? $globalToken : null;
     }
 
-    /**
-     * @return array<int, array<string, mixed>>
-     */
-    public function fetchIssues(string $owner, string $repo): array
+    public static function create(?CacheInterface $cache, ?Logger $logger): self
     {
-        $issues = $this->fetch(sprintf('/repos/%s/%s/issues?per_page=30', $owner, $repo));
-
-        $result = [];
-        foreach ($issues as $issue) {
-            if (is_array($issue) === false || isset($issue['pull_request']) === true) {
-                continue;
-            }
-            $result[] = $issue;
+        if ($cache === null || $logger === null) {
+            throw new \ServerException('GitHub bridge requires cache and logger services.');
         }
-
-        return self::filterObjectList($result);
+        return new self($cache, $logger);
     }
 
     /**
@@ -147,16 +137,6 @@ final class GithubClient
     }
 
     /**
-     * @return array<string, mixed>
-     */
-    public function fetchRateLimit(): array
-    {
-        $result = $this->fetch('/rate_limit');
-        /** @var array<string, mixed> $result */
-        return $result;
-    }
-
-    /**
      * List packages for an organization or user.
      * package_type "all" iterates the known ecosystems (REST requires a concrete type).
      *
@@ -198,19 +178,6 @@ final class GithubClient
             rawurlencode($packageName)
         );
         return self::filterObjectList($this->fetch($path));
-    }
-
-    /**
-     * Fetch a github.com HTML page (e.g. /trending) with the same auth headers.
-     * Trending has no REST API; the token is optional here.
-     */
-    public function fetchHtml(string $url): string
-    {
-        $headers = ['Accept' => 'text/html'];
-        if ($this->token !== null && $this->token !== '') {
-            $headers['Authorization'] = 'Bearer ' . $this->token;
-        }
-        return (string) getContents($url, $headers);
     }
 
     /**
@@ -387,9 +354,9 @@ final class GithubClient
         );
         $markdown = $result ?? $markdown;
 
-        $repoUrl = sprintf('%s%s/%s/issues', self::URI, rawurlencode($owner), rawurlencode($repo));
+        $repoUrl = sprintf('%s/%s/%s/issues', self::URI, rawurlencode($owner), rawurlencode($repo));
         $result = preg_replace(
-            '/(?<!\w)#(\d+)(?!\w)/',
+            '/(?<![\w&])#(\d+)(?![\w;])/',
             '[#$1](' . $repoUrl . '/$1)',
             $markdown
         );

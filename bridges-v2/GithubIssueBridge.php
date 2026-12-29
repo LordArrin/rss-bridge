@@ -95,13 +95,7 @@ final class GithubIssueBridge extends BridgeAbstract
             $params['order'] = $parsed['order'];
         }
 
-        $cache = $this->cache;
-        $logger = $this->logger;
-        if ($cache === null || $logger === null) {
-            throwServerException('GitHub bridge requires cache and logger services.');
-        }
-
-        $client = new GithubClient($cache, $logger);
+        $client = GithubClient::create($this->cache, $this->logger);
 
         try {
             $result = $client->searchIssues($params);

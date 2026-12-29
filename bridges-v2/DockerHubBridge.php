@@ -60,8 +60,6 @@ final class DockerHubBridge extends BridgeAbstract
     ];
 
     private const string API_URL = 'https://hub.docker.com/v2/repositories/';
-    private const string IMAGE_URL_REGEX = '/hub\.docker\.com\/r\/([\w]+)\/([\w-]+)\/?/';
-    private const string OFFICIAL_IMAGE_URL_REGEX = '/hub\.docker\.com\/_\/([\w-]+)\/?/';
 
     private const int PAGE_SIZE = 100;
     private const int DEFAULT_LIMIT = 25;
@@ -75,29 +73,6 @@ final class DockerHubBridge extends BridgeAbstract
         'header' => 'text-align: left; border: 2px solid #ccc; padding: 6px 10px;',
         'cell' => 'border: 1px solid #ccc; padding: 6px 10px;',
     ];
-
-    /**
-     * @return array<string, mixed>|null
-     */
-    public function detectParameters(string $url): ?array
-    {
-        if (preg_match(self::IMAGE_URL_REGEX, $url, $matches) === 1) {
-            return [
-                'context' => 'User Submitted Image',
-                'user' => $matches[1],
-                'repo' => $matches[2],
-            ];
-        }
-
-        if (preg_match(self::OFFICIAL_IMAGE_URL_REGEX, $url, $matches) === 1) {
-            return [
-                'context' => 'Official Image',
-                'repo' => $matches[1],
-            ];
-        }
-
-        return null;
-    }
 
     public function collectData(): void
     {

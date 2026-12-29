@@ -156,15 +156,7 @@ final class GitHubReleaseBridge extends BridgeAbstract
 
     private function client(): GithubClient
     {
-        if ($this->client === null) {
-            if ($this->cache === null || $this->logger === null) {
-                throwServerException('Cache and logger services are required for GitHub API requests.');
-            }
-
-            $this->client = new GithubClient($this->cache, $this->logger);
-        }
-
-        return $this->client;
+        return $this->client ??= GithubClient::create($this->cache, $this->logger);
     }
 
     private function releasesUrl(string $owner, string $repo): string

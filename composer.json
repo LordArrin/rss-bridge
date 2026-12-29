@@ -92,6 +92,7 @@
         "phpstan/phpstan-strict-rules": "^2",
         "phpunit/phpunit": "^13",
         "rector/rector": "^2",
+        "shipmonk/dead-code-detector": "^1.6",
         "squizlabs/php_codesniffer": "^4",
         "tomasvotruba/type-coverage": "^2"
     },
