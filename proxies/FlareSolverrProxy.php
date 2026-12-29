@@ -19,7 +19,6 @@ final class FlareSolverrProxy extends ProxyAbstract
     private const int MAX_TIMEOUT_MS = 600000;
 
     private const int MAX_REDIRECTS = 5;
-    private const int HEALTH_TIMEOUT_SECONDS = 5;
 
     private string $baseUrl = '';
     private string $apiUrl = '';
@@ -45,19 +44,15 @@ final class FlareSolverrProxy extends ProxyAbstract
         return 'FlareSolverr';
     }
 
-    public function isAvailable(): bool
+    /**
+     * @return list<callable(): bool>
+     */
+    protected function availabilityChecks(): array
     {
-        if ($this->baseUrl === '') {
-            return false;
-        }
-
-        try {
-            $response = $this->healthProbe($this->baseUrl . '/health');
-            return ($response['status'] ?? '') === 'ok';
-        } catch (\Exception $e) {
-            $this->log('warning', 'FlareSolverr unavailable: ' . $e->getMessage());
-            return false;
-        }
+        return [
+            fn(): bool => $this->baseUrl !== '',
+            fn(): bool => $this->probeContainerHealth($this->baseUrl . '/health'),
+        ];
     }
 
     protected function validateResponse(string $response): bool
@@ -778,37 +773,5 @@ final class FlareSolverrProxy extends ProxyAbstract
             curl_setopt($ch, CURLOPT_NOPROGRESS, false);
             curl_setopt($ch, CURLOPT_XFERINFOFUNCTION, static fn(\CurlHandle $ch, int $downloadSize, int $downloaded, int $uploadSize, int $uploaded): int => $downloaded > $limit ? 1 : 0);
         }
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function healthProbe(string $url): array
-    {
-        $ch = curl_init($url);
-        if ($ch === false) {
-            throwServerException('Failed to initialize cURL for health probe');
-        }
-
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => self::HEALTH_TIMEOUT_SECONDS,
-            CURLOPT_CONNECTTIMEOUT => self::HEALTH_TIMEOUT_SECONDS,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-        ]);
-
-        $response = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-
-        if ($response === false || $httpCode !== 200) {
-            throwServerException('FlareSolverr health probe failed (HTTP ' . $httpCode . ')');
-        }
-
-        $decoded = json_decode((string) $response, true, 512, JSON_THROW_ON_ERROR);
-        if (is_array($decoded) === false) {
-            throwServerException('FlareSolverr health probe returned non-array JSON');
-        }
-        return $decoded;
     }
 }

@@ -178,17 +178,53 @@ final class HealthAction implements ActionInterface
     }
 
     /**
-     * @return array{status: string, profiles: list<string>, count: int}
+     * Reports real per-proxy availability from the shared health mechanism.
+     * A dead proxy degrades capability but never fails the container health
+     * check: the aggregate is at most "degraded" (HTTP 200), never "error".
+     *
+     * @return array{status: string, profiles: list<string>, count: int, health: array<string, string>}
      */
     private function checkProxy(): array
     {
         $profiles = ProxyFactory::getConfiguredProfiles();
         $count = count($profiles);
 
+        if ($count === 0) {
+            return [
+                'status' => 'disabled',
+                'profiles' => [],
+                'count' => 0,
+                'health' => [],
+            ];
+        }
+
+        $health = [];
+        $allAvailable = true;
+        foreach ($profiles as $name) {
+            try {
+                $proxy = ProxyFactory::fromProfile($name);
+                if ($proxy->isAvailable() === true) {
+                    $health[$name] = 'alive';
+                } elseif ($proxy->wasAvailableAtStartup() === false) {
+                    // Corpse: dead at startup, disabled until container restart.
+                    $health[$name] = 'dead_startup';
+                    $allAvailable = false;
+                } else {
+                    // Was alive at startup, temporarily down (re-probed each minute).
+                    $health[$name] = 'down';
+                    $allAvailable = false;
+                }
+            } catch (\Throwable) {
+                $health[$name] = 'error';
+                $allAvailable = false;
+            }
+        }
+
         return [
-            'status' => $count !== 0 ? 'ok' : 'disabled',
+            'status' => $allAvailable === true ? 'ok' : 'degraded',
             'profiles' => $profiles,
             'count' => $count,
+            'health' => $health,
         ];
     }
 

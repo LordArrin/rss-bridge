@@ -33,4 +33,19 @@ interface ProxyInterface
      * Proxy name for logs.
      */
     public function getName(): string;
+
+    /**
+     * Force a fresh availability probe (used after a proxy connection error).
+     */
+    public function refreshAvailability(): bool;
+
+    /**
+     * Whether this proxy passed its first (startup) probe.
+     */
+    public function wasAvailableAtStartup(): bool;
+
+    /**
+     * Throw a clear error when the proxy must not be used.
+     */
+    public function assertAvailable(): void;
 }

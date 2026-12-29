@@ -124,9 +124,33 @@ final class CFProxy extends ProxyAbstract
         return 'CF (Cloudflare WARP)';
     }
 
-    public function isAvailable(): bool
+    /**
+     * @return list<callable(): bool>
+     */
+    protected function availabilityChecks(): array
     {
-        return $this->proxyUrl !== '';
+        return [
+            fn(): bool => $this->proxyUrl !== '',
+            fn(): bool => $this->probeProxyReachable(),
+        ];
+    }
+
+    private function probeProxyReachable(): bool
+    {
+        $parsed = parse_url($this->proxyUrl);
+        if (is_array($parsed) === false || isset($parsed['host']) === false) {
+            return false;
+        }
+        if (isset($parsed['port']) === true) {
+            $port = (int) $parsed['port'];
+        } else {
+            $port = match (strtolower(self::toString($parsed['scheme'] ?? ''))) {
+                'http' => 80,
+                'https' => 443,
+                default => 1080,
+            };
+        }
+        return $this->probeTcpConnect((string) $parsed['host'], $port);
     }
 
     /**

@@ -23,11 +23,6 @@ final class DirectProxy extends ProxyAbstract
         return 'Direct (curl-impersonate)';
     }
 
-    public function isAvailable(): bool
-    {
-        return true;
-    }
-
     /**
      * @param array<string, mixed> $options
      */

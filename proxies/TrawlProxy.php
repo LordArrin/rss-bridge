@@ -24,8 +24,6 @@ final class TrawlProxy extends ProxyAbstract
     private const int BUSY_MAX_RETRIES = 3;
     private const int BUSY_RETRY_DELAY_SECONDS = 3;
 
-    private const int HEALTH_TIMEOUT_SECONDS = 5;
-
     private string $apiUrl = '';
     private int $maxTimeoutMs = 180000;
     private bool $useForwardProxy = false;
@@ -61,19 +59,15 @@ final class TrawlProxy extends ProxyAbstract
         return 'Trawl';
     }
 
-    public function isAvailable(): bool
+    /**
+     * @return list<callable(): bool>
+     */
+    protected function availabilityChecks(): array
     {
-        if ($this->apiUrl === '') {
-            return false;
-        }
-
-        try {
-            $response = $this->healthProbe($this->apiUrl . '/health');
-            return ($response['status'] ?? '') === 'ok';
-        } catch (\Exception $e) {
-            $this->log('warning', 'Trawl unavailable: ' . $e->getMessage());
-            return false;
-        }
+        return [
+            fn(): bool => $this->apiUrl !== '',
+            fn(): bool => $this->probeContainerHealth($this->apiUrl . '/health'),
+        ];
     }
 
     protected function validateResponse(string $response): bool
@@ -972,37 +966,5 @@ final class TrawlProxy extends ProxyAbstract
             curl_setopt($ch, CURLOPT_NOPROGRESS, false);
             curl_setopt($ch, CURLOPT_XFERINFOFUNCTION, static fn(\CurlHandle $ch, int $downloadSize, int $downloaded, int $uploadSize, int $uploaded): int => $downloaded > $limit ? 1 : 0);
         }
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function healthProbe(string $url): array
-    {
-        $ch = curl_init($url);
-        if ($ch === false) {
-            throwServerException('Failed to initialize cURL for health probe');
-        }
-
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => self::HEALTH_TIMEOUT_SECONDS,
-            CURLOPT_CONNECTTIMEOUT => self::HEALTH_TIMEOUT_SECONDS,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-        ]);
-
-        $response = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-
-        if ($response === false || $httpCode !== 200) {
-            throwServerException('Trawl health probe failed (HTTP ' . $httpCode . ')');
-        }
-
-        $decoded = json_decode((string) $response, true, 512, JSON_THROW_ON_ERROR);
-        if (is_array($decoded) === false) {
-            throwServerException('Trawl health probe returned non-array JSON');
-        }
-        return $decoded;
     }
 }

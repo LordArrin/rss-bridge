@@ -77,6 +77,16 @@ final class ProxyFactory
     }
 
     /**
+     * All built-in profile names (regardless of configuration).
+     *
+     * @return list<string>
+     */
+    public static function getKnownProfiles(): array
+    {
+        return array_keys(self::CLASS_MAP);
+    }
+
+    /**
      * Creates a proxy instance directly by type name.
      * Kept for backward compatibility and direct instantiation.
      *

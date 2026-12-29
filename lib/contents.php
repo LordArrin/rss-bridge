@@ -546,11 +546,19 @@ function getProtectedContents(string $url, string $profileName, array $options =
         ));
     }
 
+    // Gate: a corpse (dead at startup) or a currently-down proxy must not be
+    // touched; assertAvailable() throws a clear error instead of fetching.
+    $proxy->assertAvailable();
+
     try {
         return $proxy->getHtml($url, $options);
-    } catch (\HttpException $e) {
-        throw $e;
     } catch (\Throwable $e) {
+        // The proxy may have died since the last probe: re-check now so the next
+        // request sees the fresh status (down -> 60s TTL, re-probe every minute).
+        $proxy->refreshAvailability();
+        if ($e instanceof \HttpException) {
+            throw $e;
+        }
         if ($proxy instanceof DirectProxy) {
             throwServiceUnavailableException(sprintf(
                 "Failed to fetch %s via DirectProxy: %s\n\nIf this site is protected by Cloudflare, configure a FlareSolverr proxy via environment variables:\n\n  PROXY_PROFILE_FLARESOLVERR_URL=http://localhost:8191",
@@ -603,9 +611,23 @@ function getProtectedBinary(string $url, string $profileName, array $options = [
         return null;
     }
 
+    if ($proxy->isAvailable() === false) {
+        global $container;
+        if (isset($container['logger']) === true) {
+            $container['logger']->warning(sprintf(
+                'Proxy [%s] unavailable for binary %s%s',
+                $proxy->getName(),
+                $url,
+                $proxy->wasAvailableAtStartup() === false ? ' (disabled: unavailable at startup)' : ' (temporarily down)'
+            ));
+        }
+        return null;
+    }
+
     try {
         return $proxy->getBinary($url, $options);
     } catch (\Throwable $e) {
+        $proxy->refreshAvailability();
         global $container;
         if (isset($container['logger']) === true) {
             $container['logger']->warning(sprintf(

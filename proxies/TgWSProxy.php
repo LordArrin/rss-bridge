@@ -118,9 +118,28 @@ final class TgWSProxy extends ProxyAbstract
         return 'TgWS (SOCKS5)';
     }
 
-    public function isAvailable(): bool
+    /**
+     * @return list<callable(): bool>
+     */
+    protected function availabilityChecks(): array
     {
-        return $this->proxyUrl !== null && $this->proxyUrl !== '';
+        return [
+            fn(): bool => $this->proxyUrl !== null && $this->proxyUrl !== '',
+            fn(): bool => $this->probeSocksReachable(),
+        ];
+    }
+
+    private function probeSocksReachable(): bool
+    {
+        if ($this->proxyUrl === null || $this->proxyUrl === '') {
+            return false;
+        }
+        $parsed = parse_url($this->proxyUrl);
+        if (is_array($parsed) === false || isset($parsed['host']) === false) {
+            return false;
+        }
+        $port = isset($parsed['port']) === true ? (int) $parsed['port'] : 1080;
+        return $this->probeTcpConnect((string) $parsed['host'], $port);
     }
 
     /**

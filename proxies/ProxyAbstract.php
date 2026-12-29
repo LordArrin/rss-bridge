@@ -30,6 +30,11 @@ abstract class ProxyAbstract implements ProxyInterface
     private const int FLIGHT_WAIT_MS = 2000;
     private const int FLIGHT_POLL_MS = 100;
 
+    private const int HEALTH_TIMEOUT_SECONDS = 5;
+    private const int AVAILABILITY_TTL_OK = 3600;
+    private const int AVAILABILITY_TTL_DOWN = 60;
+    private const int STARTUP_STATUS_TTL = 604800;
+
     /**
      * @param array<string, mixed> $config
      */
@@ -56,7 +61,202 @@ abstract class ProxyAbstract implements ProxyInterface
 
     public function isAvailable(): bool
     {
+        $checks = $this->availabilityChecks();
+        if ($checks === []) {
+            return true;
+        }
+
+        $cache = $this->cache;
+        if ($cache === null) {
+            return $this->runAvailabilityChecks($checks);
+        }
+
+        // Dead at startup = corpse: never probe or use it again this run.
+        if ($cache->get($this->startupStatusKey()) === false) {
+            return false;
+        }
+
+        $cached = $cache->get($this->availabilityCacheKey());
+        if (is_bool($cached) === true) {
+            return $cached;
+        }
+
+        return $this->probeAndCache($checks);
+    }
+
+    /**
+     * Force a fresh availability probe (used when a feed hits a proxy
+     * connection error). Respects the startup corpse gate.
+     */
+    public function refreshAvailability(): bool
+    {
+        $checks = $this->availabilityChecks();
+        if ($checks === []) {
+            return true;
+        }
+
+        $cache = $this->cache;
+        if ($cache === null) {
+            return $this->runAvailabilityChecks($checks);
+        }
+
+        if ($cache->get($this->startupStatusKey()) === false) {
+            return false;
+        }
+
+        // Already known down within the TTL: let the TTL govern re-probe cadence
+        // instead of hammering the probe on every failing request.
+        if ($cache->get($this->availabilityCacheKey()) === false) {
+            return false;
+        }
+
+        return $this->probeAndCache($checks);
+    }
+
+    /**
+     * Whether this proxy passed its first (startup) probe. Tells a permanent
+     * corpse apart from a live proxy that is temporarily down.
+     */
+    public function wasAvailableAtStartup(): bool
+    {
+        if ($this->cache === null) {
+            return false;
+        }
+        return $this->cache->get($this->startupStatusKey()) === true;
+    }
+
+    /**
+     * Throw a clear error when the proxy must not be used.
+     */
+    public function assertAvailable(): void
+    {
+        if ($this->isAvailable() === true) {
+            return;
+        }
+        if ($this->wasAvailableAtStartup() === false) {
+            throw new \ServerException(sprintf(
+                "Proxy '%s' was not available at container startup and is disabled; check the proxy service and restart the container.",
+                $this->getName()
+            ), 502);
+        }
+        throw new \ServerException(sprintf("Proxy '%s' is temporarily unavailable.", $this->getName()), 502);
+    }
+
+    /**
+     * Ordered availability checks composed from the shared probe helpers.
+     * Override to select checks; empty list means "always available".
+     *
+     * @return list<callable(): bool>
+     */
+    protected function availabilityChecks(): array
+    {
+        return [];
+    }
+
+    /**
+     * Shared container-health probe: GET $url, expect HTTP 200 + JSON {status:"ok"}.
+     * Returns false and logs on any failure instead of throwing.
+     */
+    protected function probeContainerHealth(string $url): bool
+    {
+        try {
+            $ch = curl_init($url);
+            if ($ch === false) {
+                return false;
+            }
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => self::HEALTH_TIMEOUT_SECONDS,
+                CURLOPT_CONNECTTIMEOUT => self::HEALTH_TIMEOUT_SECONDS,
+                CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+                CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            ]);
+            $response = curl_exec($ch);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            if ($response === false || $httpCode !== 200) {
+                $this->log('warning', 'health probe failed (HTTP ' . $httpCode . ')');
+                return false;
+            }
+            $decoded = json_decode((string) $response, true, 512, JSON_THROW_ON_ERROR);
+            if (is_array($decoded) === false) {
+                return false;
+            }
+            return ($decoded['status'] ?? '') === 'ok';
+        } catch (\Throwable $e) {
+            $this->log('warning', 'unavailable: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Shared TCP-connect "ping" probe: true when a TCP connection to host:port
+     * is established within HEALTH_TIMEOUT_SECONDS. For transport-level proxies
+     * (e.g. SOCKS5) that expose no HTTP health endpoint.
+     */
+    protected function probeTcpConnect(string $host, int $port): bool
+    {
+        if ($host === '' || $port <= 0) {
+            return false;
+        }
+        $errno = 0;
+        $errstr = '';
+        $conn = @fsockopen($host, $port, $errno, $errstr, (float) self::HEALTH_TIMEOUT_SECONDS);
+        if ($conn === false) {
+            $this->log('warning', sprintf('ping probe failed for %s:%d: %s', $host, $port, $errstr));
+            return false;
+        }
+        fclose($conn);
         return true;
+    }
+
+    /**
+     * @param list<callable(): bool> $checks
+     */
+    private function runAvailabilityChecks(array $checks): bool
+    {
+        foreach ($checks as $check) {
+            if ($check() === false) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * @param list<callable(): bool> $checks
+     */
+    private function probeAndCache(array $checks): bool
+    {
+        $available = $this->runAvailabilityChecks($checks);
+        $cache = $this->cache;
+        if ($cache !== null) {
+            if ($cache->get($this->startupStatusKey()) === null) {
+                $cache->set($this->startupStatusKey(), $available, self::STARTUP_STATUS_TTL);
+                $this->log($available === true ? 'info' : 'warning', sprintf(
+                    'startup status: %s',
+                    $available === true ? 'available' : 'UNAVAILABLE (disabled until container restart)'
+                ));
+            }
+            $previous = $cache->get($this->availabilityCacheKey());
+            $ttl = $available === true ? self::AVAILABILITY_TTL_OK : self::AVAILABILITY_TTL_DOWN;
+            $cache->set($this->availabilityCacheKey(), $available, $ttl);
+            if ($previous === true && $available === false) {
+                $this->log('warning', sprintf('became unavailable; re-probing every %ds', self::AVAILABILITY_TTL_DOWN));
+            } elseif ($previous === false && $available === true) {
+                $this->log('info', 'recovered');
+            }
+        }
+        return $available;
+    }
+
+    private function availabilityCacheKey(): string
+    {
+        return 'proxy_avail_' . md5($this->getName() . '|' . serialize($this->config));
+    }
+
+    private function startupStatusKey(): string
+    {
+        return 'proxy_startup_' . md5($this->getName() . '|' . serialize($this->config));
     }
 
     /**
@@ -527,17 +727,6 @@ abstract class ProxyAbstract implements ProxyInterface
     protected function buildCacheKey(string $url, array $options): string
     {
         return 'proxy_' . md5($url . serialize($options));
-    }
-
-    /**
-     * Validates that a cached value is a proper binary payload.
-     *
-     * @param mixed $value The value to validate
-     * @return bool True if the value is a valid ['body' => string, 'type' => string] array
-     */
-    protected function isValidBinaryPayload(mixed $value): bool
-    {
-        return $this->normalizeBinaryPayload($value) !== null;
     }
 
     /**
