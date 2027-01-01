@@ -110,6 +110,7 @@ final class HeiseBridge extends FeedExpander
     ];
 
     private const array SKIPPED_URLS = [
+        self::URI . 'bestenlisten/testsieger/die-besten-saugroboter-im-test-aufzug-fuer-die-wischmopps-greifarm-fuer-socken/2dxtvlp',
         self::URI . 'bestenlisten/testsieger/top-10-der-beste-mini-pc-mit-windows-11-im-test-amd-ryzen-dominiert/6cybv8w',
         self::URI . 'bestenlisten/testsieger/top-10-der-beste-maehroboter-ohne-begrenzungskabel-mit-kamera-gps-oder-lidar/gb7xhbg',
     ];

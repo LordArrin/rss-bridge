@@ -23,9 +23,27 @@ use function media_embed_url_to_data_uri;
 abstract class FeedExpander extends BridgeAbstract
 {
     protected const string DEFAULT_PROXY_PROFILE = 'direct';
+    protected const array PROXY_PROFILES = ['direct', 'cf', 'flaresolverr', 'trawl'];
     protected const int PROXY_TIMEOUT_MS = 120000;
     protected const int EMBED_CACHE_TTL = 604800;
     protected const string EMBED_MAX_SIZE = '2m';
+
+    /**
+     * Ready-made `proxy` parameter definition with every supported profile.
+     * Reuse in PARAMETERS as `'proxy' => self::PROXY_PARAMETER`.
+     */
+    protected const array PROXY_PARAMETER = [
+        'name' => 'Proxy profile',
+        'type' => 'list',
+        'values' => [
+            'Direct (no proxy)' => 'direct',
+            'Cloudflare WARP' => 'cf',
+            'FlareSolverr' => 'flaresolverr',
+            'Trawl' => 'trawl',
+        ],
+        'defaultValue' => self::DEFAULT_PROXY_PROFILE,
+        'title' => 'Server-side profile used for every request. Configure the matching PROXY_PROFILE_* environment variables first',
+    ];
 
     /**
      * Parsed feed data returned by {@see FeedParser::parseFeed()}.
@@ -95,13 +113,14 @@ abstract class FeedExpander extends BridgeAbstract
     }
 
     /**
-     * Resolves the configured proxy profile ('direct' when unset).
+     * Resolves the configured proxy profile ('direct' when unset or unknown).
+     * Accepts every profile type supported by ProxyFactory.
      */
     protected function getProfile(): string
     {
         $profile = (string) $this->getInput('proxy');
 
-        return $profile === 'cf' ? $profile : self::DEFAULT_PROXY_PROFILE;
+        return in_array($profile, self::PROXY_PROFILES, true) === true ? $profile : self::DEFAULT_PROXY_PROFILE;
     }
 
     /**

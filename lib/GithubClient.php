@@ -14,11 +14,14 @@ use RSSBridge\Logger\Logger;
  * GitHub API client with built-in rate limit handling.
  *
  * @see https://docs.github.com/en/rest
+ * @see https://docs.github.com/en/graphql
  */
 final class GithubClient
 {
     public const string BASE = 'https://api.github.com';
     public const string URI = 'https://github.com';
+
+    private const int DISCUSSION_COMMENT_PAGES = 5;
 
     private CacheInterface $cache;
     private Logger $logger;
@@ -181,6 +184,120 @@ final class GithubClient
     }
 
     /**
+     * Latest discussions of a repository, newest first by creation date.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function fetchDiscussions(string $owner, string $repo, int $limit = 30): array
+    {
+        $limit = max(1, min(100, $limit));
+        $query = <<<'GRAPHQL'
+            query ($owner: String!, $repo: String!, $limit: Int!) {
+              repository(owner: $owner, name: $repo) {
+                discussions(first: $limit, orderBy: {field: CREATED_AT, direction: DESC}) {
+                  nodes {
+                    number
+                    title
+                    url
+                    createdAt
+                    bodyHTML
+                    author { login }
+                    category { name }
+                  }
+                }
+              }
+            }
+            GRAPHQL;
+
+        $data = $this->graphql($query, ['owner' => $owner, 'repo' => $repo, 'limit' => $limit]);
+        $repository = $data['repository'] ?? null;
+        $discussions = is_array($repository) === true ? ($repository['discussions'] ?? null) : null;
+        $nodes = is_array($discussions) === true ? ($discussions['nodes'] ?? []) : [];
+
+        return self::filterObjectList(is_array($nodes) === true ? $nodes : []);
+    }
+
+    /**
+     * Top-level comments of a discussion plus their replies, flattened.
+     * Paginates up to DISCUSSION_COMMENT_PAGES pages of 100 comments;
+     * replies are capped at 100 per comment.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function fetchDiscussionComments(string $owner, string $repo, int $number): array
+    {
+        $query = <<<'GRAPHQL'
+            query ($owner: String!, $repo: String!, $number: Int!, $after: String) {
+              repository(owner: $owner, name: $repo) {
+                discussion(number: $number) {
+                  comments(first: 100, after: $after) {
+                    pageInfo { hasNextPage endCursor }
+                    nodes {
+                      url
+                      createdAt
+                      bodyHTML
+                      author { login }
+                      replies(first: 100) {
+                        nodes {
+                          url
+                          createdAt
+                          bodyHTML
+                          author { login }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            GRAPHQL;
+
+        $comments = [];
+        $after = null;
+
+        for ($page = 0; $page < self::DISCUSSION_COMMENT_PAGES; $page++) {
+            $data = $this->graphql($query, ['owner' => $owner, 'repo' => $repo, 'number' => $number, 'after' => $after]);
+            $repository = $data['repository'] ?? null;
+            $discussion = is_array($repository) === true ? ($repository['discussion'] ?? null) : null;
+            if ($discussion === null) {
+                if ($page === 0) {
+                    throw new \Exception(sprintf('Discussion %d not found in %s/%s', $number, $owner, $repo));
+                }
+                break;
+            }
+            if (is_array($discussion) === false) {
+                break;
+            }
+            $connection = $discussion['comments'] ?? null;
+            if (is_array($connection) === false) {
+                break;
+            }
+
+            $nodes = $connection['nodes'] ?? [];
+            foreach (self::filterObjectList(is_array($nodes) === true ? $nodes : []) as $node) {
+                $replies = $node['replies'] ?? null;
+                unset($node['replies']);
+                $comments[] = $node;
+
+                $replyNodes = is_array($replies) === true ? ($replies['nodes'] ?? []) : [];
+                foreach (self::filterObjectList(is_array($replyNodes) === true ? $replyNodes : []) as $reply) {
+                    $comments[] = $reply;
+                }
+            }
+
+            $pageInfo = $connection['pageInfo'] ?? null;
+            $hasNext = is_array($pageInfo) === true ? ($pageInfo['hasNextPage'] ?? false) : false;
+            $cursor = is_array($pageInfo) === true ? ($pageInfo['endCursor'] ?? null) : null;
+            if ($hasNext !== true || is_string($cursor) === false) {
+                break;
+            }
+            $after = $cursor;
+        }
+
+        return $comments;
+    }
+
+    /**
      * Keeps only array entries and normalizes their keys to strings.
      * GitHub API objects always use string keys, so nothing is lost.
      *
@@ -292,6 +409,115 @@ final class GithubClient
             throw new \Exception('Invalid JSON response from GitHub API');
         }
         return $decoded;
+    }
+
+    /**
+     * Executes a GitHub GraphQL query (POST /graphql).
+     * Requires the global [GitHub] token - GraphQL has no anonymous access.
+     * Shares the authenticated REST rate-limit backoff flag: a personal token
+     * has one quota pool across REST and GraphQL.
+     *
+     * @param array<string, mixed> $variables
+     * @return array<mixed, mixed> The `data` object
+     */
+    public function graphql(string $query, array $variables = []): array
+    {
+        if ($this->token === null) {
+            throw new \ServerException('GitHub GraphQL API requires a token. Set [GitHub] token in .bridges.');
+        }
+
+        $cacheKey = 'github_rate_limit_auth';
+
+        if ($this->cache->get($cacheKey) === true) {
+            $this->logger->info('github: Internal rate limit (authenticated)');
+            throw new \RateLimitException('Internal github rate limit (authenticated)');
+        }
+
+        $this->logger->info('github: github_client->graphql()');
+
+        $headers = [
+            'Accept' => 'application/vnd.github+json',
+            'Authorization' => 'Bearer ' . $this->token,
+            'Content-Type' => 'application/json',
+        ];
+        $body = Json::encode(['query' => $query, 'variables' => $variables], false);
+
+        try {
+            /** @var Response $response */
+            $response = getContents(self::BASE . '/graphql', $headers, [CURLOPT_POSTFIELDS => $body], true);
+
+            $limit = ($response->getHeader('x-ratelimit-limit') ?? 'unknown');
+            $remaining = ($response->getHeader('x-ratelimit-remaining') ?? 'unknown');
+            $used = ($response->getHeader('x-ratelimit-used') ?? 'unknown');
+            $reset = ($response->getHeader('x-ratelimit-reset') ?? 'unknown');
+
+            $this->logger->info(sprintf(
+                'github: graphql limit=%s, remaining=%s, used=%s, reset=%s (authenticated)',
+                $limit,
+                $remaining,
+                $used,
+                $reset
+            ));
+
+            if ($remaining === '0') {
+                $this->logger->info('github: REAL rate limit (0 remaining) - graphql');
+                $this->cache->set($cacheKey, true, 60 * 60);
+                throw new \RateLimitException('REAL github rate limit (0 remaining) - graphql');
+            }
+        } catch (\HttpException $e) {
+            $code = $e->getCode();
+
+            if ($code === 401) {
+                $this->logger->error('github: GraphQL authentication failed');
+                throw new \Exception('Auth failed', $code, $e);
+            }
+
+            if (in_array($code, [403, 429], true) === true) {
+                $remainingRaw = $e->response?->getHeader('x-ratelimit-remaining');
+                $remaining = is_string($remainingRaw) === true ? $remainingRaw : null;
+
+                // Same primary/secondary distinction as fetch(): only a primary
+                // rate limit arms the shared hour-long backoff.
+                if ($code === 429 || $remaining === '0') {
+                    $this->logger->info('github: REAL rate limit - graphql');
+                    $this->cache->set($cacheKey, true, 60 * 60);
+                    throw new \RateLimitException('REAL github rate limit - graphql');
+                }
+
+                $this->logger->warning(sprintf('github: graphql forbidden (code %d, remaining=%s), not a primary rate limit', $code, $remaining ?? 'unknown'));
+                throw $e;
+            }
+
+            throw $e;
+        }
+
+        $decoded = Json::decode($response->getBody());
+        if (is_array($decoded) === false) {
+            throw new \Exception('Invalid JSON response from GitHub GraphQL API');
+        }
+
+        // GraphQL reports application errors (including RATE_LIMITED) with HTTP 200.
+        $errors = $decoded['errors'] ?? null;
+        if (is_array($errors) === true && $errors !== []) {
+            $first = $errors[0] ?? null;
+            $message = is_array($first) === true && is_string($first['message'] ?? null) === true ? $first['message'] : 'unknown error';
+            $type = is_array($first) === true ? ($first['type'] ?? null) : null;
+
+            if ($type === 'RATE_LIMITED') {
+                $this->logger->info('github: REAL rate limit - graphql errors[]');
+                $this->cache->set($cacheKey, true, 60 * 60);
+                throw new \RateLimitException('REAL github rate limit - graphql: ' . $message);
+            }
+
+            $this->logger->error(sprintf('github: graphql error: %s', $message));
+            throw new \Exception('GitHub GraphQL error: ' . $message);
+        }
+
+        $data = $decoded['data'] ?? null;
+        if (is_array($data) === false) {
+            throw new \Exception('Missing data in GitHub GraphQL response');
+        }
+        return $data;
     }
 
     /**
