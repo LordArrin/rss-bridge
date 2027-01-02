@@ -71,6 +71,118 @@ final class BridgeFactory
     private const int SANDBOX_NEGATIVE_TTL = 60;
     private const int SANDBOX_POSITIVE_TTL = 86400;
 
+    /**
+     * Absolute path of the startup compile-verdict map (root-owned, read-only
+     * for the FPM user). Written by docker-entrypoint.php after bridge import.
+     */
+    private const string VERDICTS_FILE = '/app/bridge-verdicts.json';
+
+    /**
+     * Lazily loaded, shape-validated verdict map keyed by realpath.
+     *
+     * @var array<string, array{ok: bool, php: int, sha256: string}>|null
+     */
+    private static ?array $verdicts = null;
+
+    /**
+     * Gates a bridge file before it is included in the main process.
+     *
+     * Production (FPM) and the CLI metadata warmup both consume the verdict
+     * map produced once at container startup, so no subprocess is spawned per
+     * request and exec() can stay disabled in the FPM pool. The legacy
+     * isolated-sandbox path is kept only as a CLI fallback for development and
+     * CI, where no startup verdict map exists. Under FPM a missing map fails
+     * closed rather than silently loading an unverified bridge.
+     *
+     * @param string $file Absolute path to the bridge PHP file
+     * @throws \Exception If the bridge is not verified
+     */
+    private function verifyBridgeFile(string $file): void
+    {
+        if (is_file(self::VERDICTS_FILE) === true) {
+            $this->loadBridgeFromVerdicts($file);
+            return;
+        }
+
+        if (PHP_SAPI === 'cli') {
+            $this->loadBridgeInSandbox($file);
+            return;
+        }
+
+        throw new \Exception('Bridge verdict map missing; startup verification did not run: ' . $file);
+    }
+
+    /**
+     * Verifies a bridge against the startup verdict map.
+     *
+     * A bridge loads only when its file is byte-identical (sha256) to the one
+     * checked at startup, under the same PHP version, with a positive verdict.
+     * Any mismatch, missing entry or negative verdict fails closed: the file
+     * is root-owned and cannot change at runtime, so a mismatch means tampering
+     * or a stale map and the bridge must not be included.
+     *
+     * @param string $file Absolute path to the bridge PHP file
+     * @throws \Exception If the bridge is not verified
+     */
+    private function loadBridgeFromVerdicts(string $file): void
+    {
+        $real = realpath($file);
+        $path = $real !== false ? $real : $file;
+
+        if (self::$verdicts === null) {
+            self::$verdicts = self::readVerdictMap();
+        }
+
+        $entry = self::$verdicts[$path] ?? null;
+        if ($entry === null) {
+            throw new \Exception('Bridge not verified at container startup (restart required): ' . $file);
+        }
+        if ($entry['ok'] !== true) {
+            throw new \Exception('Bridge failed startup compile check: ' . $file);
+        }
+        if ($entry['php'] !== PHP_VERSION_ID) {
+            throw new \Exception('Bridge verdict PHP version mismatch (restart required): ' . $file);
+        }
+        $sha = hash_file('sha256', $path);
+        if ($sha === false || $sha !== $entry['sha256']) {
+            throw new \Exception('Bridge file changed since startup verification: ' . $file);
+        }
+    }
+
+    /**
+     * Reads and shape-validates the verdict map. Invalid entries are dropped,
+     * so a corrupt or hostile map can only ever deny loading, never grant it.
+     *
+     * @return array<string, array{ok: bool, php: int, sha256: string}>
+     */
+    private static function readVerdictMap(): array
+    {
+        $raw = @file_get_contents(self::VERDICTS_FILE);
+        if (is_string($raw) === false) {
+            return [];
+        }
+        $decoded = json_decode($raw, true);
+        if (is_array($decoded) === false) {
+            return [];
+        }
+
+        $map = [];
+        foreach ($decoded as $path => $entry) {
+            if (is_string($path) === false || is_array($entry) === false) {
+                continue;
+            }
+            if (
+                isset($entry['ok'], $entry['php'], $entry['sha256']) === true
+                && is_bool($entry['ok']) === true
+                && is_int($entry['php']) === true
+                && is_string($entry['sha256']) === true
+            ) {
+                $map[$path] = ['ok' => $entry['ok'], 'php' => $entry['php'], 'sha256' => $entry['sha256']];
+            }
+        }
+        return $map;
+    }
+
     public function __construct(CacheInterface $cache, Logger $logger)
     {
         $this->cache = $cache;
@@ -214,7 +326,7 @@ final class BridgeFactory
         if (class_exists($resolved, false) === false) {
             $file = $this->getBridgeFilePath($resolved);
             if ($file !== null && is_readable($file) === true) {
-                $this->loadBridgeInSandbox($file);
+                $this->verifyBridgeFile($file);
                 include_once $file;
             }
         }

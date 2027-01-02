@@ -12,6 +12,12 @@ listen.backlog = 511
 
 clear_env = no
 
+; exec() is disabled in FPM: bridge compile-checks run once at container
+; startup (docker-entrypoint.php, root CLI) and workers only read the verdict
+; map. The CLI keeps exec for that startup pass and the dev/CI sandbox fallback.
+; php_admin_value replaces the ini list entirely, so it is repeated in full.
+php_admin_value[disable_functions] = system,passthru,shell_exec,popen,proc_open,proc_close,proc_get_status,proc_terminate,dl,link,symlink,mail,mb_send_mail,phpinfo,exec
+
 catch_workers_output = yes
 decorate_workers_output = no
 

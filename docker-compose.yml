@@ -8,6 +8,9 @@ services:
       # Without a reverse proxy in front, prefer loopback: "127.0.0.1:3000:80"
       - "3000:80"
     restart: unless-stopped
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=64m,mode=1777
+      - /app/cache:noexec,nosuid,nodev,size=128m,mode=0750
     security_opt:
       - no-new-privileges:true
     cap_drop:

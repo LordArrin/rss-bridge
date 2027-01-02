@@ -11,7 +11,7 @@ A modern fork of [RSS-Bridge](https://github.com/RSS-Bridge/rss-bridge) — late
 
 ## Why this fork
 
-- **Modern PHP 8.6** with strict types — upstream still targets min 7.4
+- **Modern PHP 8.6** — upstream still targets min 8.2
 - **Native `\Dom\HTMLDocument`** parser instead of the legacy `simple_html_dom`
 - **Safe bridge loading** — each bridge runs in an isolated process; a broken one can't crash the app
 - **Instant front page** — metadata cache renders regardless of bridge count

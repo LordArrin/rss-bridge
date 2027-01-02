@@ -82,6 +82,83 @@ function clearDir(string $dir): void
     }
 }
 
+/**
+ * Compile-checks every bridge once at startup (root, CLI) and writes a verdict
+ * map that the FPM workers consume read-only. This moves the isolated sandbox
+ * out of the per-request path so exec() can stay disabled in the FPM pool.
+ *
+ * Each bridge is required in its own short-lived PHP subprocess (same sandbox
+ * as BridgeFactory): a fatal compile error or signature mismatch in one bridge
+ * cannot take down the others or this process. A bridge loads at runtime only
+ * if its verdict is positive and its file is byte-identical to the checked one.
+ */
+function compileBridgeVerdicts(): void
+{
+    $dir = '/app/bridges-v2';
+    if (is_dir($dir) === false) {
+        return;
+    }
+    $files = glob($dir . '/*Bridge.php');
+    if ($files === false) {
+        $files = [];
+    }
+
+    $vendor = '/app/vendor/autoload.php';
+    $php = '/usr/bin/php';
+    $timeout = is_executable('/usr/bin/timeout') === true ? '/usr/bin/timeout 30 ' : '';
+    $verdicts = [];
+    $failed = 0;
+
+    foreach ($files as $file) {
+        $real = realpath($file);
+        if ($real === false) {
+            continue;
+        }
+        $sha = hash_file('sha256', $real);
+        if ($sha === false) {
+            continue;
+        }
+
+        $tmpBase = tempnam(sys_get_temp_dir(), 'rssbridge_compile_');
+        if ($tmpBase === false) {
+            continue;
+        }
+        $script = $tmpBase . '.php';
+        $resultFile = $tmpBase . '.result';
+        if (@rename($tmpBase, $script) === false) {
+            @unlink($tmpBase);
+            continue;
+        }
+
+        $code = "<?php\nset_time_limit(30);\nrequire '" . addslashes($vendor) . "';\ntry {\n    require '" . addslashes($real) . "';\n    \$w = file_put_contents('" . addslashes($resultFile) . "', 'SANDBOX_SUCCESS');\n    exit(\$w === false ? 3 : 0);\n} catch (\\Throwable \$e) {\n    \$w = file_put_contents('" . addslashes($resultFile) . "', 'SANDBOX_EXCEPTION: ' . \$e->getMessage());\n    exit(\$w === false ? 3 : 0);\n}\n";
+        file_put_contents($script, $code);
+
+        $cmd = $timeout . escapeshellarg($php) . ' ' . escapeshellarg($script) . ' 2>&1';
+        $output = [];
+        $rc = 0;
+        exec($cmd, $output, $rc);
+
+        $result = is_file($resultFile) === true ? (string) file_get_contents($resultFile) : '';
+        $ok = ($result === 'SANDBOX_SUCCESS' && $rc === 0);
+        $verdicts[$real] = ['ok' => $ok, 'php' => PHP_VERSION_ID, 'sha256' => $sha];
+        @unlink($script);
+        @unlink($resultFile);
+
+        if ($ok === false) {
+            $failed++;
+            $detail = $result !== '' ? $result : trim(implode("\n", $output));
+            note('Compile check FAILED: ' . basename($file) . ' (' . $detail . ')');
+        }
+    }
+
+    $json = json_encode($verdicts, JSON_PRETTY_PRINT);
+    if ($json === false || file_put_contents('/app/bridge-verdicts.json', $json) === false) {
+        fail('cannot write /app/bridge-verdicts.json');
+    }
+    @chmod('/app/bridge-verdicts.json', 0644);
+    note('Bridge compile verdicts: ' . count($verdicts) . ' checked, ' . $failed . ' failed');
+}
+
 if (is_file('/config/.bridges') === true) {
     if (copy('/config/.bridges', '/app/.bridges') === false) {
         fail('cannot import /config/.bridges');
@@ -119,6 +196,14 @@ if (is_dir('/config/bridges-v2') === true) {
     }
 }
 note($bridgeCount === 0 ? 'Bridges code: no custom bridges' : 'Bridges code: imported ' . $bridgeCount . ' custom bridges');
+
+// Compile-check all bridges once (root) so FPM never needs exec().
+compileBridgeVerdicts();
+
+// /app/cache may be a fresh tmpfs mount: ensure the opcache subdir exists.
+if (is_dir('/app/cache/opcache') === false) {
+    mkdir('/app/cache/opcache', 0750, true);
+}
 
 chownRecursive('/app/cache', 'nginx', 'nginx');
 @chmod('/app/cache/opcache', 0750);
