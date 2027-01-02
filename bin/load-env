@@ -1308,10 +1308,12 @@ function clampFpmPool(array &$env): void
 /**
  * Writes content to a file atomically: writes to a temp file in the same
  * directory, then renames. If rename fails, the target file is unchanged.
+ * $mode is applied to the temp file before the rename, so the target never
+ * appears with a looser mode (0600 for credentials).
  *
  * Returns true on success, false on failure (with warning to STDERR).
  */
-function atomicWrite(string $path, string $content): bool
+function atomicWrite(string $path, string $content, int $mode = 0644): bool
 {
     $dir = dirname($path);
     if (is_dir($dir) === false) {
@@ -1324,6 +1326,12 @@ function atomicWrite(string $path, string $content): bool
     $bytes = @file_put_contents($tmp, $content);
     if ($bytes === false) {
         fwrite(STDERR, "ERROR: failed to write temp file: {$tmp}\n");
+        return false;
+    }
+
+    if (@chmod($tmp, $mode) === false) {
+        @unlink($tmp);
+        fwrite(STDERR, "ERROR: failed to chmod temp file: {$tmp}\n");
         return false;
     }
 
@@ -1555,7 +1563,13 @@ foreach ($finalEnv as $key => $value) {
     if (preg_match('/^[A-Za-z0-9_]+$/', (string)$key) !== 1) {
         continue;
     }
-    if (atomicWrite(S6_ENV_DIR . '/' . $key, $value . "\n") === false) {
+
+    // Credentials are root-only: s6 reads them as root via with-contenv.
+    // nginx/memcached no longer import the envdir; FPM gets values via env.
+    $mode = (str_starts_with((string)$key, 'AUTHENTICATION_') === true
+        || str_starts_with((string)$key, 'PROXY_') === true) ? 0600 : 0644;
+
+    if (atomicWrite(S6_ENV_DIR . '/' . $key, $value . "\n", $mode) === false) {
         exit(1);
     }
 }

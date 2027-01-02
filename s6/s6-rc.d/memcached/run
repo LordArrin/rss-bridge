@@ -3,4 +3,10 @@ with-contenv
 importas -S -D internal MEMCACHED_TYPE
 ifelse { eltest ${MEMCACHED_TYPE} != internal } { s6-pause }
 importas -S -s -i MEMCACHED_ARGS
+importas -S -D 210 MIMALLOC_PURGE_DELAY
+importas -S -D 2 MIMALLOC_ARENA_EAGER_COMMIT
+# The daemon only needs its argv: drop the container environment before exec.
+emptyenv -p
+export MIMALLOC_PURGE_DELAY ${MIMALLOC_PURGE_DELAY}
+export MIMALLOC_ARENA_EAGER_COMMIT ${MIMALLOC_ARENA_EAGER_COMMIT}
 /usr/local/bin/memcached ${MEMCACHED_ARGS}

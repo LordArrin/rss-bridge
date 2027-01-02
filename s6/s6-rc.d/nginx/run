@@ -1,3 +1,7 @@
 #!/command/execlineb -P
-with-contenv
+importas -S -D 210 MIMALLOC_PURGE_DELAY
+importas -S -D 2 MIMALLOC_ARENA_EAGER_COMMIT
+emptyenv -p
+export MIMALLOC_PURGE_DELAY ${MIMALLOC_PURGE_DELAY}
+export MIMALLOC_ARENA_EAGER_COMMIT ${MIMALLOC_ARENA_EAGER_COMMIT}
 /usr/sbin/nginx -g "daemon off;"

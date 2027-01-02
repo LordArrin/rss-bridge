@@ -1,6 +1,9 @@
 /command/with-contenv
-foreground { /usr/bin/php /app/config/cache-warmup.php wait }
-foreground { redirfd -w 1 /dev/null redirfd -w 2 /dev/null /usr/bin/php /app/bin/cache-prune }
-foreground { if -X -n { /usr/bin/php /app/bin/cache-bridge-metadata } s6-echo "WARNING: bridge metadata warmup failed" }
-foreground { if -X -n { /usr/bin/php /app/config/cache-warmup.php proxies } s6-echo "WARNING: proxy warmup failed" }
+# Bridge code and network probes run as the unprivileged nginx user; only the
+# final chown needs root. s6-setuidgid keeps nginx's supplementary groups, so
+# the memcached socket (group memcached) stays reachable.
+foreground { /command/s6-setuidgid nginx /usr/bin/php /app/config/cache-warmup.php wait }
+foreground { redirfd -w 1 /dev/null redirfd -w 2 /dev/null /command/s6-setuidgid nginx /usr/bin/php /app/bin/cache-prune }
+foreground { if -X -n { /command/s6-setuidgid nginx /usr/bin/php /app/bin/cache-bridge-metadata } s6-echo "WARNING: bridge metadata warmup failed" }
+foreground { if -X -n { /command/s6-setuidgid nginx /usr/bin/php /app/config/cache-warmup.php proxies } s6-echo "WARNING: proxy warmup failed" }
 /usr/bin/php /app/config/cache-warmup.php chown

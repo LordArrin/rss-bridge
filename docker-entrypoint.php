@@ -83,14 +83,16 @@ function clearDir(string $dir): void
 }
 
 /**
- * Compile-checks every bridge once at startup (root, CLI) and writes a verdict
- * map that the FPM workers consume read-only. This moves the isolated sandbox
- * out of the per-request path so exec() can stay disabled in the FPM pool.
+ * Compile-checks every bridge once at startup and writes a verdict map that
+ * the FPM workers consume read-only. The check runs as the unprivileged nginx
+ * user via s6-setuidgid: bridge code never executes as root.
  *
- * Each bridge is required in its own short-lived PHP subprocess (same sandbox
- * as BridgeFactory): a fatal compile error or signature mismatch in one bridge
- * cannot take down the others or this process. A bridge loads at runtime only
- * if its verdict is positive and its file is byte-identical to the checked one.
+ * One PHP subprocess requires all bridges sequentially, writing a progress
+ * marker after each one (same layout as FPM: all bridges share one process).
+ * A fatal error kills the runner; the marker identifies the culprit, which is
+ * marked failed and excluded, and the pass restarts without it. Catchable
+ * exceptions are recorded per bridge and do not stop the pass. Healthy case:
+ * a single PHP boot instead of one boot per bridge.
  */
 function compileBridgeVerdicts(): void
 {
@@ -103,12 +105,15 @@ function compileBridgeVerdicts(): void
         $files = [];
     }
 
+    $setuidgid = '/command/s6-setuidgid';
+    if (is_executable($setuidgid) === false) {
+        fail('s6-setuidgid not found; refusing to compile bridges as root');
+    }
     $vendor = '/app/vendor/autoload.php';
     $php = '/usr/bin/php';
     $timeout = is_executable('/usr/bin/timeout') === true ? '/usr/bin/timeout 30 ' : '';
-    $verdicts = [];
-    $failed = 0;
 
+    $pending = [];
     foreach ($files as $file) {
         $real = realpath($file);
         if ($real === false) {
@@ -118,38 +123,107 @@ function compileBridgeVerdicts(): void
         if ($sha === false) {
             continue;
         }
+        $pending[$real] = $sha;
+    }
 
-        $tmpBase = tempnam(sys_get_temp_dir(), 'rssbridge_compile_');
-        if ($tmpBase === false) {
-            continue;
+    $tmpBase = tempnam(sys_get_temp_dir(), 'rssbridge_compile_');
+    if ($tmpBase === false) {
+        fail('cannot create compile sandbox files');
+    }
+    $runner = $tmpBase . '.php';
+    $listFile = $tmpBase . '.list.json';
+    $progressFile = $tmpBase . '.progress';
+    $errFile = $tmpBase . '.errors.json';
+    if (@rename($tmpBase, $runner) === false) {
+        @unlink($tmpBase);
+        fail('cannot prepare compile runner');
+    }
+
+    $code = "<?php\nset_time_limit(0);\nrequire '" . addslashes($vendor) . "';\n"
+        . "\$list = json_decode((string) file_get_contents('" . addslashes($listFile) . "'), true);\n"
+        . "if (is_array(\$list) === false) { exit(3); }\n"
+        . "\$errors = [];\n"
+        . "foreach (\$list as \$i => \$path) {\n"
+        . "    try { require \$path; } catch (Throwable \$e) { \$errors[(string) \$i] = \$e->getMessage(); }\n"
+        . "    file_put_contents('" . addslashes($progressFile) . "', (string) \$i);\n"
+        . "}\n"
+        . "file_put_contents('" . addslashes($errFile) . "', (string) json_encode(\$errors));\n"
+        . "file_put_contents('" . addslashes($progressFile) . "', 'DONE');\n";
+    file_put_contents($runner, $code);
+    // tempnam() creates files 0600 root-owned; the nginx subprocess reads them.
+    @chown($runner, 'nginx');
+    @chgrp($runner, 'nginx');
+
+    $verdicts = [];
+    $failed = 0;
+
+    while ($pending !== []) {
+        $paths = array_keys($pending);
+        $listJson = json_encode($paths);
+        if ($listJson === false || file_put_contents($listFile, $listJson) === false) {
+            fail('cannot write compile list');
         }
-        $script = $tmpBase . '.php';
-        $resultFile = $tmpBase . '.result';
-        if (@rename($tmpBase, $script) === false) {
-            @unlink($tmpBase);
-            continue;
-        }
+        @chown($listFile, 'nginx');
+        @chgrp($listFile, 'nginx');
+        @unlink($progressFile);
+        @unlink($errFile);
 
-        $code = "<?php\nset_time_limit(30);\nrequire '" . addslashes($vendor) . "';\ntry {\n    require '" . addslashes($real) . "';\n    \$w = file_put_contents('" . addslashes($resultFile) . "', 'SANDBOX_SUCCESS');\n    exit(\$w === false ? 3 : 0);\n} catch (\\Throwable \$e) {\n    \$w = file_put_contents('" . addslashes($resultFile) . "', 'SANDBOX_EXCEPTION: ' . \$e->getMessage());\n    exit(\$w === false ? 3 : 0);\n}\n";
-        file_put_contents($script, $code);
-
-        $cmd = $timeout . escapeshellarg($php) . ' ' . escapeshellarg($script) . ' 2>&1';
+        $cmd = $setuidgid . ' nginx ' . $timeout . escapeshellarg($php) . ' ' . escapeshellarg($runner) . ' 2>&1';
         $output = [];
         $rc = 0;
         exec($cmd, $output, $rc);
 
-        $result = is_file($resultFile) === true ? (string) file_get_contents($resultFile) : '';
-        $ok = ($result === 'SANDBOX_SUCCESS' && $rc === 0);
-        $verdicts[$real] = ['ok' => $ok, 'php' => PHP_VERSION_ID, 'sha256' => $sha];
-        @unlink($script);
-        @unlink($resultFile);
+        $progress = is_file($progressFile) === true ? (string) file_get_contents($progressFile) : '';
+        $errors = [];
+        if (is_file($errFile) === true) {
+            $decoded = json_decode((string) file_get_contents($errFile), true);
+            if (is_array($decoded) === true) {
+                $errors = $decoded;
+            }
+        }
 
-        if ($ok === false) {
-            $failed++;
-            $detail = $result !== '' ? $result : trim(implode("\n", $output));
-            note('Compile check FAILED: ' . basename($file) . ' (' . $detail . ')');
+        $done = $progress === 'DONE';
+        $last = ctype_digit($progress) === true ? (int) $progress : -1;
+        if ($last >= count($paths)) {
+            $last = count($paths) - 1;
+        }
+        $stop = $done === true ? count($paths) : $last + 1;
+
+        for ($i = 0; $i < $stop; $i++) {
+            $path = $paths[$i];
+            $msg = $errors[(string) $i] ?? null;
+            $ok = $msg === null;
+            $verdicts[$path] = ['ok' => $ok, 'php' => PHP_VERSION_ID, 'sha256' => $pending[$path]];
+            unset($pending[$path]);
+            if ($ok === false) {
+                $failed++;
+                note('Compile check FAILED: ' . basename($path) . ' (' . (is_string($msg) === true ? $msg : 'unknown error') . ')');
+            }
+        }
+
+        if ($done === false) {
+            if ($stop >= count($paths)) {
+                // All requires succeeded but the runner died before DONE:
+                // conservatively fail the last bridge of this pass.
+                $lastPath = $paths[count($paths) - 1];
+                $verdicts[$lastPath]['ok'] = false;
+                $failed++;
+                note('Compile check FAILED: ' . basename($lastPath) . ' (runner died after last require)');
+            } else {
+                $culprit = $paths[$stop];
+                $detail = trim(implode("\n", $output));
+                $verdicts[$culprit] = ['ok' => false, 'php' => PHP_VERSION_ID, 'sha256' => $pending[$culprit]];
+                unset($pending[$culprit]);
+                $failed++;
+                note('Compile check FAILED: ' . basename($culprit) . ' (fatal: ' . ($detail !== '' ? $detail : 'no output, rc=' . $rc) . ')');
+            }
         }
     }
+
+    @unlink($runner);
+    @unlink($listFile);
+    @unlink($progressFile);
+    @unlink($errFile);
 
     $json = json_encode($verdicts, JSON_PRETTY_PRINT);
     if ($json === false || file_put_contents('/app/bridge-verdicts.json', $json) === false) {
@@ -197,7 +271,7 @@ if (is_dir('/config/bridges-v2') === true) {
 }
 note($bridgeCount === 0 ? 'Bridges code: no custom bridges' : 'Bridges code: imported ' . $bridgeCount . ' custom bridges');
 
-// Compile-check all bridges once (root) so FPM never needs exec().
+// Compile-check all bridges once (as nginx) so FPM never needs exec().
 compileBridgeVerdicts();
 
 // /app/cache may be a fresh tmpfs mount: ensure the opcache subdir exists.
@@ -208,6 +282,25 @@ if (is_dir('/app/cache/opcache') === false) {
 chownRecursive('/app/cache', 'nginx', 'nginx');
 @chmod('/app/cache/opcache', 0750);
 clearDir('/app/cache/opcache');
+
+// nginx scratch lives under /tmp (noexec tmpfs). nginx creates only the leaf
+// temp dirs (single-level mkdir); the root-owned parent must exist first.
+// Workers write inside the leaves, never into the parent.
+if (is_dir('/tmp/nginx') === false) {
+    mkdir('/tmp/nginx', 0755, true);
+}
+@chown('/tmp/nginx', 'root');
+@chgrp('/tmp/nginx', 'root');
+@chmod('/tmp/nginx', 0755);
+
+// FPM socket dir: root-owned. The root master creates the socket; workers
+// only connect (x on dir, w on the 0660 socket) — no write access to the dir.
+if (is_dir('/run/php') === false) {
+    mkdir('/run/php', 0755, true);
+}
+@chown('/run/php', 'root');
+@chgrp('/run/php', 'root');
+@chmod('/run/php', 0755);
 
 $cacheTypeRaw = getenv('CACHE_TYPE');
 $cacheType = ($cacheTypeRaw !== false && $cacheTypeRaw !== '') ? $cacheTypeRaw : 'memcached';
@@ -261,13 +354,15 @@ if ($memcachedType === 'none') {
 } else {
     $socket = (string) getenv('MEMCACHED_SOCKET_PATH');
     note('Cache: internal (' . $socket . ')');
+    // 0750: the memcached uid owns the dir and creates the socket; group
+    // nginx only needs x to reach it — no file planting by PHP workers.
     $dir = dirname($socket);
     if (is_dir($dir) === false) {
-        mkdir($dir, 0770, true);
+        mkdir($dir, 0750, true);
     }
     @chown($dir, 'memcached');
     @chgrp($dir, 'nginx');
-    @chmod($dir, 0770);
+    @chmod($dir, 0750);
     if (file_exists($socket) === true) {
         @unlink($socket);
     }

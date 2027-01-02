@@ -1298,6 +1298,7 @@ RUN set -xe && \
       /var/log/nginx \
       /var/lib/nginx/tmp/client_body /var/lib/nginx/tmp/proxy \
       /var/lib/nginx/tmp/fastcgi /var/lib/nginx/tmp/uwsgi /var/lib/nginx/tmp/scgi \
+      /tmp/nginx \
       /run/php \
       /app/cache /app/cache/opcache \
       /etc/php/conf.d /etc/php/php-fpm.d \
@@ -1308,11 +1309,11 @@ RUN set -xe && \
     adduser -D -S -h /var/cache/nginx -s /sbin/nologin -G nginx nginx && \
     addgroup -S memcached && \
     adduser -D -S -h /var/cache/memcached -s /sbin/nologin -G memcached memcached && \
-    chown -R nginx:nginx /var/run /var/log/nginx /var/lib/nginx /run/php /app/cache && \
+    chown -R nginx:nginx /app/cache && \
     addgroup nginx memcached && \
     chown memcached:nginx /var/run/memcached && \
     chmod 750 /app/cache/opcache && \
-    chmod 770 /var/run/memcached && \
+    chmod 750 /var/run/memcached && \
     rm -rf /var/cache/apk/*
 
 # Single staged copy: no dead weight in any layer.
@@ -1398,7 +1399,10 @@ RUN set -eux; \
     test -x /command/execlineb; \
     test -x /command/with-contenv; \
     test -x /command/importas; \
-    test -x /command/s6-pause
+    test -x /command/s6-pause; \
+    test -x /command/s6-setuidgid; \
+    test -x /command/emptyenv; \
+    test -x /command/export
 
 # Security: drop the apk toolchain and orphaned system packages so nothing can
 # be installed at runtime. With the self-built static libmemcached no libevent
