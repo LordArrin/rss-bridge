@@ -30,7 +30,9 @@ function html_remove_prefix(string $html, int $length): string
         return $html;
     }
 
-    $tokens = preg_split('/(<[^>]*>)/u', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
+    // Quote-aware tag tokenizer: '>' inside a quoted attribute value is legal
+    // HTML and must not split the tag (serializer keeps it unescaped).
+    $tokens = preg_split('/(<(?:[^>"\']|"[^"]*"|\'[^\']*\')*>)/u', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
     if ($tokens === false) {
         return $html;
     }

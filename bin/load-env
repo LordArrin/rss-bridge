@@ -256,7 +256,7 @@ $normalizationRules = [
     'CACHE_MEMCACHED_PORT' => ['type' => 'int', 'fallback' => '11211', 'min' => 1, 'max' => 65535],
 
     // Authentication settings
-    'AUTHENTICATION_ENABLE' => ['type' => 'bool', 'fallback' => 'false'],
+    'AUTHENTICATION_ENABLE' => ['type' => 'bool', 'fallback' => 'true'],
     'AUTHENTICATION_USERNAME' => [
         'type' => 'string',
         'fallback' => 'admin',

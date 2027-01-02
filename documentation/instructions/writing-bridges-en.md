@@ -48,7 +48,7 @@ Every contribution is checked by two tools. Run them from the project root befor
      - `ForbidOldDomApiRule` — rejects the legacy DOM API (`DOMDocument`, `DOMNode`, `DOMElement`, `DOMXPath`, …) in favor of `\Dom\*`.
      - `Utf8EncodingRule` — rejects files that are not valid UTF-8 (e.g. raw CP1251/CP1252 bytes) and shows the likely single-byte decoding.
      - `DomTagNameComparisonRule` (`dom.tagNameLowercaseComparison`) — flags comparisons of `\Dom\Element::$tagName` against lowercase literals (in HTML, `tagName` is UPPERCASE). Use `localName`. It exempts `FeedExpander` subclasses and files referencing `\Dom\XMLDocument`, and does not track variable indirection — when in doubt, compare `localName`.
-     - `ForbidLanguageConstructsRule` (`php.forbiddenLanguageConstruct`) — rejects the `eval` and `print` language constructs (`print` → `echo`). phpcs cannot detect language constructs, so this is enforced in PHPStan.
+     - `ForbidLanguageConstructsRule` (`php.forbiddenLanguageConstruct`) — rejects the `eval` and `print` language constructs and backtick shell execution (`print` → `echo`). phpcs cannot detect language constructs, so this is enforced in PHPStan.
 
 Composer shortcuts:
 
@@ -76,7 +76,7 @@ These are the rules that fail the build. Note that many "modern idiom" preferenc
   - Deprecated: `strftime`/`gmstrftime`→`IntlDateFormatter::format`, `utf8_encode`/`utf8_decode`→`mb_convert_encoding`, `spl_object_hash`→`spl_object_id`, `spl_classes`, `strcoll`→`Collator::compare`, `metaphone`, and the `mb_ereg*`/`mb_split`/`mb_regex_*` family→`preg_*`.
   - Legacy helpers: `returnClientError`→`throwClientException`, `returnServerError`→`throwServerException`.
   - Debug/process: `var_dump`, `print_r`, `var_export`, `debug_print_backtrace`, `phpinfo`, `extract`, `shell_exec`, `exec`, `system`, `passthru`, `popen`, `proc_open`, `pcntl_exec`.
-  - `eval` and `print` are language constructs, so phpcs cannot see them — they are rejected by the PHPStan rule `ForbidLanguageConstructsRule` (`print` → `echo`).
+  - `eval`, `print` and backtick shell execution are language constructs, so phpcs cannot see them — they are rejected by the PHPStan rule `ForbidLanguageConstructsRule` (`print` → `echo`).
 - Assorted hygiene: no BOM, lowercase `true`/`false`/`null` and type keywords, uppercase constants, no duplicate class names, no unconditional `if`, no useless overriding methods, no unnecessary string concatenation, cast/operator/semicolon spacing.
 
 Things like "no `?:`", "`match` over `switch`", "ternaries on one line", and the `?->` guidance are **conventions**, not phpcs rules. PHPStan level 8 catches type errors and dead code; it does not enforce these stylistic preferences either.
@@ -865,7 +865,7 @@ Always check the return value: `video_embed_iframe()` returns `''` and `video_em
 
 **Interaction with the HTML preview:** `break_annoying_html_tags($html, true)` keeps `<iframe>` only when `video_embed_provider()` matches the `src` host (exact/subdomain match, http(s)/protocol-relative scheme) and `srcdoc` is absent. (`is_allowed_video_embed()` is an equivalent standalone helper for checking an iframe attribute string.) Atom/MRSS/JSON never call the sanitizer.
 
-**Adding a provider:** add hosts to `VIDEO_EMBED_PROVIDERS`, write `video_embed_<name>_url(): ?string`, add a `match` arm in `video_embed_url()`.
+**Adding a provider:** add hosts to `VIDEO_EMBED_PROVIDERS`, write `video_embed_<name>_url(): ?string`, add a `match` arm in `video_embed_url()`, and add the player origin to `frame-src` in `config/nginx.conf` — the Dockerfile gate fails the build on drift in either direction.
 
 ### Text Filtering (`quirks/filter.php`)
 

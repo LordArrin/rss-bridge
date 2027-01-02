@@ -1361,7 +1361,7 @@ COPY ./config/nginx.conf /etc/nginx/http.d/default.conf
 
 WORKDIR /app
 
-# ===================== GATE: W^X ownership + CSP hash + no versioned PHP paths =====================
+# ===================== GATE: W^X ownership + CSP hash/frame-src + no versioned PHP paths =====================
 # Code is root-owned, read-only for the FPM user (nginx); only /app/cache is writable.
 # This contains the blast radius of a PHP/library RCE: no rewriting of index.php /
 # lib / vendor / bridges, no persistence. Real secrets (/app/.bridges) are imported
@@ -1377,6 +1377,7 @@ RUN set -eux; \
     CSP_HASH="$(php -r '$t = file_get_contents("/app/templates/base.html.php"); preg_match("~<script>(.*?)</script>~s", $t, $m); echo "sha256-" . base64_encode(hash("sha256", $m[1], true));')"; \
     grep -qF "$CSP_HASH" /etc/nginx/http.d/default.conf \
       || { echo "GATE FAILED: CSP script-src hash drift; expected $CSP_HASH in config/nginx.conf" >&2; exit 1; }; \
+    php -r 'require "/app/quirks/video_embed.php"; $conf = (string) file_get_contents("/etc/nginx/http.d/default.conf"); if (preg_match("~Content-Security-Policy: ([^\"]+)~", $conf, $csp) !== 1 || preg_match("~frame-src ([^;]+);~", $csp[1], $m) !== 1) { fwrite(STDERR, "GATE FAILED: CSP frame-src directive missing in config/nginx.conf\n"); exit(1); } $covered = []; foreach (preg_split("~\s+~", trim($m[1])) as $origin) { $provider = video_embed_provider($origin); if ($provider === null) { fwrite(STDERR, "GATE FAILED: CSP frame-src origin " . $origin . " is not a trusted VIDEO_EMBED_PROVIDERS host\n"); exit(1); } $covered[$provider] = true; } foreach (array_keys(VIDEO_EMBED_PROVIDERS) as $provider) { if (isset($covered[$provider]) === false) { fwrite(STDERR, "GATE FAILED: video provider " . $provider . " has no CSP frame-src origin; its embeds would be blocked\n"); exit(1); } } echo "CSP frame-src matches VIDEO_EMBED_PROVIDERS\n";'; \
     ! grep -RInE '/etc/php8[0-9]|/run/php8[0-9]|php-fpm8[0-9]' \
       /app/config /app/bin /etc/nginx/http.d /etc/php \
       || { echo "GATE FAILED: versioned PHP path leaked into configs" >&2; exit 1; }

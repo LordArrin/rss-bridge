@@ -31,6 +31,8 @@ abstract class FeedExpander extends BridgeAbstract
     /**
      * Ready-made `proxy` parameter definition with every supported profile.
      * Reuse in PARAMETERS as `'proxy' => self::PROXY_PARAMETER`.
+     *
+     * @api template for future FeedExpander bridges
      */
     protected const array PROXY_PARAMETER = [
         'name' => 'Proxy profile',

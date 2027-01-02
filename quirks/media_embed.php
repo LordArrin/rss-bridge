@@ -113,6 +113,12 @@ function media_embed_url_to_data_uri(
     if ($cache !== null) {
         $cached = $cache->get($cacheKey);
         if (is_string($cached) === true && $cached !== '') {
+            // A cached data URI may have been stored by a caller with a larger
+            // limit. Enforce THIS caller's maxSize on the decoded binary size
+            // (base64 inflates ~4/3, so compare against the payload, not the URI).
+            if ($maxSize > 0 && media_embed_data_uri_binary_size($cached) > $maxSize) {
+                return $url;
+            }
             return $cached;
         }
 
@@ -164,6 +170,25 @@ function media_embed_url_to_data_uri(
     }
 
     return $dataUri;
+}
+
+/**
+ * Decoded binary size of a base64 data URI (0 when it is not a base64 data URI).
+ */
+function media_embed_data_uri_binary_size(string $dataUri): int
+{
+    $comma = strpos($dataUri, ',');
+    if ($comma === false || str_contains(substr($dataUri, 0, $comma), ';base64') === false) {
+        return 0;
+    }
+    $payload = substr($dataUri, $comma + 1);
+    $padding = 0;
+    if (str_ends_with($payload, '==') === true) {
+        $padding = 2;
+    } elseif (str_ends_with($payload, '=') === true) {
+        $padding = 1;
+    }
+    return intdiv(strlen($payload) * 3, 4) - $padding;
 }
 
 /**
@@ -263,6 +288,12 @@ function media_embed_fetch_binary(
         $retries = 1;
     }
 
+    // A server may label an image as application/octet-stream (or omit the
+    // type); the URL extension then still reveals it. Sanitize in that case
+    // too, so EXIF/polyglot payloads cannot bypass the image sanitizer.
+    $urlMime = media_embed_mime_from_url($url);
+    $urlIsImage = str_starts_with($urlMime, 'image/') === true;
+
     $lastException = null;
 
     for ($attempt = 1; $attempt <= $retries; $attempt++) {
@@ -277,7 +308,10 @@ function media_embed_fetch_binary(
                 /** @var array{body: string, type: string}|null $data */
                 $data = getProtectedBinary($url, $proxyProfile, $fetchOptions);
                 if ($data !== null) {
-                    if (str_starts_with($data['type'], 'image/') === true) {
+                    $type = $data['type'];
+                    $isImage = str_starts_with($type, 'image/') === true
+                        || (($type === '' || $type === 'application/octet-stream') && $urlIsImage === true);
+                    if ($isImage === true) {
                         $sanitized = sanitize_image($data['body']);
                         if ($sanitized === sanitize_image_placeholder()) {
                             throw new \RuntimeException(sprintf('Image sanitization failed for %s', $url));
@@ -285,6 +319,8 @@ function media_embed_fetch_binary(
                         if ($sanitized !== $data['body']) {
                             $data['body'] = $sanitized;
                             $data['type'] = 'image/webp';
+                        } elseif ($type === '' || $type === 'application/octet-stream') {
+                            $data['type'] = $urlMime;
                         }
                     }
                     return $data;
@@ -297,11 +333,14 @@ function media_embed_fetch_binary(
             }
 
             // Direct fetch (only when no proxy profile was requested).
+            // HttpClient re-forces its own HTTP_MAX_FILESIZE guard over any
+            // caller CURLOPT_MAXFILESIZE, so a transfer-abort option here would
+            // be dead code; maxSize is enforced on the body below. Only the
+            // timeout survives the merge, so translate it (ms -> s).
             $curlOptions = [];
-            if ($maxSize > 0) {
-                $curlOptions[CURLOPT_MAXFILESIZE] = $maxSize;
-                $curlOptions[CURLOPT_NOPROGRESS] = false;
-                $curlOptions[CURLOPT_XFERINFOFUNCTION] = (fn(\CurlHandle $ch, int $downloadSize, int $downloaded, int $uploadSize, int $uploaded): int => $downloaded > $maxSize ? 1 : 0);
+            $timeoutMs = (int) ($options['timeout'] ?? 0);
+            if ($timeoutMs > 0) {
+                $curlOptions[CURLOPT_TIMEOUT] = max(1, intdiv($timeoutMs, 1000));
             }
 
             $response = getContents($url, [], $curlOptions, true);
@@ -320,7 +359,9 @@ function media_embed_fetch_binary(
             $contentType = $headers['content-type'][0] ?? 'application/octet-stream';
             $type = trim(explode(';', $contentType)[0]);
 
-            if (str_starts_with($type, 'image/') === true) {
+            $isImage = str_starts_with($type, 'image/') === true
+                || (($type === '' || $type === 'application/octet-stream') && $urlIsImage === true);
+            if ($isImage === true) {
                 $sanitized = sanitize_image($body);
                 if ($sanitized === sanitize_image_placeholder()) {
                     throw new \RuntimeException(sprintf('Image sanitization failed for %s', $url));
@@ -328,6 +369,8 @@ function media_embed_fetch_binary(
                 if ($sanitized !== $body) {
                     $body = $sanitized;
                     $type = 'image/webp';
+                } elseif ($type === '' || $type === 'application/octet-stream') {
+                    $type = $urlMime;
                 }
             }
 

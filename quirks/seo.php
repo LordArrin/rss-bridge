@@ -111,6 +111,22 @@ function html_find_seo_metadata(string|\Dom\HTMLDocument $html): array
 
             // Found something? Extract the value and populate Entry field
             if ($elements->length > 0) {
+                // Enclosures: collect EVERY matching tag (multiple og:image),
+                // not just the first; other properties keep first-match wins.
+                if ($property === 'enclosures') {
+                    $images = [];
+                    foreach ($elements as $imageElement) {
+                        $imageValue = $imageElement->getAttribute('content') ?? '';
+                        if ($imageValue !== '') {
+                            $images[] = $imageValue;
+                        }
+                    }
+                    if ($images !== []) {
+                        $item['enclosures'] = $images;
+                        break;
+                    }
+                    continue;
+                }
                 $element = $elements->item(0);
                 if ($element !== null) {
                     if ($field === 'canonical') {
@@ -127,11 +143,7 @@ function html_find_seo_metadata(string|\Dom\HTMLDocument $html): array
                         } elseif ($field === 'article:author:last_name' || $field === 'profile:last_name') {
                             $author_last_name = $field_value;
                         } else {
-                            if ($property === 'enclosures') {
-                                $item['enclosures'] = [$field_value];
-                            } else {
-                                $item[$property] = $field_value;
-                            }
+                            $item[$property] = $field_value;
                             break;
                         }
                     }
@@ -222,7 +234,15 @@ function html_find_seo_metadata(string|\Dom\HTMLDocument $html): array
         return $urls;
     };
 
-    $ldjson_scripts = $html->querySelectorAll('script[type="application/ld+json"]');
+    // type may carry parameters ("application/ld+json; charset=UTF-8"):
+    // match the MIME essence, not the whole attribute value.
+    $ldjson_scripts = [];
+    foreach ($html->querySelectorAll('script') as $scriptNode) {
+        $scriptType = strtolower(trim(explode(';', $scriptNode->getAttribute('type') ?? '')[0]));
+        if ($scriptType === 'application/ld+json') {
+            $ldjson_scripts[] = $scriptNode;
+        }
+    }
     foreach ($ldjson_scripts as $html_ldjson_node) {
         $json_raw = json_decode($html_ldjson_node->textContent ?? '', true);
         if (is_array($json_raw) === true) {
@@ -268,7 +288,7 @@ function html_find_seo_metadata(string|\Dom\HTMLDocument $html): array
                                         if (
                                             is_array($json_root) === true
                                             && array_is_list($json_root) === true
-                                            && count($json_root) === 1
+                                            && count($json_root) >= 1
                                         ) {
                                             $json_root = $json_root[0];
                                         }
@@ -300,6 +320,16 @@ function html_find_seo_metadata(string|\Dom\HTMLDocument $html): array
 
                                 if (is_array($field_value) === true && isset($field_value[0]) === true) {
                                     $field_value = $field_value[0];
+                                }
+
+                                // A single author object (Person/Organization) -> its name.
+                                if (
+                                    $property === 'author'
+                                    && is_array($field_value) === true
+                                    && isset($field_value['name']) === true
+                                    && is_string($field_value['name']) === true
+                                ) {
+                                    $field_value = $field_value['name'];
                                 }
 
                                 if ($property === 'timestamp' && is_int($field_value) === true) {
@@ -346,9 +376,6 @@ function html_find_seo_metadata(string|\Dom\HTMLDocument $html): array
         $item['author'] = $ldjson_author_mappings[$ldjson_author_id];
     }
 
-    // == Normalize to the documented return shape ==
-    // We explicitly build the result array to satisfy PHPStan strict rules
-    // without relying on @var assertions on dynamically mutated variables.
     $result = [];
 
     if (isset($item['uri']) === true && is_string($item['uri']) === true) {

@@ -545,11 +545,24 @@ function sanitize_dom_element_attributes(\Dom\Element $element, array $allowedAt
             continue;
         }
 
-        // 2. Strict URI validation for href and src (Explicit true comparison)
-        if (in_array($attrName, ['href', 'src'], true) === true) {
+        // 2. URI validation for every URI-bearing attribute, not just href/src:
+        // custom whitelists may allow poster/action/formaction/cite/xlink:href...
+        if (in_array($attrName, HTML_SANITIZE_URI_ATTRIBUTES, true) === true) {
             if (is_safe_uri($attr->value) === false) {
                 $attrsToRemove[] = $attr->name;
             }
+            continue;
+        }
+
+        // 2b. srcset/imagesrcset: filter candidates like html_sanitize_attributes()
+        if ($attrName === 'srcset' || $attrName === 'imagesrcset') {
+            $clean = html_sanitize_srcset($attr->value);
+            if ($clean === '') {
+                $attrsToRemove[] = $attr->name;
+            } else {
+                $element->setAttribute($attr->name, $clean);
+            }
+            continue;
         }
 
         // 3. Sanitize inline CSS if style attribute is allowed
@@ -610,20 +623,73 @@ function is_safe_uri(string $uri): bool
 }
 
 /**
- * Sanitizes inline CSS to remove dangerous expressions and imports.
+ * Sanitizes inline CSS to remove dangerous expressions, imports and loads.
+ *
+ * CSS comments and escapes are normalised first (browsers strip/decode them
+ * before matching function names): fixed point, max 3 passes like
+ * break_annoying_html_tags(); still-mutating input is dropped entirely.
+ * expression()/behavior/@import/image-set/cross-fade are neutralised, and
+ * url() may only carry inline base64 raster images (same policy as
+ * is_safe_uri()) — remote CSS loads are tracking pixels / IP leaks.
  *
  * @param string $css The inline style attribute value.
  * @return string Sanitized CSS.
  */
 function sanitize_inline_css(string $css): string
 {
+    for ($pass = 0; $pass < 3; $pass++) {
+        $before = $css;
+        $css = (string) preg_replace('#/\*.*?\*/#s', '', $css);
+        $css = (string) preg_replace_callback(
+            '/\\\\(?:([0-9a-fA-F]{1,6})[ \t\r\n\f]?|(.))/s',
+            static function (array $m): string {
+                if (($m[1]) !== '') {
+                    $code = (int) hexdec($m[1]);
+                    if ($code === 0 || $code > 0x10FFFF || ($code >= 0xD800 && $code <= 0xDFFF)) {
+                        return "\u{FFFD}";
+                    }
+                    $char = mb_chr($code, 'UTF-8');
+                    return $char === false ? "\u{FFFD}" : $char;
+                }
+                return $m[2] ?? '';
+            },
+            $css
+        );
+        if ($css === $before) {
+            break;
+        }
+        if ($pass === 2) {
+            // Still mutating after 3 passes: adversarial nesting, drop the style.
+            return '';
+        }
+    }
+
     // Remove IE expression() hacks
     $css = (string) preg_replace('/expression\s*\(/i', 'blocked(', $css);
     // Remove behavior: url(...)
     $css = (string) preg_replace('/behavior\s*:\s*url\s*\(/i', 'blocked:', $css);
     $css = (string) preg_replace('/@import/i', 'blocked-import', $css);
-    // Remove javascript: inside url()
-    $css = (string) preg_replace('/url\s*\(\s*["\']?\s*(?:javascript|vbscript):/i', 'url("about:blank")', $css);
+    // String-form loaders (image-set("..." 1x), cross-fade) bypass url()
+    // filtering entirely; sanitized feed CSS never needs them.
+    $css = (string) preg_replace('/(?:image-set|cross-fade)\s*\(/i', 'blocked(', $css);
+    // url() allowlist: inline base64 raster images only, everything else
+    // (remote loads, javascript:, SVG data URIs) becomes about:blank.
+    $css = (string) preg_replace_callback(
+        '/url\s*\(([^)]*)\)/i',
+        static function (array $m): string {
+            $target = trim($m[1]);
+            $quote = substr($target, 0, 1);
+            if (($quote === '"' || $quote === "'") && strlen($target) >= 2 && str_ends_with($target, $quote) === true) {
+                $target = substr($target, 1, -1);
+            }
+            $target = (string) preg_replace('/[\x00-\x20\x7F]+/', '', $target);
+            if (preg_match('/^data:image\/(?:png|jpe?g|gif|webp|avif);base64,/i', $target) === 1) {
+                return $m[0];
+            }
+            return 'url("about:blank")';
+        },
+        $css
+    );
 
     return trim($css);
 }
@@ -684,7 +750,9 @@ function truncate_html_preserve_tags(string $html, int $limit, string $marker = 
         return $html;
     }
 
-    $tokens = preg_split('/(<[^>]*>)/u', $html, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY);
+    // Quote-aware tag tokenizer: '>' inside a quoted attribute value is legal
+    // HTML and must not split the tag (the serializer keeps it unescaped).
+    $tokens = preg_split('/(<(?:[^>"\']|"[^"]*"|\'[^\']*\')*>)/u', $html, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY);
     if ($tokens === false) {
         return $html;
     }

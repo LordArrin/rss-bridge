@@ -16,7 +16,10 @@ final class BasicAuthMiddleware implements Middleware
     {
         // Read authentication enable flag directly from environment
         $authEnableRaw = getenv('AUTHENTICATION_ENABLE');
-        $authEnabled = filter_var($authEnableRaw, FILTER_VALIDATE_BOOLEAN);
+        if ($authEnableRaw === false || trim($authEnableRaw) === '') {
+            return $next($request);
+        }
+        $authEnabled = filter_var($authEnableRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true;
 
         if ($authEnabled === false) {
             return $next($request);

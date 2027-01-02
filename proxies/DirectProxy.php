@@ -7,32 +7,19 @@ namespace RSSBridge\Proxies;
 /**
  * Default proxy - a thin pass-through to getContents() (curl-impersonate).
  *
- * HTTP semantics (SSRF vetting, redirects with credential stripping, retries,
- * HTTP_MAX_FILESIZE, upstream caching) belong to the framework's HttpClient;
- * caching, single-flight and stale fallback belong to ProxyAbstract. This class
- * adds nothing on top and must NOT re-wrap exceptions: the fork's status mapping
- * (4xx passthrough, 408/504 -> 504, 5xx -> 502) depends on HttpException reaching
+ * All HTTP semantics (SSRF vetting, redirects with credential stripping,
+ * retries, HTTP_MAX_FILESIZE, upstream caching) live in the framework's
+ * HttpClient; caching, single-flight and stale fallback live in ProxyAbstract.
+ * This class only translates proxy options into getContents() arguments and
+ * must NOT re-wrap exceptions: the fork's status mapping (4xx passthrough,
+ * 408/504 -> 504, 5xx -> 502) depends on HttpException reaching
  * getProtectedContents() unchanged.
  */
 final class DirectProxy extends ProxyAbstract
 {
-    private const array NON_IDENTITY_OPTIONS = ['cache_ttl', 'use_cache', 'timeout', 'max_size'];
-
     public function getName(): string
     {
         return 'Direct (curl-impersonate)';
-    }
-
-    /**
-     * @param array<string, mixed> $options
-     */
-    protected function buildCacheKey(string $url, array $options): string
-    {
-        foreach (self::NON_IDENTITY_OPTIONS as $name) {
-            unset($options[$name]);
-        }
-
-        return 'proxy_' . md5($url . serialize($options));
     }
 
     /**
@@ -42,16 +29,7 @@ final class DirectProxy extends ProxyAbstract
     {
         $headers = self::mergedCookieHeaders($options['headers'] ?? [], $options['cookies'] ?? [], $url);
 
-        try {
-            return getContents($url, $headers, $this->curlOptions($options));
-        } catch (\CloudFlareException $e) {
-            // Keep the exception type intact (502 + stale-first), only add the hint.
-            $this->log('warning', sprintf(
-                'Direct fetch of %s hit a Cloudflare challenge; a browser-based proxy profile (FlareSolverr/Trawl) is required',
-                $url
-            ));
-            throw $e;
-        }
+        return getContents($url, $headers, $this->curlOptions($options));
     }
 
     /**
@@ -63,25 +41,18 @@ final class DirectProxy extends ProxyAbstract
      */
     protected function doFetchBinary(string $url, array $options = []): array
     {
-        $maxSize = self::toInt($options['max_size'] ?? 0, 0);
-        $curlOptions = $this->curlOptions($options);
         $headers = self::mergedCookieHeaders($options['headers'] ?? [], $options['cookies'] ?? [], $url);
-
-        if ($maxSize > 0) {
-            $curlOptions[CURLOPT_MAXFILESIZE] = $maxSize;
-            $curlOptions[CURLOPT_NOPROGRESS] = false;
-            $curlOptions[CURLOPT_XFERINFOFUNCTION] = (static fn(\CurlHandle $ch, int $downloadSize, int $downloaded, int $uploadSize, int $uploaded): int => $downloaded > $maxSize ? 1 : 0);
-        }
-
-        $response = getContents($url, $headers, $curlOptions, true);
+        $response = getContents($url, $headers, $this->curlOptions($options), true);
         $body = $response->getBody();
 
         if ($body === '') {
             throwServerException(sprintf('Empty binary response for %s', $url));
         }
 
-        // The HttpClient re-forces its own HTTP_MAX_FILESIZE guard after merging
-        // caller options, so max_size is enforced here as well.
+        // HttpClient caps the transfer at HTTP_MAX_FILESIZE (and re-forces its
+        // own guard over any caller CURLOPT_MAXFILESIZE), so max_size is the
+        // caller's tighter per-request limit, enforced here before caching.
+        $maxSize = self::toInt($options['max_size'] ?? 0, 0);
         if ($maxSize > 0 && strlen($body) > $maxSize) {
             throwServerException(sprintf('Media size limit exceeded (%d bytes) for %s', $maxSize, $url));
         }
@@ -103,6 +74,8 @@ final class DirectProxy extends ProxyAbstract
     }
 
     /**
+     * Translates proxy options into curl options for getContents().
+     *
      * @param array<string, mixed> $options
      * @return array<int, mixed>
      */

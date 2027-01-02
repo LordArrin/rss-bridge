@@ -15,31 +15,73 @@ declare(strict_types=1);
  */
 
 /**
- * Parse an HTML srcset attribute into a size => URL mapping.
+ * Parse an HTML srcset attribute into a descriptor => URL mapping.
  *
- * The srcset format is: "url1 size1, url2 size2, url3 size3"
- * where size is a number followed by 'w' (width), 'x' (scale), or 'h' (height).
+ * Tokenization follows the HTML "URL = run of non-whitespace" rule (same as
+ * html_sanitize_srcset()), so commas inside data: URIs are not mistaken for
+ * candidate separators. Descriptors may be fractional ("1.5x"); a candidate
+ * without a descriptor gets the spec default "1x". On duplicate descriptors
+ * the first candidate wins (duplicates are invalid per spec).
  *
- * Example input:
- *   "image-320w.jpg 320w, image-640w.jpg 640w, image-1024w.jpg 1024w"
- *
- * Example output:
- *   ['320w' => 'image-320w.jpg', '640w' => 'image-640w.jpg', '1024w' => 'image-1024w.jpg']
+ * Example: "a.jpg 1x, b.jpg 1.5x, c.jpg 2x"
+ *   => ['1x' => 'a.jpg', '1.5x' => 'b.jpg', '2x' => 'c.jpg']
  *
  * @param string $srcset The raw srcset attribute value.
- * @return array<string, string> Associative array of size => URL mappings.
+ * @return array<string, string> Associative array of descriptor => URL mappings.
  */
 function parseSrcset(string $srcset): array
 {
-    $preg_status = preg_match_all('/[\s]*,?[\s]*([^\s]+)\s+([0-9]+[wxh])/', $srcset, $matches);
-
     $entries = [];
-    if ($preg_status !== false && $preg_status !== 0) {
-        foreach ($matches[1] as $index => $url) {
-            if (array_key_exists($index, $matches[2]) === true) {
-                $size = $matches[2][$index];
-                $entries[$size] = html_entity_decode($url);
+    $len = strlen($srcset);
+    $i = 0;
+
+    while ($i < $len) {
+        // Skip ASCII whitespace and stray separator commas between candidates.
+        while ($i < $len && (ctype_space($srcset[$i]) === true || $srcset[$i] === ',')) {
+            $i++;
+        }
+        if ($i >= $len) {
+            break;
+        }
+
+        // URL: a run of non-whitespace characters (keeps internal data: commas).
+        $start = $i;
+        while ($i < $len && ctype_space($srcset[$i]) === false) {
+            $i++;
+        }
+        $url = substr($srcset, $start, $i - $start);
+
+        $descriptor = '';
+        if (str_ends_with($url, ',') === true) {
+            // Bare URL immediately followed by a separator comma: no descriptor.
+            $url = rtrim($url, ',');
+        } else {
+            // Collect descriptor tokens up to the next separator comma.
+            while ($i < $len && $srcset[$i] !== ',') {
+                if (ctype_space($srcset[$i]) === true) {
+                    $i++;
+                    continue;
+                }
+                $dstart = $i;
+                while ($i < $len && ctype_space($srcset[$i]) === false && $srcset[$i] !== ',') {
+                    $i++;
+                }
+                $token = substr($srcset, $dstart, $i - $dstart);
+                // Keep the first well-formed descriptor (320w, 1.5x, 100h); drop garbage.
+                if ($descriptor === '' && preg_match('/^[0-9]+(?:\.[0-9]+)?[wxh]$/', $token) === 1) {
+                    $descriptor = $token;
+                }
             }
+        }
+
+        if ($url === '') {
+            continue;
+        }
+        if ($descriptor === '') {
+            $descriptor = '1x';
+        }
+        if (array_key_exists($descriptor, $entries) === false) {
+            $entries[$descriptor] = html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         }
     }
 
@@ -49,29 +91,35 @@ function parseSrcset(string $srcset): array
 /**
  * Parse an HTML srcset attribute and return the URL of the largest image.
  *
- * Extracts all URLs from the srcset, compares their sizes numerically,
- * and returns the URL with the highest size value. This is useful for
- * selecting the best-quality image for RSS feed enclosures.
+ * Absolute pixel descriptors (w/h) describe real dimensions; density (x) is
+ * relative to the layout slot. The two unit classes are never compared against
+ * each other: w candidates win over h, h over x; within a class the largest
+ * numeric value wins (fractional descriptors included).
  *
  * @param string $srcset The raw srcset attribute value.
  * @return string|null The URL of the largest image, or null if no valid entries found.
  */
 function parseSrcsetLargestImageUrl(string $srcset): ?string
 {
-    $largest_image_url = null;
-    $largest_image_size = -1;
-
     $entries = parseSrcset($srcset);
 
-    foreach ($entries as $size => $url) {
-        // Extract numeric part from size (e.g. "640w" => 640)
-        $size_int = (int) substr($size, 0, strlen($size) - 1);
-
-        if ($size_int > $largest_image_size) {
-            $largest_image_size = $size_int;
-            $largest_image_url = $url;
+    foreach (['w', 'h', 'x'] as $unit) {
+        $bestUrl = null;
+        $bestSize = -1.0;
+        foreach ($entries as $descriptor => $url) {
+            if (str_ends_with($descriptor, $unit) === false) {
+                continue;
+            }
+            $size = (float) substr($descriptor, 0, -1);
+            if ($size > $bestSize) {
+                $bestSize = $size;
+                $bestUrl = $url;
+            }
+        }
+        if ($bestUrl !== null) {
+            return $bestUrl;
         }
     }
 
-    return $largest_image_url;
+    return null;
 }

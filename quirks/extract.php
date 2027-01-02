@@ -55,22 +55,25 @@ function stripRecursiveHTMLSection(string $string, string $tag_name, string $tag
     $close_tag = '</' . $tag_name . '>';
     $close_tag_length = strlen($close_tag);
 
-    if (str_starts_with($tag_start, $open_tag) === true) {
+    if (strncasecmp($tag_start, $open_tag, strlen($open_tag)) === 0) {
         while (($section_start = strpos($string, $tag_start)) !== false) {
             $max_recursion = 100;
             $section_to_remove = null;
             $search_offset = $section_start;
             do {
                 $max_recursion--;
-                $section_end = strpos($string, $close_tag, $search_offset);
+                $section_end = stripos($string, $close_tag, $search_offset);
                 if ($section_end === false) {
                     break;
                 }
                 $search_offset = $section_end + $close_tag_length;
                 $section_length = $section_end - $section_start + $close_tag_length;
                 $section_to_remove = substr($string, $section_start, $section_length);
-                $open_tag_count = substr_count($section_to_remove, $open_tag);
-                $close_tag_count = substr_count($section_to_remove, $close_tag);
+                // Count opening tags with a name boundary: '<div' must not match
+                // '<divx' / '<divider', or the balance never settles and the
+                // removal swallows following sibling blocks.
+                $open_tag_count = preg_match_all('/<' . preg_quote($tag_name, '/') . '(?=[\s>\/])/i', $section_to_remove);
+                $close_tag_count = preg_match_all('/<\/' . preg_quote($tag_name, '/') . '\s*>/i', $section_to_remove);
             } while ($open_tag_count > $close_tag_count && $max_recursion > 0);
 
             if ($section_to_remove !== null) {
@@ -94,8 +97,11 @@ function stripRecursiveHTMLSection(string $string, string $tag_name, string $tag
  */
 function extract_css_background_image(string $style): ?string
 {
-    if (preg_match('/background(?:-image)?\s*:\s*url\([\'"]?([^\'"()]+)[\'"]?\)/i', $style, $matches) === 1) {
-        return trim($matches[1]);
+    // Whitespace around/inside url() and matching quotes are valid CSS:
+    // url ( "..." ), url('...'), url( ... ) must all extract.
+    if (preg_match('/background(?:-image)?\s*:\s*url\s*\(\s*(["\']?)([^\'"()]+)\1\s*\)/i', $style, $matches) === 1) {
+        $url = trim($matches[2]);
+        return $url !== '' ? $url : null;
     }
 
     return null;
